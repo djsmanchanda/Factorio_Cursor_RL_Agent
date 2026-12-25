@@ -716,6 +716,24 @@ local function import(st)
   for i, n in ipairs(X.PACKS) do sec.set_slot(1 + i, {value = {type = "item", name = n, quality = "normal"}, min = 400, import_from = storage.world or "nauvis"}) end
   st.pad_outer = true
 end
+local LATE_PACKS = {["electromagnetic-science-pack"] = 100, ["cryogenic-science-pack"] = 100}
+local function import_late(st)
+  if st.lab_outer or not st.pad_outer or K.locked("requester-chest") then return end
+  local labs = st.designs and st.designs[1] and st.designs[1].labs or st.D and st.D.labs
+  if not labs or #labs == 0 then st.lab_outer = true; return end
+  if st.pad and st.pad.valid then E.cover(st, st.pad.position.x, st.pad.position.y, 23) end
+  local placed = 0
+  for _, l in ipairs(labs) do
+    if l.row and l.row.joint and l.row.joint.A then
+      local e = B.lab_outer(l.F, l.cells, LATE_PACKS)
+      E.cover(st, e[1].x, e[1].y, 23)
+      E.emit(st, "outer-lab", e)
+      placed = placed + 1
+    end
+  end
+  st.lab_outer = true
+  if placed > 0 then E.log{event = "outer_lab", rows = placed} end
+end
 X.PACKS = {"metallurgic-science-pack", "agricultural-science-pack", "electromagnetic-science-pack", "cryogenic-science-pack"}
 -- What the labs get of them is what the freighter brings: the factory at home is not to blame when it is little.
 X.OUTER = {["metallurgic-science-pack"] = 0.1, ["agricultural-science-pack"] = 0.1, ["electromagnetic-science-pack"] = 0.1, ["cryogenic-science-pack"] = 0.1}
@@ -1552,6 +1570,7 @@ function X.tick(st)
   if (game.tick - st.t0) % 60 >= st.cfg.plan_every or (game.tick - st.t0) % st.cfg.plan_every ~= 0 then return end
   if not st.trips then st.trips = {}; for i, w in ipairs(st.cfg.planets) do st.trips[i] = {world = w, step = "find"} end end
   import(st)
+  import_late(st)
   if st.ship and st.ship.step == "ready" and game.tick % 60 < st.cfg.plan_every then supply(st); Liner.tick(st, X) end
   if st.pad_outer and game.tick % 600 < 60 then arrive(st) end
   launch(st)
