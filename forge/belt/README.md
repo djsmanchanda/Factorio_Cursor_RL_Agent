@@ -322,6 +322,10 @@ Vulcanus. (Without anything from home it still comes back, with 117.) The accumu
 4. From then on robots run home, and the freighter shuttles: out with what the colony misses, back with its packs.
 5. When the first packs are home and the colony has nothing left to build, the engineer rides up from there, packs at home and flies to the next planet.
 
+The first rocket of a round carries what the next pieces in line lack, then come small orders, and heavy ones last, because the ship may leave before all are loaded:
+what holds a colony up is usually a few circuits, or plates for forty belts. The parts of the colony's first rocket are ordered with its silo, not after it. Over a colony the freighter waits while
+packs are still going into a rocket: ten robots take twenty thousand ticks for a thousand.
+
 The kit is packed as soon as the freighter stands. The engineer leaves home only when it can do without: every chest of the mall must take orders from robots, which needs `logistic-system`.
 
 A rocket lifts a ton, and that is what a journey costs most of. It takes 100 belts, but plates and gears for 1,000. So belts and pipes are made on the spot by hand, and
