@@ -281,3 +281,14 @@ a round on average against 56,000, 33 journeys to Vulcanus against 28. First pac
 5. The colony done and the engineer called back at 1,841/1,708/1,854 against none/1,848/none; on map 2 they landed on Gleba at 1,835,000. The requests alone loaded slower and gave packs on two
 maps, the buffer chests alone (with the old way of loading) on four, but freed the engineer on one map only. Played without 48e946b8. All 17 Forge test files and the fast gate (940) passed.
 Open: finished rockets are now what is waited for more often; the fleet of logistic robots is at its limit of 200. Lifecycle: new Forge worlds; saves can be continued with it.
+
+## 2026-12-25 21:27 IST — Forge belt factory: second arms and a lighter engineer, everything up to the freighter sooner on all five maps
+Worked out and offered by the thread "Boosting player productivity", tested here.
+- Machines whose one arm could not keep up get a second at a free place: gears, circuits (now three of cable to two), rails, structures, processing units; four machines for platform tiles.
+- The engineer carries what the present stage takes, nothing for space, looks ahead at the next eight pieces when at the chests, counts what the pockets hold only once, and makes things while
+  walking. The mall puts no third machine on a part when two already wait for its ingredients. The tile area is opened together with the silo.
+Evidence, five maps, one game each from scratch to 1.5 million, against 6e5f41a3: blue science 388/421/348/452/435 thousand against 411/452/392/461/488; silo 730/801/765/815/900 against
+748/810/811/919/943; white science 811/1,006/954/1,018/1,066 against 933/981/938/1,055/1,228; freighter finished 964/1,114/1,073/1,131/1,255 against 1,057/1,160/1,082/1,208/1,418; landed at
+1,126/1,280/-/1,285/1,467 against 1,178/1,262/1,218/1,415/none (map 3 was stopped by the memory guard at 1,168,000). All 17 Forge test files and the fast gate (940) passed.
+Tried and dropped the same evening: fast inserters before automation-2 with the belt zone opened whole (landings between 101,000 sooner and 179,000 later); 350 instead of 200 logistic robots
+after departure (no milestone sooner). Lifecycle: new Forge worlds only.
