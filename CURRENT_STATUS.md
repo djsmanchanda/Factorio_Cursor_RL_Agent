@@ -361,3 +361,9 @@ Five maps each. Judged against rounds of the same code line; single late milesto
 - **Open:** a game on map 4 went on without a log line after 1,357,200 (`route_failed` for "iron1 refill") while one game of the round grew to 8.4 GB and Starship ran out of memory. From its save at 1.3 million it
   passes the spot with 3.9 GB. Play no more than about six late games at once there.
 Lifecycle: nothing.
+
+## 2026-12-26 04:34 IST — Forge combined campaign validation
+- Merged the three histories at `1c5ef439` on `design/forge-integrated`. Code and tests match `7a069969`. No deferred experiment was added.
+- Factorio 2.1.28 scratch runs `merge-1c5e-1226` and `mergecheck-1c5e-1226` finished 7/7 with 360,006 continuous samples. All five reference maps delivered metallurgic science to labs (four by 2.4M ticks, plain-1716983420 at 2,569,200). Four reached Gleba, one delivered agricultural science, none reached Fulgora. Both resupply pickups succeeded. Extra plain-1 reproduced 18 disconnected poles. Export-first reached Gleba sooner on rich-1 but delayed metallurgic science at labs by 360,600 ticks.
+- Both rich-1 runs stopped advancing at Fulgora freight. The default replay matched all 42,501 samples through 2.55M. In 412/412 eligible first freight checks from 2,303,400 the absent liner's standing order reserved enough iron to prevent loading. Test releasing that reservation during staffed loading. Four reference maps produced fuel cells. Rich-3051748211 had no uranium in either search window.
+- Lua syntax, all 12 standalone suites and 42 non-slow Forge tests passed. Fast gate 939 passed, one skipped. Lifecycle: validation only, no save changes. Use new scratch worlds for the merged uranium handoff.
