@@ -115,7 +115,11 @@ function A.tick(st, counter)
     local x = b.e.e
     if x and x.valid and (x.type == "container" or x.type == "logistic-container") then
       if free[b.line] == nil then free[b.line] = spare(b.d, b.line) end
-      local open = free[b.line] and (st.ahead.want[b.item] or 0) > 0
+      -- (the loop of the mall drinks from the same belt, and what builds today comes before what is saved up: it once went without a plate of steel for a hundred thousand
+      -- ticks while two thousand of them were laid aside in the chests before it)
+      local r = b.d == st.designs[1] and st.ring
+      local dry = r and r.on and r.top[b.item] and (r.n[b.item] or 0) < 0.8 * r.top[b.item]
+      local open = free[b.line] and not dry and (st.ahead.want[b.item] or 0) > 0
       local inv = x.get_inventory(CHEST)
       local bar = open and #inv + 1 or b.bar
       if open then st.ahead.open = st.ahead.open + 1 end

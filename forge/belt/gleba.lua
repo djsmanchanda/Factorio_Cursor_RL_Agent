@@ -31,6 +31,16 @@ G.WAYS = {nutrients = "nutrients-from-spoilage"}
 G.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-fuel"] = 100}
 G.LOAD = 200                        -- packs that are worth a flight: they rot within the hour
 G.SPARE = {["transport-belt"] = 20, ["medium-electric-pole"] = 5, pipe = 10, inserter = 2, ["fast-inserter"] = 2, ["gun-turret"] = 5, ["firearm-magazine"] = 60, ["repair-pack"] = 50}
+-- Guaranteed opening items in build order, for pre-loading the freighter before the planet is surveyed.
+G.OPEN = {
+  {"cargo-landing-pad", 1}, {"roboport", 1}, {"medium-electric-pole", 11}, {"storage-chest", 2},
+  {"offshore-pump", 1}, {"boiler", 4}, {"steam-engine", 8},
+  {"construction-robot", 30}, {"logistic-robot", 20},
+  {"substation", 1}, {"solar-panel", 24}, {"accumulator", 26},
+  {"assembling-machine-2", 1}, {"requester-chest", 1}, {"steel-chest", 3}, {"passive-provider-chest", 4},
+  {"fast-transport-belt", 28}, {"fast-inserter", 16}, {"inserter", 24},
+  {"transport-belt", 20}, {"pipe", 10}, {"gun-turret", 5}, {"firearm-magazine", 60}, {"repair-pack", 50},
+}
 G.WATCH = {"yumako", "jellynut", "yumako-mash", "jelly", "bioflux", "nutrients", "pentapod-egg", "spoilage", G.PACK, "biochamber", "agricultural-tower"}
 local function k2(x, y) return x * 4096 + y end
 local function h(F, d) return floor(F:dir(d) / 4) + 1 end

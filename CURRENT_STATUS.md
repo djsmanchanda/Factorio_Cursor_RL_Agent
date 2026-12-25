@@ -2560,3 +2560,19 @@ Lifecycle: new Forge worlds only.
   the pumps; all three places that join crude pipes measure that. If no buried stretch is near enough for the first pump, it takes two tiles of straight pipe.
 Evidence: map 4 replayed from tick 400,000 has the silo researched at 780,000 (never in the stopped game, 852,000 without the belt-fed parts area). All 13 Forge test files and the
 fast gate (940) passed. Lifecycle: new Forge worlds only.
+
+## 2026-12-25 11:40 IST — Forge belt factory: parts by belt, and an end to the long standstills
+- **The mall is fed by a belt loop** ([ring.lua](forge/belt/ring.lua)): plates run onto it, seven machines beside it make cable, gears, circuits, sticks and pipes, red circuits come by a
+  belt of their own. It counts what goes round and what its machines really bring, at most two machines wait for a thing it has run out of, copper follows what cable is owed,
+  and it becomes a red belt as soon as there are any. The iron line that feeds it is laid out for stone furnaces, the copper share is three plates a second.
+- **Standstills**, found with a search through all games (`stalls.py`, local tools): pockets full of needed things and "go and unload" for ever (up to 246,000 ticks); parts in chests
+  no roboport reaches (four to nine a map, some with a thousand plates of steel; each gets a port now, and the engineer empties them until then); one clock for all missing platform
+  parts, so speed modules were never asked for; a panel carried from a camp to a rocket and back; steel lines on stone furnaces for want of a hundred plates of steel.
+- Order: machines that make packs get their upgrade first; steel is shared until the first crew of robots flies; gun turrets are studied right after the silo; the freighter is loaded
+  while it is built. If a smelter leaves no way out for the belt to the mall, it goes through the gaps in its head (map 5 had its copper carried by hand for whole games).
+Evidence, five maps, one game each, from scratch to 1.4 million, against 0bea5510 (from saves at 400,000, so not an exact match). Silo 752/835/887/813/1,114 thousand against
+867/847/869/1,024/975. White science 885/913/1,010/1,067/1,195 against 979/914/1,005/1,073/1,150. Freighter finished 1,118/1,148/1,229/1,300/1,344 against 1,215/1,166/1,220/none/none.
+Landed on Vulcanus 1,266/1,317 on maps 1 and 2 against 1,289 on map 2 only. Blue science 411/428/400/450/526 against 492/440/453/517/549. Map 5 is worse for the silo and white
+science. All 15 Forge test files and the fast gate (940) passed. Maps 1 to 4 were played without the last change (the gaps in the smelter head), which alters only layouts that fail.
+Open: building stops for want of power (30% of the time on map 2), and the freighter waits for the weapon upgrade.
+Lifecycle: new Forge worlds only.

@@ -17,6 +17,7 @@ local Starter = require("starter")
 local Workshop = require("workshop")
 local Camp = require("camp")
 local Hand = require("hand")
+local Ring = require("ring")
 local X = require("expedition")
 local Ahead = require("ahead")
 local R = require("router")
@@ -28,7 +29,60 @@ local function network()
 end
 
 ---------------------------------------------------------------- mall
+-- The same on the belt loop (blocks.lua): there the arm from the loop comes with the machine, or, for those that stand before there is a loop, with that.
+local function ring_unit(st, slot)
+  local m = (st.designs[1] or st.D).mall
+  local ents, arms, pair, half = B.ring_slot(m.x, m.y, slot, st.cfg.mall_machine, st.pole)
+  if not ents then return end
+  ents[2].n = "fast-inserter"
+  if half == 0 then E.join(st, ents) end
+  st.npairs = max(st.npairs or 0, pair + 1)
+  local u = E.add(st, {kind = "mall", ents = ents, craft = true, pair = pair + 1, slot = half + 1, frame = "p0"})
+  st.half = st.half or {}
+  if half == 0 then st.half[pair] = u.id elseif st.half[pair] then u.deps = u.deps or {}; u.deps[st.half[pair]] = true end
+  if st.ring then
+    local v = E.add(st, {kind = "ring", ents = arms, frame = "p0"})
+    v.after = {}; for _, id in ipairs(st.ring.units) do v.after[id] = true end
+  else st.unlooped = st.unlooped or {}; for _, a in ipairs(arms) do st.unlooped[#st.unlooped + 1] = a end end
+  return u
+end
+-- What hands things to the loop or takes them off it is set up when the loop stands: an arm at an open end would pile them up there.
+local function on_ring(st, ents)
+  local n0 = #st.units
+  E.emit(st, "ring", ents, {size = 60})
+  for i = n0 + 1, #st.units do local u = st.units[i]; if not u.poles then u.after = u.after or {}; for _, id in ipairs(st.ring.units) do u.after[id] = true end end end
+end
+-- `what`: nothing for the loop itself with the machines that make gears, cable and circuits for it, or a thing that joins later: one that is made there, or one
+-- for which the engineer, and later the robots, fill a chest at a free dock.
+local ring
+function ring(st, what)
+  local m = st.D.mall
+  if not m.ring then return end
+  if not what then
+    local p, n0 = B.ring(m.x, m.y), #st.units
+    st.ring = {read = p.read, gates = {}, arms = {}, hampers = {}, works = {}, hard = {}, units = {}, wired = {}, n = {}, flow = {}, live = {}, seen = {}, owed = {}, top = {}, links = {}, spare = {["iron-stick"] = p.makers["iron-stick"], pipe = p.makers.pipe}}
+    E.emit(st, "ring", p.belts, {nowire = true, size = 40})
+    for i = n0 + 1, #st.units do st.ring.units[#st.ring.units + 1] = i end
+    E.emit(st, "ring", p.poles)
+    on_ring(st, st.unlooped or {}); st.unlooped = nil
+    for _, item in ipairs{"iron-plate", "copper-plate", "steel-plate", "stone-brick"} do local t = st.D.taps[item]; if t and t.drawn then if t.gate then on_ring(st, t.gate) else ring(st, item) end end end
+    for _, item in ipairs{"iron-gear-wheel", "electronic-circuit"} do on_ring(st, p.makers[item]) end
+  elseif st.D.taps[what] and st.D.taps[what].link then
+    local q = st.D.taps[what].link
+    E.emit(st, "feed-belt", q.run, {nowire = true, size = 40}); on_ring(st, {q.arm}); on_ring(st, q.gate)
+    st.ring.links[#st.ring.links + 1] = q
+  elseif st.ring.spare[what] then on_ring(st, st.ring.spare[what]); st.ring.spare[what] = nil
+  else
+    for i in ipairs(m.docks) do if not (m.taken and m.taken[i]) then
+      m.taken = m.taken or {}; m.taken[i] = what
+      local box, gate = B.ring_dock(m.x, m.y, i, what, nil, true)
+      E.emit(st, "ring", box); on_ring(st, gate)
+      return
+    end end
+  end
+end
 local function mall_unit(st, slot)
+  if (st.designs[1] or st.D).mall.ring then return ring_unit(st, slot) end
   -- slot 0, 1, 2 ..: first both halves of pair 0, then pair 1, ...
   local m = st.mall
   local pair, half = floor(slot / 2), slot % 2
@@ -61,9 +115,10 @@ end
 local function site_mall(st)
   local m = st.D.mall
   st.mall = {{x = m.x, y = m.y + 9}, {x = m.x, y = m.y}, {x = m.x, y = m.y + 18}}
+  if m.ring then st.mall = {{x = m.x + floor(m.w / 2) - 9, y = m.y + floor(m.h / 2) - 9}} end   -- (whoever wants to stand near the mall counts from nine tiles beside its middle)
   if st.hand then
     -- by hand first: the roboport and its pole come with the robots
-    st.ports[1] = {x = m.x + 21, y = m.y + 13, k = "p0"}
+    st.ports[1] = {x = m.x + m.port[1], y = m.y + m.port[2], k = "p0"}
     for _, s in ipairs(st.mall) do s.port = "p0" end
     return true
   end
@@ -251,9 +306,11 @@ local COUNTER = {["iron-plate"] = 5, ["copper-plate"] = 2, ["steel-plate"] = 2, 
 local function counter(st, run, item, most)
   if not T.ready() then T.survey(E.surface()) end
   local list, last, pole = {}, nil, st.pole or "medium-electric-pole"
+  -- (plates the loop brings are not carried: one chest will do. Six of them once swallowed 2,700 plates of iron while the loop had none)
+  local top = most or st.D.mall and st.D.mall.ring and item:find("%-plate$") and 1 or COUNTER[item]
   for i = 1, min(#run, 60) do
     local e = run[i]
-    if e.n == "transport-belt" then for side = -1, 1, 2 do if #list < (most or COUNTER[item]) then
+    if e.n == "transport-belt" then for side = -1, 1, 2 do if #list < top then
       local px, py = (e.d == 0 or e.d == 8) and side or 0, (e.d == 4 or e.d == 12) and side or 0
       local two = {{n = "inserter", x = e.x + px, y = e.y + py, d = px == 1 and 12 or px == -1 and 4 or py == 1 and 0 or 8}, {n = "passive-provider-chest", x = e.x + 2 * px, y = e.y + 2 * py, bar = most and 1 or item == "coal" and 10 or (item == "steel-plate" or item == "engine-unit") and 2 or 3}}
       local ok = E.free(st, two)
@@ -281,6 +338,8 @@ local function add_tap(st, item)
   -- the first hours wait for science: slow inserters leave it most of the gears and circuits that pass
   if st.hand and (item == "iron-gear-wheel" or item == "electronic-circuit") then for _, e in ipairs(t.ents) do if e.n == "fast-inserter" then e.n = "inserter" end end end
   E.emit(st, "tap", t.ents, {tag = item, vital = VITAL[item]})
+  -- (plates that found no way to a dock by belt are carried there, all to one chest)
+  if t.gate and st.ring then on_ring(st, t.gate) elseif t.smelter and st.ring and st.D.mall then ring(st, item) end
   if st.hand and COUNTER[item] then
     local run = t.run
     -- (coal has a lane on the bus: the arms stand along the last stretch of the belt from the mine)
@@ -344,6 +403,9 @@ local function add_line(st, key, drills, furnaces)
     L.drawn = {mod = #L.strip.run, chunk = 0, chunk2 = 0, drills = 0}
     for _, r in ipairs(L.runs) do E.emit(st, key .. "-belt", r, {nowire = true, size = 40}) end
     if st.hand and L.item == "steel-plate" then for _, e in ipairs(L.head or {}) do if e.n == "splitter" then st.steel_fork = e end end end
+    -- The loop of the mall has first pick of the iron (its belt is full and stands still most of the time, and then all goes on to the bus). With half of it the
+    -- machines that make gears for the mall stood still two thirds of the time.
+    if st.D.mall and st.D.mall.ring and L.item == "iron-plate" then for _, e in ipairs(L.head or {}) do if e.n == "splitter" then e.prio = "right" end end end
     if L.head then E.emit(st, key .. "-belt", L.head, {nowire = true, size = 40}) end
   end
   local d, s = L.drawn, L.strip
@@ -459,11 +521,14 @@ local function fires(st, far)
       if apart then
         tried[#tried + 1] = q
         local k, was, log = q.x * 4096 + q.y, st.occ[q.x * 4096 + q.y], st.journal
-        if q.tail then st.occ[k] = nil end
+        -- (the other half of the splitter it starts from: one branch once ran right over its own)
+        local half = not q.tail and (q.x - q.dx) * 4096 + q.y - q.dy
+        if q.tail then st.occ[k] = nil else st.occ[half] = "fork" end
         st.journal = {}
         local e = R.belt(st, q.x, q.y, q.d, x, y, side)
         for w = #st.journal, 1, -1 do local m = st.journal[w]; st[m[1]][m[2]] = m[3] end
         st.journal, st.occ[k] = log, was
+        if half then st.occ[half] = nil end
         if e then
           local len = 0
           for w = 2, #e do len = len + abs(e[w].x - e[w - 1].x) + abs(e[w].y - e[w - 1].y) end
@@ -473,9 +538,10 @@ local function fires(st, far)
       if #tried >= 9 then break end
     end
     if src then
-      if src.tail then st.occ[src.x * 4096 + src.y] = nil end
+      if src.tail then st.occ[src.x * 4096 + src.y] = nil else st.occ[(src.x - src.dx) * 4096 + src.y - src.dy] = "fork" end
       run = D.run_belt(st, bk .. " coal", src.x, src.y, src.d, x, y, side)
     end
+    if src and not run and not src.tail then st.occ[(src.x - src.dx) * 4096 + src.y - src.dy] = nil end
     R.FAST_COST, st.cfg.red_hops = red, hops
     open(-2)
     if run then
@@ -738,8 +804,8 @@ local function starter(st)
   st.no_ports, st.pole = true, "small-electric-pole"
   local m, first = st.D.mall, #st.units
   -- a lane for poles between the machines of the mall and the roboport's place; it opens only now that both buses have their ways
-  for y = m.y, m.y + 26 do st.occ[(m.x + 18) * 4096 + y] = nil end
-  local mast = E.spot(st, m.x + 18, m.y - 1, "small-electric-pole", 3)
+  if not m.ring then for y = m.y, m.y + 26 do st.occ[(m.x + 18) * 4096 + y] = nil end end
+  local mast = E.spot(st, m.x + m.mast[1], m.y + m.mast[2], "small-electric-pole", 3)
   local up, boilers, labs, smiths = 0, 0, 0, 0
   for _, o in ipairs(st.cfg.scratch.order) do
     local what, n = o[1], o[2]
@@ -823,6 +889,7 @@ local function release(st)
     feed = function(key) for _, p in ipairs(d.rows) do if p.key == key and p.fed then for slot, need in pairs(p.row.need) do require_(st, p.row.inp[slot], need * p.row.take * (1 - p.fed)) end; p.fed = 1 end end end,
     science = science,
     fires = function(far) fires(st, far) end,
+    ring = function(what) ring(st, what) end,
     -- a chest beside a lane of the bus that has no tap: engines for the workshop, which the mall would make one at a time
     arm = function(item)
       local run = {}
@@ -900,6 +967,14 @@ local function finish(st, u)
     if e.silo then st.silo = e.e; e.e.use_transitional_requests = true end
     if e.part then st.part_chest[#st.part_chest + 1] = {e.part, e.e, e.x, e.y} end
     if e.stock then st.stocked = st.stocked or {}; st.stocked[#st.stocked + 1] = e end
+    if e.gate then st.ring.gates[#st.ring.gates + 1] = e elseif e.take then st.ring.arms[#st.ring.arms + 1] = e end
+    if e.maker then st.ring.works[#st.ring.works + 1] = e end
+    if e.feeds then
+      local h = {ent = e, item = e.feeds}
+      st.ring.hampers[#st.ring.hampers + 1] = h
+      st.benches = st.benches or {}
+      st.benches[#st.benches + 1] = {always = true, give = {}, hamper = h, fill = {{ent = e, x = e.x, y = e.y, item = e.feeds, keep = 0}}}
+    end
     if e.pilot == "lab" and st.hand then st.pilot.labs[#st.pilot.labs + 1] = e end
     if e.pilot == "chest" then st.pilot.chest = e.e elseif e.n == "lab" and not e.pilot then st.lab_up = true; st.pilot_from = st.pilot_from or e.e end
   end
@@ -1406,10 +1481,11 @@ end
 local function hold_back(st)
   if st.stocked and game.tick % 300 < st.cfg.plan_every then stocked(st) end
   if not st.hand or game.tick % 300 >= st.cfg.plan_every then return end
-  -- Steel: half and half until blue science runs, whose engines are made of it; a thousand plates in chests kept it waiting for an hour once. After that those
-  -- who build have first pick, and what they leave goes on to the bus.
+  -- Steel: half and half until blue science runs, whose engines are made of it; a thousand plates in chests kept it waiting for an hour once. Once the first crew of robots flies those
+  -- who build have first pick, and what they leave goes on to the bus. (From the first blue pack on they had it: nine in ten machines for blue science stood without engines
+  -- then, and engines without steel, on the way to those very robots.)
   local f = st.steel_fork
-  if f and st.miles.blue and f.e and f.e.valid and f.e.splitter_output_priority ~= "right" then f.e.splitter_output_priority = "right" end
+  if f and st.crew_up and f.e and f.e.valid and f.e.splitter_output_priority ~= "right" then f.e.splitter_output_priority = "right" end
   local t = st.designs[1].taps["advanced-circuit"]
   local arm, box = t and t.drawn and t.ents[3].e, t and t.ents[4].e
   if not (arm and arm.valid and box and box.valid) then return end
@@ -1480,6 +1556,20 @@ local function plan(st)
       promote(st, ids)
     end
   end
+  -- The loop of the mall turns twice as fast as soon as there are red belts: every arm beside it sees twice as much go by, and cable, which takes copper off it and lays
+  -- cable on it, is what tiles and circuits wait for.
+  local loop = st.ring
+  if loop and loop.on and not loop.fast and st.hand and game.tick % 600 < st.cfg.plan_every and not K.locked("fast-transport-belt") then
+    loop.fast = true
+    local list, n0 = {}, #st.units
+    for _, id in ipairs(loop.units) do for _, e in pairs(st.units[id].ents) do if e.n == "transport-belt" then list[#list + 1] = {n = e.n, x = e.x, y = e.y, d = e.d, ent = e} end end end
+    E.upgrade(st, "up-belts", list, {["transport-belt"] = "fast-transport-belt"})
+    local new = {}
+    for i = n0 + 1, #st.units do new[#new + 1] = i end
+    if #new > 0 then promote(st, new) end
+    E.log{event = "loop", step = "red", belts = #list, units = #new}
+  end
+  Ring.tick(st, MRP.set_requests)
   MRP.refresh(st)
   -- a product with its own line is no longer made in the mall while its tap delivers
   for item, c in pairs(st.tap_belt) do if c.valid then
@@ -1603,7 +1693,7 @@ local function plan(st)
     -- Packs made by hand are the dearest thing of all: they wait until a step close by cannot go on without the labs.
     -- (unless plates lie about in heaps: then an idle mall makes some, after everything else)
     if packs and front and (labs or 1e9) > front + 2 then
-      if (left["iron-plate"] or 0) > 1200 and (left["copper-plate"] or 0) > 300 then idle_packs = packs end
+      if (left["iron-plate"] or 0) > (st.ring and 400 or 1200) and (left["copper-plate"] or 0) > 300 then idle_packs = packs end
       packs = nil
     end
     st.labs_for = labs
@@ -1611,7 +1701,7 @@ local function plan(st)
     if front == 0 then
       front = nil
       if st.stepped then for i in pairs(steps) do if i > 0 then front = min(front or 1e9, i) end end end
-    elseif front and front >= 8 then st.stepped = true end   -- (circuits by belt: by then the hand-fed base has done its work)
+    elseif front and front >= 10 then st.stepped = true end   -- (circuits by belt: by then the hand-fed base has done its work)
     -- Nothing of the step in front could be started for two minutes: one part is missing, and the next step need not wait for it. After two more the one
     -- after that joins in.
     if front ~= st.low then st.low, st.front_t = front, game.tick end
@@ -1733,7 +1823,8 @@ local function plan(st)
         for n, q in pairs(u.bom) do left[n] = max(0, left[n] - q) end
       else
         keep[#keep + 1] = id
-        if u.kind == "freight" and not ok then st.wanting = game.tick end
+        -- (a load that waits for the labs takes parts from nobody: nothing at home has to stand still for it)
+        if u.kind == "freight" and not ok and not barred then st.wanting = game.tick end
         local group = {}
         if not barred then for n, q in pairs(u.bom) do
           local have = min(usable(n), q)
@@ -1958,7 +2049,7 @@ local function report(st)
   -- what waits in the chests of the taps; -1: no chest yet
   local taps = {}
   for item, c in pairs(st.tap_chest) do taps[item] = c.valid and c.get_inventory(defines.inventory.chest).get_item_count(item) or -1 end
-  E.log{event = "report", ahead = st.ahead and {want = st.ahead.want, tiles = st.ahead.tiles, open = st.ahead.open, far = st.ahead.far} or nil, taps = taps, rows = rows, used = used, chests = chests, hand = st.hand and st.hand.c.valid and {doing = st.hand.doing, at = {floor(st.hand.c.position.x), floor(st.hand.c.position.y)}, stats = st.hand.stats, time = st.hand.time, need = st.hand.need, pocket = st.hand.pocket, craft = st.hand.c.crafting_queue_size, burn = #st.hand.burn, todo = #st.hand.todo, dig = st.hand.dig and st.hand.dig.n} or nil, orbit = st.orbit and {step = st.orbit.step, want = st.orbit.want, lack = st.orbit_lack, parts = st.silo and st.silo.valid and st.silo.rocket_parts} or nil, far = X.report(st), pulls = st.pulls, lack = st.lack, mall = busy, late = late, flow = flow, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock, short = st.short, waiting = st.why,
+  E.log{event = "report", ring = st.ring and st.ring.on and {n = st.ring.n, live = st.ring.live, owed = st.ring.owed} or nil, ahead = st.ahead and {want = st.ahead.want, tiles = st.ahead.tiles, open = st.ahead.open, far = st.ahead.far} or nil, taps = taps, rows = rows, used = used, chests = chests, hand = st.hand and st.hand.c.valid and {doing = st.hand.doing, at = {floor(st.hand.c.position.x), floor(st.hand.c.position.y)}, stats = st.hand.stats, time = st.hand.time, need = st.hand.need, pocket = st.hand.pocket, craft = st.hand.c.crafting_queue_size, burn = #st.hand.burn, todo = #st.hand.todo, dig = st.hand.dig and st.hand.dig.n} or nil, orbit = st.orbit and {step = st.orbit.step, want = st.orbit.want, lack = st.orbit_lack, parts = st.silo and st.silo.valid and st.silo.rocket_parts} or nil, far = X.report(st), pulls = st.pulls, lack = st.lack, mall = busy, late = late, flow = flow, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock, short = st.short, waiting = st.why,
     head = head, front = st.front and {st.front, st.labs_for} or nil, by_hand = st.hand and st.by_hand or nil, held = st.held and true or false, fleet = net and {net.all_construction_robots, net.all_logistic_robots}, room = E.room(), solar = st.solar_planned, cut_off = #st.dark, load = st.live_mw, supply = generation(st), stuck = st.stuck, ghosted = st.ghosted, power = st.eei and st.eei.valid and st.eei.energy / 5e8,
     target = {G.target(st)}, research = {tech.level, E.force().research_progress}, study = E.force().current_research and E.force().current_research.name, wall = st.wall, locked = st.cfg.known and K.needs(st) or nil, bots = net and {net.available_construction_robots, net.available_logistic_robots}}
 end
@@ -1970,10 +2061,12 @@ local function bench(st)
   if st.hand then
     -- by hand: power on the mall's ground, parts in chests beside it
     local m = st.designs[1].mall
-    local eei = s.create_entity{name = "electric-energy-interface", position = {m.x + 9, m.y + 13}, force = f}
-    local p = s.create_entity{name = "substation", position = {m.x + 12, m.y + 13}, force = f}
+    local ex, ey, px, py = m.x + 9, m.y + 13, m.x + 12, m.y + 13
+    if m.ring then ex, ey, px, py = m.x + 29, m.y + 21, m.x + 28, m.y + 23 end
+    local eei = s.create_entity{name = "electric-energy-interface", position = {ex, ey}, force = f}
+    local p = s.create_entity{name = "substation", position = {px, py}, force = f}
     eei.electric_buffer_size = 1e10; eei.power_production = 1e10; st.anchor = p
-    st.grid[#st.grid + 1] = {x = m.x + 12, y = m.y + 13, r = 18}
+    st.grid[#st.grid + 1] = {x = px, y = py, r = 18}
     for _, n in pairs{"steel-plate", "stone-brick", "advanced-circuit"} do st.tapped[n] = game.tick end
   else
   f.worker_robots_speed_modifier = 20
@@ -2130,6 +2223,7 @@ local function start()
   st.designs = {st.D}
   -- a second bus is drawn while the ground is still free, and built later
   if st.cfg.campus and not D.campus(st) then E.log{event = "campus_failed"} end
+  D.link(st)
   D.lap("release")
   if st.cfg.bench == "planets" then harbour(st) elseif st.cfg.bench then bench(st) else release(st) end
   if st.cfg.dump == 2 and st.D2 then open_campus(st) end

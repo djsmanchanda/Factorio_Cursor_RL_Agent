@@ -3,6 +3,7 @@ local T = require("terrain")
 local E = require("engine")
 local frame = require("frame")
 local K = require("tech")
+local B = require("blocks")
 local M = {}
 local floor, ceil, abs, max, min, huge = math.floor, math.ceil, math.abs, math.max, math.min, math.huge
 
@@ -35,7 +36,9 @@ function M.first(st, promote)
   if not h.port then
     if K.locked("construction-robot") or K.locked("roboport") or not (st.tapped["flying-robot-frame"] or st.shop and st.shop.x and (st.stock_seen["electric-engine-unit"] or 0) > 0) then return end
     local m = st.designs[1].mall
-    local ents = {{n = "roboport", x = m.x + 21, y = m.y + 13}, {n = "big-electric-pole", x = m.x + 21, y = m.y + 16}}
+    if not m.port then m.port, m.pole = B.OLD_MALL.port, B.OLD_MALL.pole end   -- (a world that was begun before there was a loop)
+    local px, py = m.x + m.port[1], m.y + m.port[2]
+    local ents = {{n = "roboport", x = px, y = py}, {n = "big-electric-pole", x = m.x + m.pole[1], y = m.y + m.pole[2]}}
     E.join(st, ents, nil, true)
     st.robots_up = true
     h.port = E.add(st, {kind = "port", key = "p0", ents = ents}).id
@@ -44,7 +47,7 @@ function M.first(st, promote)
     for _, n in ipairs{"construction-robot", "logistic-robot"} do if not K.locked(n) then
       -- (a few at a time: the first five already build)
       for _ = 1, c.first / 5 do
-        local u = E.add(st, {kind = "robots", ents = {}, extra = {[n] = 5}, loads = {{n = n, q = 5, x = m.x + 21, y = m.y + 13}}})
+        local u = E.add(st, {kind = "robots", ents = {}, extra = {[n] = 5}, loads = {{n = n, q = 5, x = px, y = py}}})
         u.deps = {[h.port] = true}
         ids[#ids + 1] = u.id
       end
@@ -64,6 +67,24 @@ function M.first(st, promote)
     local function seen(x, y) if net(x, y) ~= home then far[#far + 1] = {x, y} end end
     for _, q in ipairs(st.part_chest) do if q[2].valid then seen(q[3], q[4]) end end
     for _, c in pairs(st.tap_chest) do if c.valid then seen(c.position.x, c.position.y) end end
+    -- (every chest of the mall, and all of those that gather steel: nine in one factory were seen by no robot. Two crushers lay in one, half a tile too far out, for a hundred
+    -- thousand ticks beside a full rocket, and a thousand plates of steel in another. Coal is for the engineer's fires)
+    for _, u in ipairs(st.units) do if u.done and not u.swap and (u.kind == "mall" or u.kind == "tap" and u.tag ~= "coal") then for _, e in pairs(u.ents) do
+      local x = e.e
+      if x and x.valid and x.type == "logistic-container" and not x.logistic_network then
+        local f = {x.position.x, x.position.y, mall = u.kind == "mall"}
+        far[#far + 1] = f
+        -- (no port is drawn near enough: one more, once)
+        local near = false
+        for _, q in ipairs(st.ports) do near = near or max(abs(q.x - f[1]), abs(q.y - f[2])) <= 24 end
+        if not near and not e.unseen then
+          e.unseen = true
+          if not T.ready() then T.survey(s) end
+          E.cover(st, f[1], f[2], 24)
+          E.log{event = "robots", name = "eyes", want = 1, x = f[1], y = f[2]}
+        end
+      end
+    end end end
     -- (robots load the rockets)
     local site = st.D2 and st.D2.silo and st.D2.silo.ents[1]
     if site then local n = #far; seen(site.x, site.y); if far[n + 1] then
@@ -109,7 +130,7 @@ function M.first(st, promote)
     end
     local best, bd
     for _, f in ipairs(far) do for _, p in ipairs(st.ports) do if via[p.k] and max(abs(p.x - f[1]), abs(p.y - f[2])) <= 24 then
-      local d = hops[p.k] - (f.first and 100 or 0)
+      local d = hops[p.k] - (f.first and 100 or f.mall and 50 or 0)
       if not bd or d < bd then best, bd = via[p.k], d end
     end end end
     -- everything within reach: the nearest to those that stand
