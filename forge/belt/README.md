@@ -123,6 +123,10 @@ batteries of the first robots, and the two hundred electric engines of the silo,
 roboport and puts them in five at a time, up to sixty. The chests of the mall become ones robots can take from, and roboports go up first where chests with parts
 stand: a hundred robots that see no belts build nothing. Lab speed fills the wait for the first blue pack, and quicker robots come right after the robots themselves.
 
+**The workshop runs without the engineer.** Its chests and the one beside the silo are plain ones filled by hand at first. With `logistic-system` known they are swapped like those of the
+mall ([tiers.lua](tiers.lua)): requester chests for what goes in, provider chests for what comes out, inside the reach of roboports ([fleet.lua](fleet.lua)). `Workshop.tend` says what they
+ask for: as much as the engineer brought, nothing while the bench is off, and only as much at once as half of the idle robots can carry. A chest no robot sees is still filled by hand.
+
 ## Rules
 
 1. **Ore is for mining.** A patch holds drills, their belts and poles. Furnaces, boilers and everything else stand off it.

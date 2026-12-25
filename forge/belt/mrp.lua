@@ -102,6 +102,7 @@ local function standing(req, fill, full, want, paused)
     if fill[name] and not (paused and paused[name]) then want[name] = (want[name] or 0) + f end
   end
 end
+M.standing = standing
 function M.tend(st)
   for _, b in pairs(st.tended) do
     if b.req.valid then

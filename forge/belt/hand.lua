@@ -368,13 +368,12 @@ function H.plan(st)
       if d > 0 then p.lacks = p.lacks or {}; p.lacks[n] = d; want(n, d) end
     end
   end end
-  -- parts for the workshop, as long as what it makes is still wanted
+  -- parts for the workshop, as long as what it makes is still wanted (`on`: workshop.lua)
   for _, b in ipairs(st.benches or {}) do
-    b.on = b.always or false
-    for n in pairs(b.give) do b.on = b.on or (not b.silo or st.silo and st.silo.valid) and not K.locked(n) and (st.stock_seen and st.stock_seen[n] or 0) < (b.caps and b.caps[n] or b.cap or 400) end
     for _, f in ipairs(b.fill) do
       local x = alive(f)
-      if b.hamper then f.keep = b.hamper.keep or 0; if x and x.name == "requester-chest" then x = nil end end   -- (robots see to it from then on)
+      if b.hamper then f.keep = b.hamper.keep or 0 end
+      if x and x.name == "requester-chest" and (b.hamper or x.logistic_network) then x = nil end   -- (robots see to it from then on)
       local d = x and b.on and f.keep - x.get_item_count(f.item) or 0
       f.lack = d > 0.3 * f.keep and d or nil
       if f.lack then want(f.item, d) end
