@@ -57,13 +57,15 @@ M.defaults = {
       campus_rate = {["military-science-pack"] = 0.5, ["utility-science-pack"] = 0.15}, bots = {strain = 0.6, step = 10, most = 200},
       climb = {per = 1 / 60, most = 3}, solar = {away = 200, share = 0.5, most = 60},
       planets = {"vulcanus", "gleba"}, platforms = 4,
-      goals = {"physical-projectile-damage-5", "electric-energy-distribution-2", "electric-energy-accumulators", "weapon-shooting-speed-2", "repair-pack", "planet-discovery-vulcanus", "logistic-system", "planet-discovery-gleba", "physical-projectile-damage-6", "landing-pad-unloading-bay", "tree-seeding", "asteroid-reprocessing",
+      goals = {"physical-projectile-damage-5", "electric-energy-distribution-2", "electric-energy-accumulators", "weapon-shooting-speed-2", "repair-pack", "planet-discovery-vulcanus", "logistic-system", "planet-discovery-gleba", "physical-projectile-damage-6", "tree-seeding", "asteroid-reprocessing",
         "carbon-fiber", "turbo-transport-belt", "physical-projectile-damage-7", "mining-productivity-3"},
       quick = {"advanced-material-processing"},
       extras = {"research-speed-1", "research-speed-2", "construction-robotics", "logistic-robotics", "worker-robots-speed-1", "worker-robots-storage-1", "worker-robots-speed-2", "research-speed-3",
         "research-speed-4", "mining-productivity-1", "mining-productivity-2", "speed-module", "logistics-2", "automation-3", "worker-robots-storage-2", "research-speed-5", "worker-robots-speed-3", "worker-robots-speed-4", "speed-module-2",
         -- (what still helps when all of the above waits for purple packs: pockets, arms, the ship's guns, the next planet)
-        "toolbelt", "inserter-capacity-bonus-3", "weapon-shooting-speed-3", "military-3", "planet-discovery-fulgora", "quality-module", "productivity-module-2", "laser"}},
+        "toolbelt", "inserter-capacity-bonus-3", "weapon-shooting-speed-3", "military-3", "planet-discovery-fulgora", "quality-module", "productivity-module-2", "laser",
+        -- (750 packs of four kinds, white ones too, for arms at the landing pad that nothing here is drawn for: it kept the labs busy for up to 290,000 ticks before what the ship and Gleba take)
+        "landing-pad-unloading-bay"}},
   },
   -- What is researched at the start: nil keeps the save's state. Otherwise every technology that costs a pack beyond the level is forgotten
   -- together with its bonus: "yellow", "purple", "blue", "green" (each with the packs before it), "red" or "none". The build then says what to study.
