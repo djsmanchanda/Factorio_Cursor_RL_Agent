@@ -2693,3 +2693,11 @@ continued with this one.
 - `landing-pad-unloading-bay` (750 packs each of red, green, blue and white) is no goal any more but the last of the extras: nothing Forge draws uses it. In five games from scratch it was
   done 60,000 to 290,000 ticks after `planet-discovery-gleba`, before the weapon upgrade and asteroid reprocessing.
 Evidence: all 16 Forge test files and the fast gate (940) passed; not played in full. Lifecycle: new Forge worlds only.
+
+## 2026-12-25 17:41 IST — Forge belt factory: belts of refilled mines are no longer cut in two
+- When a mine got a fresh strip, `D.refill` ([design.lua](forge/belt/design.lua)) forgot which tiles its new belt runs under. The next line dived in between the two ends of such a belt, and
+  the game joined the wrong ones: on map 5 660 tiles of iron ore stood still from 1,530,000 on in front of sixteen empty furnaces.
+Evidence: that game continued from 1.1 to 1.6 million with the repair: no buried belt without its other end, none of the sixteen furnaces without ore. The saves of the other four maps at 1.8
+million had no such cut. All 16 Forge test files and the fast gate (940) passed.
+Open: bare drills stand until a third of a line is bare, and many mines of the second factory are too small for their furnaces from the first day (in test). Lifecycle: new Forge worlds;
+belts that are cut already stay so.
