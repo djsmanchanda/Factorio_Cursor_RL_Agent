@@ -2682,3 +2682,9 @@ against 39/271/127/171/58 before both; iron plates +17% on map 1 and +10% on map
 the packing alone) and 1,687,000 on map 2 (1,721,000). In those games up to seven parts of a piece were looked at, now all are: that was tried on the two saves only. All 16 Forge test files
 and the fast gate (940) passed.
 Open: loading the freighter takes 36,000 to 126,000 ticks a round beside a finished rocket; in 24 to 58% of that time no logistic robot is free. Lifecycle: new Forge worlds only.
+
+## 2026-12-25 17:17 IST — Forge belt factory: a loaded game no longer breaks off at the coal networks
+- The survey of the ground is not part of a save, and `E.wire` ([engine.lua](forge/belt/engine.lua)) was the only one of its kind that did not draw it anew: a game loaded from a save broke off
+  ("attempt to index upvalue 'grids'") when a line of poles for the coal drills was the first thing it drew. Since fe9df4a3.
+Evidence: seen once, in a game continued from 1.3 million, at 1,518,000. All 16 Forge test files and the fast gate (940) passed. Lifecycle: saves of versions since fe9df4a3 should be
+continued with this one.
