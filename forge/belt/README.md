@@ -175,7 +175,8 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
 | [tech.lua](tech.lua) | what is known at the start and what to study next |
 | [pilot.lua](pilot.lua) | the first, robot-fed labs |
 | [terrain.lua](terrain.lua) | what the ground holds, on every planet |
-| [ship.lua](ship.lua), [expedition.lua](expedition.lua) | the freighter, its cargo and the journeys |
+| [ship.lua](ship.lua), [expedition.lua](expedition.lua) | the hauler, its cargo and the journeys |
+| [liner.lua](liner.lua) | the freighter that flies between home and the first colony by the game's own schedule |
 | [colony.lua](colony.lua), [vulcanus.lua](vulcanus.lua), [gleba.lua](gleba.lua) | factories on other planets |
 
 ## How it is built
@@ -327,7 +328,12 @@ The first rocket of a round carries what the next pieces in line lack, then come
 what holds a colony up is usually a few circuits, or plates for forty belts. The parts of the colony's first rocket are ordered with its silo, not after it. Over a colony the freighter waits while
 packs are still going into a rocket: ten robots take twenty thousand ticks for a thousand.
 
-The kit is packed as soon as the freighter stands. The engineer leaves home only when it can do without: every chest of the mall must take orders from robots, which needs `logistic-system`.
+**Two ships.** The first one is a hauler: the drawing of the freighter with two cargo bays, 99 slots instead of 59. The engineer rides on it, and it carries everything the colony begins with but
+the material of its rocket silo (13 rockets); that is its second load (14 more). When this is on its way, a freighter of the plain size is built round a hub of its own: the game asks for its parts by
+itself. It flies home and back for good on one schedule, and leaves when all requests of the planet below are met, with magazines and fuel for the way. (`fuel_full` never comes true while
+chemical plants pump straight into the thruster, and `damage_taken` makes a ship leave because it was hit: a hole in the deck is an open request instead and holds it.)
+
+The kit is packed as soon as the hauler stands. The engineer leaves home only when it can do without: every chest of the mall must take orders from robots, which needs `logistic-system`.
 
 A rocket lifts a ton, and that is what a journey costs most of. It takes 100 belts, but plates and gears for 1,000. So belts and pipes are made on the spot by hand, and
 on Gleba two machines beside the water pipe mix the concrete for the silo from bricks. A silo is of no use before its last part is there: when a colony lacks

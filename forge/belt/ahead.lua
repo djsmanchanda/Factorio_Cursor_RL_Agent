@@ -21,7 +21,7 @@ local function known(st)
   for _, id in ipairs(st.queue) do local u = st.units[id]; if (u.stage or 0) < E.LATER then for n, q in pairs(u.bom) do add(n, q) end end end
   if st.cfg.planets and not st.ship_parts and not st.ship then
     if not st.ship_bill then
-      local ents, tiles = Ship.plan(); S.solid(tiles)
+      local ents, tiles = Ship.plan(false, true); S.solid(tiles)
       st.ship_bill = S.bill(ents)
       local n = 0
       for _, t in pairs(tiles) do if t[1] < -5 or t[1] > 4 or t[2] < -5 or t[2] > 4 then n = n + 1 end end

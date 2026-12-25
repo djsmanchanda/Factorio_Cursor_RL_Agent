@@ -292,3 +292,13 @@ Evidence, five maps, one game each from scratch to 1.5 million, against 6e5f41a3
 1,126/1,280/-/1,285/1,467 against 1,178/1,262/1,218/1,415/none (map 3 was stopped by the memory guard at 1,168,000). All 17 Forge test files and the fast gate (940) passed.
 Tried and dropped the same evening: fast inserters before automation-2 with the belt zone opened whole (landings between 101,000 sooner and 179,000 later); 350 instead of 200 logistic robots
 after departure (no milestone sooner). Lifecycle: new Forge worlds only.
+
+## 2026-12-25 22:00 IST — Forge belt factory: a hauler for the first journey, a freighter on a fixed schedule after it
+- The engineer rides on a hauler of its own with two cargo bays (99 slots): it takes all that Vulcanus begins with, and on its second journey the material of the rocket silo there. Then a smaller
+  freighter is built and flies between the two for good, on the game's own schedule and conditions ([liner.lua](forge/belt/liner.lua)). The user's way.
+Evidence, five maps, one game each from saves of 6e5f41a3 before its ship was drawn (900,000 to 1.2 million) to 2.0 million, against 6e5f41a3: first packs of Vulcanus at home
+1,639/1,507/1,460/1,729 thousand on maps 1 to 4 against 1,662/1,767/1,625/1,742; the colony done 1,670/1,538/1,500/1,764 against 1,709/1,767/1,669/1,836. The memory guard stopped maps 2 and 5 at
+1,539,000 and 1,596,000; map 5 has no packs in either by then. The engineer leaves 35,000 to 114,000 later. Joined with f77bbe7b afterwards and tested, not played yet. All 18 Forge test files
+and the fast gate (940) passed.
+Open: Gleba is reached no sooner (1,920/1,785/1,996 against 1,847/1,801/1,951 on maps 1, 3 and 4): the engineer is flown home first and the next kit is loaded only then. Lifecycle: new Forge
+worlds; in a running game only before its first ship is drawn.
