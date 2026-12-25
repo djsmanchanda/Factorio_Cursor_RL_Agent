@@ -442,7 +442,9 @@ function H.plan(st)
         end
       end
       -- (a camp that comes up one errand sooner has fifty robots building in the meantime, and a rocket that waits for its load keeps the next from being built)
-      local uhot = u.kind == "camp" or u.kind == "freight" or nil
+      -- (so does all that was moved to the front of the queue because something waits for it: once marked on the ground it was one among a thousand pieces again, and the two machines
+      -- for the blue chips of the silo stood sixty-seven thousand ticks after their technology, with four hundred red circuits and a thousand green ones lying ready)
+      local uhot = H.urgent(u)
       local uroc = u.kind == "freight" or nil
       local upl = u.placed
       for i = n0 + 1, #todo do
@@ -1188,6 +1190,8 @@ local function refuge(h)
 end
 -- An errand that comes to nothing: arrived, and there is nothing to put down or take. For ten seconds that can be a matter of waiting; then the same place is left alone for a minute.
 -- (The nearest errand always won again: one engineer stood for two hundred thousand ticks before a full chest of the mall with parts for it, and a half loaded rocket waited.)
+-- What the engineer builds and fetches for before all that merely lies nearer: a camp, a rocket's load, and whatever was moved to the front of the queue (`promote`, control.lua).
+function H.urgent(u) return u.kind == "camp" or u.kind == "freight" or u.first or nil end
 function H.spot(what, x, y) return what .. ":" .. floor(x) .. ":" .. floor(y) end
 function H.in_vain(h, b, now)
   local k = H.spot(b.what, b.x, b.y)
