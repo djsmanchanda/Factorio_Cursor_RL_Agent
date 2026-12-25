@@ -102,12 +102,14 @@ function P.tend(st, set_requests, ahead)
     end
   end
   local t, want, group = f.current_research, {}, {}
+  local lab_n = st.hand and max(1, #p.labs) or 4
   if t then
-    -- a few more than the technology takes: the last red pack may lie in one lab and the last green one in another
+    -- a few more than the technology takes, plus a standing lookahead buffer in scratch games so labs stay fed across transitions
     local rest = ceil(t.research_unit_count * (1 - f.research_progress)) + 4
+    if st.hand then rest = max(rest, min(ahead, lab_n * 4)) end
     for _, g in pairs(t.research_unit_ingredients) do
       if not P.PACKS[g.name] then want, group = {}, {}; break end
-      local have, short, each = 0, 0, st.hand and min(12, ceil(rest * g.amount / #p.labs)) or 0
+      local have, short, each = 0, 0, st.hand and min(12, max(4, ceil(rest * g.amount / lab_n))) or 0
       for _, e in ipairs(p.ents) do if e.pilot == "lab" then
         local m = s.find_entity("lab", {e.x, e.y})
         local q = m and m.get_inventory(defines.inventory.lab_input).get_item_count(g.name)
@@ -124,6 +126,20 @@ function P.tend(st, set_requests, ahead)
         want[g.name] = min(lack, 24)
         local chest = p.chest.get_inventory(defines.inventory.chest).get_item_count(g.name)
         if lack > chest then group[#group + 1] = {g.name, min(lack - chest, ahead)} end
+      end
+    end
+  elseif st.hand and not st.lab_up then
+    -- keep unlocked pilot packs topped up during brief gaps between technologies
+    for _, pname in ipairs{"automation-science-pack", "logistic-science-pack"} do
+      if not K.locked(pname) then
+        local each, short = 4, 0
+        for _, e in ipairs(p.ents) do if e.pilot == "lab" then
+          local m = s.find_entity("lab", {e.x, e.y})
+          local q = m and m.get_inventory(defines.inventory.lab_input).get_item_count(pname)
+          if q then short = short + max(0, each - q) end
+        end end
+        want[pname] = each
+        if short > 0 then group[#group + 1] = {pname, min(short, ahead)} end
       end
     end
   end

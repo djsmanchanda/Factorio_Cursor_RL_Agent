@@ -1211,9 +1211,9 @@ local function study(st)
   local path = begun and K.road({}, st.cfg.scratch.path) or {}
   begun = begun and #path > 0
   if cur_res and begun and mod300 then
-    local on = false
-    for _, n in ipairs(path) do if n == cur_res.name then on = true; break end end
-    if not on then st.study_i = 0 end
+    -- Re-check the ordered critical path every 5s so a newly unlocked earlier step (plastics, robots, rocket-silo)
+    -- immediately preempts a lower-priority filler tech (research-speed-2, productivity-module, toolbelt) while saving its progress.
+    st.study_i = 0
   end
   if cur_res and (not (st.study_i == #goals or st.study_i == 0) or not mod300) then return end
   local stats = f.get_item_production_statistics(storage.world or "nauvis")
@@ -1713,11 +1713,11 @@ local function plan(st)
   -- What the colonies order comes first and is set aside: the freighter waits for it, while belts can be swapped for better ones and solar fields put up
   -- at home any time.
   local order = {}
-  for _, q in ipairs(st.standing or {}) do
+  for _, l in ipairs{st.standing or {}, st.standing_more or {}} do for _, q in ipairs(l) do
     local have = min(left[q[1]] or 0, q[2])
     if have > 0 then left[q[1]] = left[q[1]] - have end
     if q[2] > have then order[#order + 1] = {q[1], q[2] - have} end
-  end
+  end end
   local needs, keep, held = {}, {}, nil
   -- a part lost on the way would leave its piece open for ever: after two minutes the mall makes it again
   local old, pair
@@ -1816,16 +1816,19 @@ local function plan(st)
     local extra_steps
     -- A step is in front until it stands, not until its last piece is ordered: only what works helps to build the next one. A handful of pieces at the far
     -- end holds nobody up.
+    local space_busy = (st.orbit and st.orbit.step ~= "run")
+      or (st.ship and st.ship.step ~= "run" and not (st.hand and st.hand.away))
+      or (st.wanting and game.tick - st.wanting < 1200)
+    local post_silo = st.crew_up and st.silo and st.silo.valid and not space_busy
     if st.cfg.scratch.strict then
       local open = {}
       for i = 1, an do local u = units[active[i]]; if (u.stage or u.base) and u.kind ~= "retire" and u.kind ~= "clear" and u.kind ~= "road" then local sg = u.stage or 0; open[sg] = (open[sg] or 0) + (u.open or 1) end end
-      local rest_lim = st.cfg.scratch.rest
+      local rest_lim = post_silo and st.cfg.scratch.rest * 3 or st.cfg.scratch.rest
       for i, n in pairs(open) do if n > rest_lim then extra_steps = extra_steps or {}; extra_steps[i] = true; front = min(front or 1e9, i) end end
     end
-    -- Packs made by hand are the dearest thing of all: they wait until a step close by cannot go on without the labs.
-    -- (unless plates lie about in heaps: then an idle mall makes some, after everything else)
-    if packs and front and (labs or 1e9) > front + 2 then
-      if (left["iron-plate"] or 0) > (st.ring and 400 or 1200) and (left["copper-plate"] or 0) > 300 then idle_packs = packs end
+    -- Packs made by hand are the dearest thing of all: keep research ahead of construction so labs stay fed instead of stalling at tech walls.
+    if packs and front and (labs or 1e9) > front + (st.ring and st.ring.on and 5 or 2) then
+      if (left["iron-plate"] or 0) > (st.ring and st.ring.on and 150 or st.ring and 400 or 1200) and (left["copper-plate"] or 0) > (st.ring and st.ring.on and 80 or 300) then idle_packs = packs end
       packs = nil
     end
     st.labs_for = labs
@@ -1840,7 +1843,7 @@ local function plan(st)
     -- Nothing of the step in front could be started for two minutes: one part is missing, and the next step need not wait for it. After two more the one
     -- after that joins in.
     if front ~= st.low then st.low, st.front_t = front, game.tick end
-    local more = front and floor((game.tick - st.front_t) / 7200) + (st.crew_up and not st.cfg.scratch.strict and 1 or 0) or 0
+    local more = front and floor((game.tick - st.front_t) / 7200) + (post_silo and 2 or 0) or 0
     -- One thing at a time is for hard times: parts that go into a second building are missing in the first. With plates, gears and circuits to spare nothing is
     -- taken away from anybody, and the walk to the last pole of one step can set the first ones of the next.
     if front and st.lab_up then
@@ -1858,7 +1861,7 @@ local function plan(st)
       for i in pairs(steps) do if i > front and (i < E.LATER or front >= E.LATER) then seen_s[i] = true; next_[#next_ + 1] = i end end
       if extra_steps then for i in pairs(extra_steps) do if i > front and not seen_s[i] and (i < E.LATER or front >= E.LATER) then next_[#next_ + 1] = i end end end
       table.sort(next_)
-      front = next_[min(more, #next_, 3)] or front   -- (never more than that: a dozen things begun at once is how it all came to a stop)
+      front = next_[min(more, #next_, post_silo and 5 or 3)] or front   -- (never more than that: a dozen things begun at once is how it all came to a stop)
     end
     -- wood for all the poles of this step and the next: one walk to the trees
     if front and K.locked("medium-electric-pole") then
@@ -1917,7 +1920,7 @@ local function plan(st)
     -- (never what makes electricity while blocks are held back for want of it: the rocket waited for a load, that for new lines, those for power, and four poles for the boilers
     -- waited for the rocket. A third of one game went by like that)
     if st.held_t and u.kind:find("^steam") then return false end
-    return pressed and ((u.stage or 0) >= E.LATER or u.kind == "solar" and not st.held_t or u.kind == "up-tier" and u.bom["electric-furnace"]) and true or false
+    return pressed and ((u.stage or 0) >= E.LATER or u.kind == "solar" and not st.held_t or u.kind == "up-prod" or u.kind == "up-tier" and u.bom["electric-furnace"]) and true or false
   end
   local spill = front and st.cfg.scratch.spill and game.tick - (st.front_t or 0) > st.cfg.scratch.spill
   -- Electric furnaces are the dearest part of a line, and without its belts they do nothing. (Fifty-six stood in the second factory without a piece of ore, with
@@ -1935,8 +1938,12 @@ local function plan(st)
   local kept_base = not st.hand and not st.tapped["advanced-circuit"] and not K.locked("passive-provider-chest") and st.vital_open or 0
   local hand_away = st.hand and st.hand.away
   local gone = Fleet.beyond(st)   -- (what robots cannot reach takes nobody's place)
-  local bulk_cap = st.hand and st.cfg.scratch.bulk or 0
-  local open_cap = st.hand and (front and bulk_cap or st.cfg.scratch.open) or 0
+  local space_busy_open = (st.orbit and st.orbit.step ~= "run")
+    or (st.ship and st.ship.step ~= "run" and not (st.hand and st.hand.away))
+    or pressed
+  local post_silo_open = st.crew_up and st.silo and st.silo.valid and not space_busy_open
+  local bulk_cap = st.hand and (post_silo_open and max(st.cfg.scratch.bulk, 120) or st.cfg.scratch.bulk) or 0
+  local open_cap = st.hand and (front and bulk_cap or (post_silo_open and max(st.cfg.scratch.open, 40) or st.cfg.scratch.open)) or 0
   local silo_valid = st.silo and st.silo.valid or false
   local orbit_step = st.orbit and st.orbit.step
   local lab_or_bench = st.lab_up or st.gen_bench
@@ -2090,6 +2097,9 @@ local function plan(st)
   end
   local tiles = st.hand and not pressed and Ahead.order(st, left)
   if tiles then needs[#needs + 1] = tiles end
+  if st.hand and not pressed and st.hand.gear_want and #st.hand.gear_want > 0 and (stock["steel-plate"] or 0) >= 250 then
+    needs[#needs + 1] = st.hand.gear_want
+  end
   st.held = held
   if clear and not st.units[clear].placed and game.tick - (st.cleared or -1e9) > 1800 then st.cleared = game.tick; promote(st, {clear}) end
   st.wall = wall and {wall, ahead}

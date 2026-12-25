@@ -143,14 +143,22 @@ function B.row_cells(F, spec, seq, i0, i1, machine, joint)
       local s = SLOT[at]
       if not armed[at] then armed[at] = true; e[#e + 1] = F:ent(s[1], p + s[2], s[3], s[4]) end
     end
+    if c.inp2 then local s = SLOT[joint and joint[c.inp2] and NEAR[c.inp2] or c.inp2]; e[#e + 1] = F:ent(s[1], p + 2, s[3], s[4]) end
     local box = spec.chest and F:ent("passive-provider-chest", p, 7, nil, 1, 1, {bar = 6, part = spec.chest}) or c.stock and F:ent("passive-provider-chest", p, 7, nil, 1, 1, {part = c.recipe}) or nil
     if c.out then e[#e + 1] = F:ent("inserter", p, 6, N, 1, 1, c.stock and {stock = {c.recipe, c.stock}, box = box} or nil) end
+    if c.out and c.out2 then e[#e + 1] = F:ent("inserter", p + 1, 6, N) end
     if box then e[#e + 1] = box end
     -- hand over to the neighbours that take this part
     if c.feeds then
       local right, left = seq[i + 2], seq[i]
-      if right and spec.cells[right].takes and spec.cells[right].takes[c.recipe] then e[#e + 1] = F:ent("inserter", p + 3, 4, W) end
-      if left and spec.cells[left].takes and spec.cells[left].takes[c.recipe] then e[#e + 1] = F:ent("inserter", p - 1, 4, E) end
+      if right and spec.cells[right].takes and spec.cells[right].takes[c.recipe] then
+        e[#e + 1] = F:ent("inserter", p + 3, 4, W)
+        if c.feeds2 then e[#e + 1] = F:ent("inserter", p + 3, 3, W) end
+      end
+      if left and spec.cells[left].takes and spec.cells[left].takes[c.recipe] then
+        e[#e + 1] = F:ent("inserter", p - 1, 4, E)
+        if c.feeds2 then e[#e + 1] = F:ent("inserter", p - 1, 3, E) end
+      end
     end
     -- a lab row keeps the side of its last lab free for packs that come from elsewhere
     e[#e + 1] = F:ent("medium-electric-pole", p + 3, c.machine == "lab" and i == #seq - 1 and 6 or 5)
@@ -180,6 +188,7 @@ function B.fluid_cells(F, spec, i0, i1, machine, joint)
     if plant then e[#e + 1] = F:ent("pipe", p, 2); e[#e + 1] = F:ent("pipe", p + 2, 2) else e[#e + 1] = F:ent("pipe", p + 1, 2) end
     e[#e + 1] = F:ent("long-handed-inserter", plant and p + 1 or p, 2, S)
     if spec.belts.C then e[#e + 1] = F:ent("inserter", p, 6, S) end
+    if spec.belts.C and spec.c2 then e[#e + 1] = F:ent("inserter", p + 1, 6, S) end
     if spec.belts.D and not (joint and joint.D) then e[#e + 1] = F:ent("long-handed-inserter", p + 2, 6, S) end
     e[#e + 1] = F:ent("medium-electric-pole", p + 3, 5)
   end
@@ -279,6 +288,11 @@ function B.lab_chain(F, n)
   local e = {}
   for i = 0, n - 2 do e[#e + 1] = F:ent("inserter", 5 + 4 * i, 3, E) end
   return e
+end
+-- Requester chest and long-handed inserter into the last lab for outer packs that have no belt of their own (electromagnetic, cryogenic).
+-- Sits on q = 0 (free when A and B share q = 1) and q = 2 (free beside the last lab); `lab_chain` hands them down the row.
+function B.lab_outer(F, n, ask)
+  return {F:ent("requester-chest", 4 * n, 0, nil, 1, 1, {ask = ask}), F:ent("long-handed-inserter", 4 * n, 2, N)}
 end
 
 ---------------------------------------------------------------- oil block

@@ -1,4 +1,4 @@
--- Path: forge/belt/ship.lua | Purpose: The freighter: a platform that makes its own fuel from asteroids, defends itself and carries goods between planets.
+-- Path: forge/belt/ship.lua | Purpose: The hauler and the freighter: platforms that make their own fuel from asteroids, defend themselves and carry goods between planets.
 --
 -- Every tile costs twenty plates of steel and a fiftieth of a rocket, so the first ship is as small as it can be, and `plan(true)` is the same ship grown:
 -- everything of the small one stays where it is.
@@ -7,6 +7,7 @@
 -- thruster could burn, and it flies nearly as fast: a full thruster gets only half as much out of its fuel, and drag grows with the square of the speed.
 -- Magazines come from plates that fly along, as a rocket lifts plates for 250 of them but only 100 magazines, and from the ore that drifts by.
 -- Solar panels carry the average load, accumulators the peaks, when all crushers run at once.
+-- The hauler, which takes the engineer and everything a colony begins with, is the same ship with cargo bays (`plan(grown, true)`).
 local frame = require("frame")
 local E = require("engine")
 local M = {}
@@ -15,8 +16,12 @@ M.AMMO, M.KEEP, M.PACE, M.WING = "firearm-magazine", 1000, 80, 1
 -- What flies along to put back what asteroids knock off: the platform does that by itself, in flight too.
 M.SPARE = {["transport-belt"] = 4, inserter = 2, ["fast-inserter"] = 2, ["gun-turret"] = 2, ["asteroid-collector"] = 2, ["solar-panel"] = 1, accumulator = 1, ["repair-pack"] = 20, ["space-platform-foundation"] = 10}
 
+-- A bay is hold and nothing else: no arm takes from it or puts into it, it has to touch the hub or another bay, and its middle lies on even coordinates (drawn on odd ones its blueprint
+-- vanished as soon as the platform came to it). The hub has arms on all four sides, so on the left the two guns beside it go out to the belt of the wing, and two bays in a row lie in
+-- their place. That is twice twenty slots for some forty tiles, less than one rocket.
+M.BAYS, M.SLOTS = 2, 20
 -- Hub on tiles -4 .. 3 both ways, the bow at -y, the thruster at +y. The arms of the hub stand on the ring of deck that comes with it.
-function M.plan(grown)
+function M.plan(grown, hauler)
   local e, F = {}, frame(nil, 0, 0, 0)
   local function put(n, x, y, d, w, h, extra) e[#e + 1] = F:ent(n, x, y, d, w, h, extra) end
   local ammo = {filter = M.AMMO}
@@ -38,17 +43,26 @@ function M.plan(grown)
     put("fast-inserter", at(4), -4, back, 1, 1, ammo)
     put("transport-belt", at(5), -4, N); put("transport-belt", at(5), -5, N); put("transport-belt", at(5), -6, out)
     put("fast-inserter", at(5), -7, SO); gun(5, -9)
-    for _, y in ipairs{-3, -1} do put("fast-inserter", at(4), y, back, 1, 1, ammo); gun(5, y) end
+    local bays = hauler and s == -1
+    if not bays then for _, y in ipairs{-3, -1} do put("fast-inserter", at(4), y, back, 1, 1, ammo); gun(5, y) end end
     -- further out one more, and later three: the belt goes on and down between them
-    local wing = grown and 3 or M.WING
+    local wing = bays and 2 or grown and 3 or M.WING
     if wing > 0 then
       put("transport-belt", at(6), -6, out)
       for y = -6, 3 * wing - 9 do put("transport-belt", at(7), y, SO) end
       for i = 1, wing do put("fast-inserter", at(8), 3 * i - 9, back); gun(9, 3 * i - 10) end
     end
+    -- (the bays are in the way down: an arm hands the magazines over to a second belt, out between the two guns)
+    if bays then
+      put("fast-inserter", at(8), -5, back)
+      for x = 9, grown and 14 or 11 do put("transport-belt", at(x), -5, out) end
+      put("fast-inserter", at(11), -6, SO); gun(11, -8)
+      if grown then put("fast-inserter", at(14), -6, SO); gun(14, -8); put("fast-inserter", at(14), -4, N); gun(14, -3) end
+    end
   end
   -- ice to water, and that under the arms of the hub to both plants
   put("inserter", -5, 3, EA); put("chemical-plant", -8, 2, W, 3, 3, {recipe = "ice-melting"})
+  if hauler then for i = 1, M.BAYS do put("cargo-bay", -4 - 4 * i, -2, N, 4, 4) end end
   put("pipe", -5, 4); put("pipe-to-ground", -4, 4, W); put("pipe-to-ground", 0, 4, EA); put("pipe", 1, 4)
   -- Magazines from ore, on their own: down a belt past four furnaces, and the plates come back to a machine that puts nothing but magazines into the hub. (Plates
   -- in the hub go down to whoever asks for them below. A ship with one furnace, a quarter of the magazines, hung over Vulcanus until its guns were empty.)

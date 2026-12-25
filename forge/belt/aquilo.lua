@@ -7,7 +7,7 @@ local N, EAST, S, W = 0, 4, 8, 12
 local CRYO, PACK, ICE = "cryogenic-plant", "cryogenic-science-pack", "ice-platform"
 local BOX, REQ, ARM = "passive-provider-chest", "requester-chest", "fast-inserter"
 local HEAT, ROD, PLATE = "heat-pipe", "uranium-fuel-cell", "lithium-plate"
-local A = {PACK = PACK, LOAD = 400, DIG = {}, GATHER = {}, DUG = {[ICE] = true, [CRYO] = true, ice = true}}
+local A = {PACK = PACK, LOAD = 400, FLOW = {"lithium", PLATE}, DIG = {}, GATHER = {}, DUG = {[ICE] = true, [CRYO] = true, ice = true}}
 A.MADE = {["rocket-silo"] = {["steel-plate"] = 1000, concrete = 1000, pipe = 100, ["processing-unit"] = 200, ["electric-engine-unit"] = 200}}
 A.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-fuel"] = 100}
 A.SPARE = {[ROD] = 10, ["holmium-plate"] = 100, ["solid-fuel"] = 40}
