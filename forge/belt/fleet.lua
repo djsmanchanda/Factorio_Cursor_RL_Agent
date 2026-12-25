@@ -133,6 +133,33 @@ function M.first(st, promote)
       local d = hops[p.k] - (f.first and 100 or f.mall and 50 or 0)
       if not bd or d < bd then best, bd = via[p.k], d end
     end end end
+    -- With robots to spare the next one goes to where most of the open work lies, for each port it takes to get there. (A hundred and nineteen of them slept while the engineer
+    -- laid a thousand belts by hand, and two of those lay within their reach: the ports for the others were drawn, and none was ever put up for work alone)
+    if not best and st.crew_up then
+      local idle = 0
+      for _, n in pairs(E.force().logistic_networks[s.name] or {}) do if n.network_id == home then idle = n.available_construction_robots end end
+      if idle >= 30 then
+        local at = {}
+        for _, id in ipairs(st.active) do local u = st.units[id]
+          if not u.swap and not u.waited then for _, e in pairs(u.ents) do if not (e.e and e.e.valid) then
+            local k = floor(e.x / 16) * 4096 + floor(e.y / 16)
+            at[k] = at[k] or {floor(e.x / 16) * 16 + 8, floor(e.y / 16) * 16 + 8, 0}; at[k][3] = at[k][3] + 1
+          end end end
+        end
+        local top
+        for _, p in ipairs(st.ports) do if via[p.k] and hops[p.k] > 0 then
+          local n = 0
+          for _, c in pairs(at) do if max(abs(p.x - c[1]), abs(p.y - c[2])) <= 47 then
+            -- (what a port that stands reaches is no reason for another one)
+            local seen_ = false
+            for _, q in ipairs(st.ports) do if hops[q.k] == 0 and max(abs(q.x - c[1]), abs(q.y - c[2])) <= 47 then seen_ = true; break end end
+            if not seen_ then n = n + c[3] end
+          end end
+          if n >= 40 * hops[p.k] and (not top or n / hops[p.k] > top) then top = n / hops[p.k]; best, bd = via[p.k], 500 end
+        end end
+        if best then E.log{event = "robots", name = "work", want = floor(top), idle = idle} end
+      end
+    end
     -- everything within reach: the nearest to those that stand
     if not best then for i, w in ipairs(st.wait_ports) do for _, q in ipairs(st.ports) do if st.posts[q.k] and st.posts[q.k].active then
       local d = max(abs(q.x - w.e.x), abs(q.y - w.e.y))

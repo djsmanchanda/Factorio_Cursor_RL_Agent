@@ -54,7 +54,7 @@ M.defaults = {
     -- (belts lie about by the thousand before science asks for its next supply line: five hundred of them are no reason to do without it. Of the five steel lines
     -- that purple science would like only two are drawn: it comes last, and the others would take the ground and the ore of the second bus)
     set = {rate = 0.65, joint = true, longest_run = 600, steel_lines = 2, parts = {belt = 3, kit = 1}, parts_rate = {belt = 1.8}, feed = true, duty = 0.5, power_margin = 1.6, depots = false, campus = true, campus_from = "research", space = true, silo_rate = 0.25,
-      campus_rate = {["military-science-pack"] = 0.3, ["utility-science-pack"] = 0.15}, bots = {strain = 0.6, step = 10, most = 200},
+      campus_rate = {["military-science-pack"] = 0.5, ["utility-science-pack"] = 0.15}, bots = {strain = 0.6, step = 10, most = 200},
       climb = {per = 1 / 60, most = 3}, solar = {away = 200, share = 0.5, most = 60},
       planets = {"vulcanus", "gleba"}, platforms = 4,
       goals = {"physical-projectile-damage-5", "electric-energy-distribution-2", "electric-energy-accumulators", "weapon-shooting-speed-2", "repair-pack", "planet-discovery-vulcanus", "logistic-system", "planet-discovery-gleba", "physical-projectile-damage-6", "landing-pad-unloading-bay", "tree-seeding", "asteroid-reprocessing",
