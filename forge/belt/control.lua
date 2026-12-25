@@ -726,7 +726,7 @@ local function open_campus(st)
   st.D, st.designs, st.slots = d, {first, d}, d.ports
   local lab = first.lab
   -- An engineer takes one thing after the other: steel, of which everything after it is made; what a silo is built from; the silo with the areas that feed it
-  -- two parts in five; the platform's cargo; then the rest of those areas, the other taps and military science for the guns of the freighter. Utility science, which no journey needs, comes last.
+  -- two parts in five; the platform's cargo; military science for the guns of the freighter; then the rest of those areas and the other taps. Utility science, which no journey needs, comes last.
   local function step(later)
     if not st.hand then return end
     st.last = (st.last or #st.cfg.order) + 1
@@ -741,20 +741,10 @@ local function open_campus(st)
   for item in pairs(d.taps) do items[#items + 1] = item end
   table.sort(items)
   local own = {require = require_, lane_to = lane_to, row_base = row_base, row_unit = row_unit}
-  if st.hand then
-    step(); tap("steel-plate"); power_up(st)
-    -- (the workshop makes enough engines for a silo and fifty robots: the line for them, and the one for frames, can come after it)
-    local shop = st.shop and st.shop.x
-    step(); tap("processing-unit"); if not shop then tap("electric-engine-unit") end; power_up(st)
-    for _, l in ipairs(first.labs) do E.emit(st, "lab-chain", B.lab_chain(l.F, l.cells), {nowire = true, size = 40}) end
-    if d.silo then S.open(st, own, nil, step, shop); Workshop.hopper(st, d.silo); power_up(st) end
-    step(); for _, item in ipairs{"rocket-fuel", "low-density-structure", not shop and "flying-robot-frame" or nil} do tap(item) end; power_up(st)
-    step(); if d.silo then S.open(st, own, 0.6); power_up(st) end
-    step(); for _, item in ipairs(items) do tap(item) end; if d.silo and shop then S.chests(st, own) end; power_up(st)
-  else
-    for _, l in ipairs(first.labs) do E.emit(st, "lab-chain", B.lab_chain(l.F, l.cells), {nowire = true, size = 40}) end
-  end
-  for _, x in ipairs(d.exports) do
+  local built = {}
+  local function export(x)
+    if built[x.item] then return end
+    built[x.item] = true
     step(x.item ~= "military-science-pack")   -- (no ship flies before its guns are good enough, and those take military packs)
     for _, p in ipairs(d.rows) do if p.spec.product == x.item then
       for slot, l in pairs(p.row.inp) do require_(st, l, p.row.need[slot] * p.row.take) end
@@ -766,6 +756,23 @@ local function open_campus(st)
       power_up(st)
     end end
   end
+  if st.hand then
+    step(); tap("steel-plate"); power_up(st)
+    -- (the workshop makes enough engines for a silo and fifty robots: the line for them, and the one for frames, can come after it)
+    local shop = st.shop and st.shop.x
+    step(); tap("processing-unit"); if not shop then tap("electric-engine-unit") end; power_up(st)
+    for _, l in ipairs(first.labs) do E.emit(st, "lab-chain", B.lab_chain(l.F, l.cells), {nowire = true, size = 40}) end
+    if d.silo then S.open(st, own, nil, step, shop); Workshop.hopper(st, d.silo); power_up(st) end
+    step(); for _, item in ipairs{"rocket-fuel", "low-density-structure", not shop and "flying-robot-frame" or nil} do tap(item) end; power_up(st)
+    -- (the guns of the freighter take seven hundred military packs, at three in ten seconds: four games had everything ready and waited for those alone, up to
+    -- eighty thousand ticks)
+    for _, x in ipairs(d.exports) do if x.item == "military-science-pack" then export(x) end end
+    step(); if d.silo then S.open(st, own, 0.6); power_up(st) end
+    step(); for _, item in ipairs(items) do tap(item) end; if d.silo and shop then S.chests(st, own) end; power_up(st)
+  else
+    for _, l in ipairs(first.labs) do E.emit(st, "lab-chain", B.lab_chain(l.F, l.cells), {nowire = true, size = 40}) end
+  end
+  for _, x in ipairs(d.exports) do export(x) end
   if not st.hand then
     for _, item in ipairs(items) do tap(item) end
     if d.silo then S.open(st, own) end
@@ -1750,6 +1757,9 @@ local function plan(st)
   -- no more coal take none of it. (Batteries, steel and red circuits went into those, and the first kit was a hundred thousand ticks late.)
   local pressed = st.hand and st.wanting and game.tick - st.wanting < 1200
   local function yields(u)
+    -- (never what makes electricity while blocks are held back for want of it: the rocket waited for a load, that for new lines, those for power, and four poles for the boilers
+    -- waited for the rocket. A third of one game went by like that)
+    if st.held_t and u.kind:find("^steam") then return false end
     return pressed and ((u.stage or 0) >= E.LATER or u.kind == "solar" and not st.held_t or u.kind == "up-tier" and u.bom["electric-furnace"]) and true or false
   end
   local spill = front and st.cfg.scratch.spill and game.tick - (st.front_t or 0) > st.cfg.scratch.spill
@@ -1825,6 +1835,11 @@ local function plan(st)
         keep[#keep + 1] = id
         -- (a load that waits for the labs takes parts from nobody: nothing at home has to stand still for it)
         if u.kind == "freight" and not ok and not barred then st.wanting = game.tick end
+        -- a line that has its ore and its belts and only waits for furnaces: tiers.lua swaps no old ones meanwhile
+        if ready and not ok and st.hand and u.kind ~= "up-tier" and (u.bom["electric-furnace"] or 0) > usable("electric-furnace") then
+          u.cold = u.cold or game.tick
+          if game.tick - u.cold > 6000 then st.cold = game.tick end
+        end
         local group = {}
         if not barred then for n, q in pairs(u.bom) do
           local have = min(usable(n), q)
@@ -1859,13 +1874,16 @@ local function plan(st)
   -- pieces that keep waiting for power would fill the whole window: the next boilers then go first
   st.held_t = held and (st.held_t or game.tick) or nil
   local tight = st.held_t and game.tick - st.held_t > 1200
-  if held and tight and game.tick - (st.promoted or -1e9) > 1800 then
+  -- (in a new game before it comes to that: a module takes ten to twenty thousand ticks to stand, and until then nothing else is begun)
+  local soon = st.hand and st.lab_up and st.live_mw > 0.72 * generation(st)
+  if (held and tight or soon) and game.tick - (st.promoted or -1e9) > 1800 then
     st.promoted = game.tick
     local first, on_way = {}, false
+    if not held then for _, id in ipairs(st.active) do if st.units[id].kind:find("^steam") then on_way = true end end end
     for _, id in ipairs(st.queue) do
       local k = st.units[id].kind
       if k:find("^steam") or k == "water" then first[#first + 1] = id; if k == "steam" then promote(st, first); on_way = true; break end end
-      if k == "solar" then on_way = true end
+      if k == "solar" and not (st.hand and held and game.tick - st.held_t > 6000) then on_way = true end
     end
     -- everything drawn already stands and it is still not enough: another steam module, or five more fields of panels
     if not on_way then

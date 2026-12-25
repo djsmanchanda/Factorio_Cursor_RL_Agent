@@ -2576,3 +2576,15 @@ Landed on Vulcanus 1,266/1,317 on maps 1 and 2 against 1,289 on map 2 only. Blue
 science. All 15 Forge test files and the fast gate (940) passed. Maps 1 to 4 were played without the last change (the gaps in the smelter head), which alters only layouts that fail.
 Open: building stops for want of power (30% of the time on map 2), and the freighter waits for the weapon upgrade.
 Lifecycle: new Forge worlds only.
+
+## 2026-12-25 12:12 IST — Forge belt factory: building no longer waits for power
+- A circle: a rocket waited for its load, that for new lines, those for power, and the next boilers, short of four poles, were put off because a rocket waited. What makes steam is
+  never put off now while blocks are held back for want of power.
+- The next steam module is begun when three quarters of the plant are in use, not when nothing can be switched on any more, and fields of panels in the queue no longer count as power
+  on its way once the shortage lasts.
+- Military science is built before the second half of the silo's supply: its packs pay for the weapon upgrade that the engineer waits for before leaving.
+Evidence, five maps, one game each from the same saves at 400,000 (map 5: another save) to 1.4 million, against the same version without the two power changes: reports with blocks
+held back 4/12/1/0/5% against 32/34/17/12/15%. White science 843/945/1,100/1,083/1,120 thousand against 891/922/1,009/1,064/1,195, freighter 1,092/1,184/1,264/1,313/1,348 against
+1,087/1,108/1,240/1,273/1,344, landing 1,220/1,380/1,398/none/none against 1,245/1,401/1,368/none/none. So the shortage is gone, and the games are not faster on average yet: maps 1
+and 5 gain, 3 and 4 lose. (Map 5's comparison is 4d46589f, which builds military science later.) All 15 Forge test files and the fast gate (940) passed. A new game of this version
+plays on the desktop since 11:58. Lifecycle: new Forge worlds only.
