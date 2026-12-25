@@ -68,7 +68,7 @@ local function order(st, view, memo, list, from, least, X)
   X.orders(view, memo, list, from, least)
 end
 local function serve(st, o, t, X)
-  local here, view = at(o), {ship = o, silo = st.silo}
+  local here, view = at(o), {ship = o, silo = st.silo, cfg = st.cfg}
   local pack = C.PLANET[t.world].PACK
   -- (the pad takes four hundred the moment it arrives: what it brought is what it had in flight)
   if not here then o.had = X.holds(view, pack) end
