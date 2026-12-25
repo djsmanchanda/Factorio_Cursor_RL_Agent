@@ -10,7 +10,8 @@ Historical evidence, not current instructions. Read only when history is needed.
 | `deterministic/` | Point-in-time deterministic reviews and audits, and the retired Hermes helper contract |
 | `status/` | `CURRENT_STATUS.md` entries by month, older than about two weeks |
 | `handoffs/`, `legacy-canonical/`, `superseded-design/` | Pre-September designs and handoffs |
-| `roadmap_2026-08-10.md` | The learning-first roadmap replaced on 2026-10-09 |
+| `roadmap_2026-08-10.md`, `roadmap_2026-11-29.md` | The learning-first roadmap, and the Laya roadmap that replaced it until Forge became the current implementation |
+| `*_2026-08-10.md` in several folders | Sections of the retired `FULL_DOCUMENTATION.md` bundle, as the documents stood that day |
 | `Factorio_2.1.21_Upgrade.md` | The 2.1.21 runtime upgrade handoff (the current runtime is 2.1.24; see `docs/factorio_operations.md`) |
 
 ## Open items noted at archival (2026-10-09)
