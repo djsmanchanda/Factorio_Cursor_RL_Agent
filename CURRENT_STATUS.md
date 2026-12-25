@@ -313,3 +313,9 @@ Evidence, five maps from saves of 0564e077 before the hauler was loaded (1.0 to 
 1,656/1,510/-/1,530/none (maps 2, 3 and 4 stopped by the memory guard at 1,756, 1,193 and 1,672 thousand).
 Tried and kept back: steel that no longer dries up on the mall loop (on it in 98% of the reports against 46%): from scratch silo 748/802/820/829/932, no gain. All 18 Forge test files and the
 fast gate (940) passed. Open: why no lubricant was barrelled on map 5 for 300,000 ticks. Lifecycle: new Forge worlds; saves can be continued with it.
+
+## 2026-12-26 00:24 IST — Forge belt factory: robots see the chests for barrels and refined concrete
+- The machine for lubricant barrels on map 5 stood full of lubricant for 300,000 ticks: its chest asked for empty barrels 31 tiles from the nearest roboport. Ports for chests out of sight were
+  put up for the mall, the taps and the workshop only; machines that take a fluid count now as well ([fleet.lua](forge/belt/fleet.lua)).
+Evidence: that game continued from 1.4 million: the port stands and four barrels lie in the chest at 1.5 million; before, nothing by 1.7 million. Landing unchanged (1,589,000), as the hauler no
+longer waits for them. All 18 Forge test files and the fast gate (940) passed. Lifecycle: new Forge worlds; saves can be continued with it.

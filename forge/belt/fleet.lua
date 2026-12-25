@@ -130,11 +130,12 @@ function M.first(st, promote)
     end
     for _, q in ipairs(st.part_chest) do if q[2].valid then seen(q[3], q[4]) end end
     for _, c in pairs(st.tap_chest) do if c.valid then seen(c.position.x, c.position.y) end end
+    -- (the two machines for what takes a fluid as well: the one for lubricant stood full of it and asked for empty barrels six tiles out of sight, and the first ship waited for two of them)
     -- (every chest of the mall, and all of those that gather steel: nine in one factory were seen by no robot. Two crushers lay in one, half a tile too far out, for a hundred
     -- thousand ticks beside a full rocket, and a thousand plates of steel in another. Coal is for the engineer's fires)
-    for _, u in ipairs(st.units) do if u.done and not u.swap and (u.kind == "mall" or u.kind == "tap" and u.tag ~= "coal") then for _, e in pairs(u.ents) do
+    for _, u in ipairs(st.units) do if u.done and not u.swap and (u.kind == "mall" or u.kind == "wet" or u.kind == "tap" and u.tag ~= "coal") then for _, e in pairs(u.ents) do
       local x = e.e
-      if x and x.valid and x.type == "logistic-container" and not x.logistic_network then outside(e, x.position.x, x.position.y, u.kind == "mall") end
+      if x and x.valid and x.type == "logistic-container" and not x.logistic_network then outside(e, x.position.x, x.position.y, u.kind ~= "tap") end
     end end end
     -- (and the workshop: once robots can fill its chests nobody else has to come by, and the engineer can leave)
     if not K.locked("requester-chest") then for _, u in ipairs(st.units) do if u.done and not u.swap and u.kind == "shop" then for _, e in pairs(u.ents) do
