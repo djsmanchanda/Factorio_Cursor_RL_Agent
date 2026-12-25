@@ -20,6 +20,7 @@ local Hand = require("hand")
 local Ring = require("ring")
 local X = require("expedition")
 local Ahead = require("ahead")
+local Liner = require("liner")
 local CoalNet = require("coalnet")
 local R = require("router")
 local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, math.ceil
@@ -1714,10 +1715,13 @@ local function plan(st)
   for k, v in pairs(stock) do left[k] = max(0, v - (st.ghosted[k] or 0) - (st.pending[k] or 0) - (st.reserved[k] or 0) - (st.aside and st.aside[k] or 0)) end
   -- What the colonies order comes first and is set aside: the freighter waits for it, while belts can be swapped for better ones and solar fields put up
   -- at home any time.
-  local order = {}
-  for _, l in ipairs{st.standing or {}, st.standing_more or {}} do for _, q in ipairs(l) do
+  local order, lent = {}, Liner.lends(st) and {} or nil
+  for i, l in ipairs{st.standing or {}, st.standing_more or {}} do for _, q in ipairs(l) do
     local have = min(left[q[1]] or 0, q[2])
-    if have > 0 then left[q[1]] = left[q[1]] - have end
+    if have > 0 then
+      left[q[1]] = left[q[1]] - have
+      if lent and i == 2 then lent[q[1]] = (lent[q[1]] or 0) + have end
+    end
     if q[2] > have then order[#order + 1] = {q[1], q[2] - have} end
   end end
   local needs, keep, held = {}, {}, nil
@@ -2023,6 +2027,7 @@ local function plan(st)
       -- a start that has yet to learn about chests spends them strictly in order: the build is laid out to come by with what there is
       local kept = not u.vital and kept_base or 0
       local barred = false   -- a part nobody knows how to make yet: the piece waits for the labs and keeps no other one waiting
+      if lent and ukind == "freight" then Liner.borrow(lent, left, u.bom) end
       -- (a thousand plates for the freighter never lie ready at once: the engineer sets out with four hundred and collects the rest)
       for n, q in pairs(u.bom) do
         local u_avail = max(0, (left[n] or 0) - (n == "passive-provider-chest" and kept or 0))
