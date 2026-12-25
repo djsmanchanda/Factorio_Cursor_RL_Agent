@@ -6,6 +6,10 @@ local log, tech = {}, {researched = false}
 package.loaded.engine = {size = function(n) local s = SIZE[n] or {1, 1}; return s[1], s[2] end, log = function(e) log[#log + 1] = (e.event or "") .. ":" .. (e.step or e.name or "") end,
   force = function() return {technologies = setmetatable({}, {__index = function() return tech end})} end}
 for _, m in ipairs{"terrain", "router", "tech", "design", "mrp", "hand", "blocks", "colony"} do package.loaded[m] = {} end
+prototypes = {recipe = {
+  ["railgun-ammo"] = {ingredients = {{name = "steel-plate", amount = 5}, {name = "copper-cable", amount = 10}, {name = "explosives", amount = 2}}, products = {{amount = 1}}},
+  rocket = {ingredients = {{name = "explosives", amount = 1}, {name = "iron-plate", amount = 2}}, products = {{amount = 1}}},
+  ["firearm-magazine"] = {ingredients = {{name = "iron-plate", amount = 4}}, products = {{amount = 1}}}}}
 local S = require("space")
 local M, Polar = require("edge"), require("polar")
 game, storage = {tick = 0}, {}
@@ -23,11 +27,15 @@ assert(not tick(), "not before the technology"); tech.researched = true
 assert(not tick(), "not while a colony is still to be founded"); st.trips[2].step = "run"
 st.ship.to = "gleba"; assert(not tick(), "not in the middle of a delivery"); st.ship.to = nil
 assert(tick() and st.edge.step == "stock" and asked.from == "nauvis", "stores come from home")
-assert(asked.list[M.SHELL] and not asked.list[M.GUN], "railguns are not made at home")
+local shells, rockets = M.stores[M.SHELL], M.stores.rocket
+assert(not asked.list[M.GUN], "railguns are not made at home")
+assert(not asked.list[M.SHELL] and not asked.list.rocket and asked.list["steel-plate"] == 5 * shells and asked.list.explosives == 2 * shells + rockets, "what they are made of flies, not they")
 for n, q in pairs(st.edge.kit) do assert(q > 0, n); hub[n] = q end
 assert(st.edge.kit["space-platform-foundation"] > 50)
-hub[M.SHELL] = hub[M.SHELL] - 1; tick(); assert(st.edge.step == "stock" and asked.list[M.SHELL] == M.stores[M.SHELL], "waits for the last of them")
-hub[M.SHELL] = hub[M.SHELL] + 1; tick(); assert(st.edge.step == "arm" and st.ship.to == "aquilo" and not next(asked.list))
+for n, q in pairs(M.stores) do hub[n] = q end
+hub[M.SHELL], hub["steel-plate"], hub["copper-cable"], hub.explosives = shells - 1, 5, 10, 2
+tick(); assert(st.edge.step == "stock" and not next(asked.list), "waits for the last of them, with nothing more to ask for")
+hub[M.SHELL] = shells; tick(); assert(st.edge.step == "arm" and st.ship.to == "aquilo" and not next(asked.list))
 tick(); assert(not st.ship.edge, "no refit in flight")
 at, missing = "aquilo", {[M.GUN] = 4}
 tick(); assert(st.ship.edge and st.edge.step == "arm" and asked.from == "aquilo" and asked.list[M.GUN] == 4)
@@ -36,4 +44,22 @@ tick(); assert(st.edge.step == "fly" and st.ship.to == M.PLACE)
 tick(); assert(not st.miles)
 at = M.PLACE; tick(); assert(st.miles.edge and st.edge.step == "done" and log[#log - 1] == "milestone:edge")
 assert(not tick(), "the ship is free again")
+-- The machine beside the hub: what is lacking most first, one kind to its end, then back to magazines.
+defines.inventory.hub_main = 1
+local recipe, crafting, on = M and "firearm-magazine", false, {}
+local function arm(n) return {valid = true, filter_slot_count = 5, held_stack = {}, set_filter = function(i, v) on[n .. i] = v end, get_or_create_control_behavior = function() on[n] = on[n] or {}; return on[n] end} end
+for _, e in ipairs(st.ship.ents) do
+  if e.recipe == "firearm-magazine" and e.x < 0 then
+    e.e = {valid = true, get_recipe = function() return {name = recipe} end, is_crafting = function() return crafting end, get_item_count = function() return 0 end, set_recipe = function(n) recipe = n; return {} end}
+  elseif e.above == 0 and e.gate == "iron-plate" then e.e = arm("feed") elseif e.x == -0.5 and e.y == 4.5 then e.e = arm("out") end
+end
+package.loaded.engine.force = function() return {recipes = setmetatable({}, {__index = function() return {enabled = true} end})} end
+hub = {["steel-plate"] = 500, ["copper-cable"] = 500, explosives = 500, ["iron-plate"] = 500, rocket = 10, [M.SHELL] = 0}
+local p = {hub = {get_inventory = function() return {get_item_count = function(n) return hub[n] or 0 end, insert = function() end} end}}
+local want = {[M.SHELL] = 20, rocket = 40}
+crafting = true; M.brew(p, st.ship.ents, want); assert(recipe == "firearm-magazine", "what is begun is finished"); crafting = false
+assert(M.brew(p, st.ship.ents, want) == M.SHELL and recipe == M.SHELL and on.feed1 == "steel-plate" and on.feed3 == "explosives" and on.out.circuit_enable_disable == false)
+hub[M.SHELL] = 10; assert(M.brew(p, st.ship.ents, want) == M.SHELL, "no change halfway")
+hub[M.SHELL] = 20; assert(M.brew(p, st.ship.ents, want) == "rocket" and on.feed3 == nil)
+hub.explosives = 0; assert(M.brew(p, st.ship.ents, want) == nil and recipe == "firearm-magazine" and on.feed1 == "iron-plate" and on.out.circuit_enable_disable == true)
 print("edge journey: ok")
