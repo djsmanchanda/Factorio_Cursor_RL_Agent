@@ -747,7 +747,12 @@ local function open_campus(st)
     built[x.item] = true
     step(x.item ~= "military-science-pack")   -- (no ship flies before its guns are good enough, and those take military packs)
     for _, p in ipairs(d.rows) do if p.spec.product == x.item then
-      for slot, l in pairs(p.row.inp) do require_(st, l, p.row.need[slot] * p.row.take) end
+      -- (bricks before all the rest: their furnaces come last of everything otherwise, and four areas for military science stood finished and full for a hundred thousand ticks
+      -- without a single wall. The engineer waits for their packs before leaving)
+      local slots = {}
+      for slot in pairs(p.row.inp) do slots[#slots + 1] = slot end
+      table.sort(slots, function(q, r) local c, d = p.row.inp[q].item == "stone-brick", p.row.inp[r].item == "stone-brick"; if c ~= d then return c end return q < r end)
+      for _, slot in ipairs(slots) do require_(st, p.row.inp[slot], p.row.need[slot] * p.row.take) end
       row_base(st, p)
       while p.drawn < p.cells do row_unit(st, p) end
       E.emit(st, p.key .. "-belt", x.run, {nowire = true, size = 40})

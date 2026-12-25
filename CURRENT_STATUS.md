@@ -2610,3 +2610,11 @@ gain there; silo 806/786/892/939/988 against 788/802/907/851/936. No standstill 
 pieces were within reach of robots after 45,000 ticks and none was idle. All 15 Forge test files and the fast gate (940) passed.
 Open: the weapon upgrade (maps 2, 3), white science for the last technologies (maps 4, 5); a colony on Vulcanus gets its parts in slices and sends no pack within 700,000 ticks.
 Lifecycle: new Forge worlds only.
+
+## 2026-12-25 13:35 IST — Forge belt factory: bricks first for military science, landings 25 to 63 thousand ticks sooner
+- Inside the step for military science the line for bricks is opened before all the others: its mine, belts and furnaces came last, and areas that were finished and full stood without
+  one wall for a hundred thousand ticks, while the engineer waited for their packs.
+Evidence, five maps, one game each from scratch to 1.4 million, against 9fddde76 (the games are alike until that step): landed on Vulcanus at 1,195/1,281/1,342 thousand on maps 1 to 3
+against 1,220/1,344/1,397; none on maps 4 and 5 in either. Freighter finished 1,089/1,029/1,221/1,201/1,351 against 1,054/1,040/1,241/1,182/1,254, so later on maps 1, 4 and 5.
+All 15 Forge test files and the fast gate (940) passed. Open: maps 4 and 5 wait for technologies that take white science; rocket launches fall from about six to one in
+50,000 ticks on maps 1 and 3 once the engineer has left. Lifecycle: new Forge worlds only.
