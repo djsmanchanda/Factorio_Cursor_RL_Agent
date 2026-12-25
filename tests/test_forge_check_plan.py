@@ -75,8 +75,9 @@ def test_a_pipe_drawn_twice_is_reported():
     assert cp.doubled([ent("pipe", 0, 0), ent("pipe", 1, 0), ent("pipe", 0, 0)]) == [("pipe", 0.5, 0.5)]
 
 
+@pytest.mark.parametrize("deep", [False, True])
 @pytest.mark.parametrize("rotation", range(4))
-def test_workshop_balances_oil(rotation):
+def test_workshop_balances_oil(rotation, deep):
     """Draw the actual workshop off the start grid, with one pipe at each inlet."""
     if not shutil.which("lua"):
         pytest.skip("requires Lua")
@@ -84,8 +85,8 @@ def test_workshop_balances_oil(rotation):
 script = {register_metatable = function() end}
 local shop = require("workshop")
 local F = require("frame")(nil, 100, 100, %d)
-local o = shop.plan(F)
-local x, y, w, h = F:rect(shop.X, shop.Y, shop.W, shop.H)
+local o = shop.plan(F, %s)
+local x, y, w, h = F:rect(shop.X, shop.Y, shop.W, %s)
 for _, port in ipairs{o.water, o.crude} do table.insert(o.pipes, F:ent("pipe", port[1], port[2])) end
 local all = {o.pipes, o.works}
 for _, q in ipairs(o.later) do all[#all + 1] = q.works end
@@ -95,7 +96,7 @@ for _, list in ipairs(all) do for _, e in ipairs(list) do
   end
   print(e.n, e.x - x + 100, e.y - y + 100, e.d or 0, e.recipe or "-", w, h)
 end end
-""" % rotation)
+""" % ((rotation, "true", "shop.DEEP") if deep else (rotation, "false", "shop.H")))
     occupied, ents = set(), []
     for line in drawing.splitlines():
         n, x, y, d, recipe, width, height = line.split()
@@ -116,7 +117,7 @@ end end
         "crude": {"advanced-oil-processing"},
         "water": {"advanced-oil-processing", "heavy-oil-cracking", "light-oil-cracking", "sulfur", "sulfuric-acid", "concrete"},
         "heavy": {"advanced-oil-processing", "lubricant", "heavy-oil-cracking"},
-        "light": {"advanced-oil-processing", "heavy-oil-cracking", "light-oil-cracking"},
+        "light": {"advanced-oil-processing", "heavy-oil-cracking", "light-oil-cracking"} | ({"solid-fuel-from-light-oil", "rocket-fuel"} if deep else set()),
         "gas": {"advanced-oil-processing", "light-oil-cracking", "sulfur"},
         "lubricant": {"lubricant", "electric-engine-unit"},
         "acid": {"sulfuric-acid", "battery", "processing-unit"},
@@ -179,3 +180,17 @@ emit(link); emit{pump}
     assert set(gas[0]) == {"advanced-oil-processing:gas", "light-oil-cracking:gas", "sulfur:gas",
                            "basic-oil-processing:gas", "plastic-bar:gas"}
     assert gas[0]["sulfur:gas"] == 2
+
+
+@pytest.mark.parametrize("rotation", range(4))
+def test_workshop_frames_stand_apart_and_have_power(rotation):
+    if not shutil.which("lua"):
+        pytest.skip("requires Lua")
+    drawing = subprocess.check_output(["lua", "-"], cwd=Path(__file__).parents[1] / "forge/belt", text=True, input="""
+script = {register_metatable = function() end}
+local shop = require("workshop")
+local F = require("frame")(nil, 100, 100, %d)
+for _, e in ipairs((shop.frames(F))) do print(e.n, e.x, e.y, e.d or 0, e.recipe or "-") end
+""" % rotation)
+    ents = [ent(n, float(x), float(y), int(d), recipe=recipe) for n, x, y, d, recipe in (line.split() for line in drawing.splitlines())]
+    assert not cp.doubled(ents) and not cp.unpowered(ents)

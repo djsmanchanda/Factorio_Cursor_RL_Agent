@@ -13,9 +13,11 @@ local floor, abs, max, min = math.floor, math.abs, math.max, math.min
 local N, EA, SO, W = 0, 4, 8, 12
 local function k2(x, y) return x * 4096 + y end
 M.W, M.H, M.X, M.Y = 30, 19, -8, 1
+M.DEEP = 25   -- rows with the corner for rocket fuel
 
+-- `deep`: with a tank of light oil and two machines for rocket fuel in six more rows below.
 -- Local tiles. Bottom left the refinery, above it lubricant and the assembler; sulfur, acid and batteries follow to the right.
-function M.plan(F)
+function M.plan(F, deep)
   local o = {pipes = {}, works = {}, fill = {}, ug = {}}
   local function pipe(n, x, y, d) o.pipes[#o.pipes + 1] = F:ent(n, x, y, d) end
   local function put(n, x, y, d, w, h, extra) local e = F:ent(n, x, y, d, w, h, extra); o.works[#o.works + 1] = e; return e end
@@ -28,7 +30,9 @@ function M.plan(F)
   local tank = put("storage-tank", -6, 2, N, 3, 3)
   o.gas = put("storage-tank", 5, 10, N, 3, 3)
   put("chemical-plant", -7, 10, SO, 3, 3, {recipe = "heavy-oil-cracking", box = tank, stock = {"lubricant", 4500, type = "fluid", comparator = ">"}})
-  put("chemical-plant", 5, 13, SO, 3, 3, {recipe = "light-oil-cracking"})   -- gas straight into the tank above
+  -- Light oil is what rocket fuel is made of, a hundred and ten for each: twenty thousand of it are laid by from the first day, and only the rest is cracked.
+  local light = deep and put("storage-tank", 5, 18, N, 3, 3) or nil
+  put("chemical-plant", 5, 13, SO, 3, 3, {recipe = "light-oil-cracking", box = light, stock = light and {"light-oil", 20000, type = "fluid", comparator = ">"}})   -- gas straight into the tank above
   -- heavy, light, gas, lubricant, acid
   for _, p in ipairs{{0, 9}, {0, 8}, {2, 9}, {4, 9}, {5, 9}, {6, 9}, {7, 9}, {7, 8}, {0, 4}, {13, 4}} do pipe("pipe", p[1], p[2]) end
   for x = -3, -1 do pipe("pipe", x, 4) end
@@ -80,16 +84,29 @@ function M.plan(F)
   put("inserter", 13, 11, EA, 1, 1, {fixed = true}); put("inserter", 11, 13, N, 1, 1, {fixed = true}); put("medium-electric-pole", 13, 13)
   chest(14, 11, {["stone-brick"] = 300, ["iron-ore"] = 60}); put("iron-chest", 11, 14, nil, 1, 1, {fixed = true})
   end)
-  -- Two hundred blue chips for the silo and ten for the pad: the acid is here. (The row that makes them for the rockets is one of the last things of the second factory
+  -- Two hundred blue chips for the silo, ten for the pad and the rest for the first rockets: the acid is here. (The row that makes them for the rockets is one of the last things of the second factory
   -- to run: two silos of five stood without theirs for two hundred thousand ticks, concrete and steel in plenty beside them.)
-  more("processing-unit", 0.15, 260, function()
+  more("processing-unit", 0.15, 460, function()
     for x = 14, 18 do pipe("pipe", x, 4) end
     put("assembling-machine-2", 17, 1, SO, 3, 3, {recipe = "processing-unit", fixed = true}); put("assembling-machine-2", 17, 5, N, 3, 3, {recipe = "processing-unit", fixed = true})
     put("medium-electric-pole", 20, 4)
     for _, y in ipairs{3, 7} do put("inserter", 20, y, EA, 1, 1, {fixed = true}); chest(21, y, {["electronic-circuit"] = 800, ["advanced-circuit"] = 80}) end
     for _, y in ipairs{1, 5} do put("inserter", 20, y, W, 1, 1, {fixed = true}); put("iron-chest", 21, y, nil, 1, 1, {fixed = true}) end
   end)
+  -- Fuel for the first rockets, solid fuel straight from hand to hand. (The rows for it run fifteen to two hundred thousand ticks after the silo stands. The chests are
+  -- barred at a hundred and sixty each, or all light oil would end up in them.)
+  if deep then more("rocket-fuel", 0.08, 320, function()
+    for x = 8, 17 do pipe("pipe", x, 20) end
+    put("chemical-plant", 8, 21, N, 3, 3, {recipe = "solid-fuel-from-light-oil"}); put("inserter", 11, 22, W, 1, 1, {fixed = true})
+    put("assembling-machine-2", 12, 21, N, 3, 3, {recipe = "rocket-fuel", fixed = true})
+    put("inserter", 15, 22, W, 1, 1, {fixed = true}); put("iron-chest", 16, 22, nil, 1, 1, {fixed = true, bar = 9})
+    put("chemical-plant", 12, 17, SO, 3, 3, {recipe = "solid-fuel-from-light-oil"}); put("inserter", 15, 18, W, 1, 1, {fixed = true})
+    put("assembling-machine-2", 16, 17, SO, 3, 3, {recipe = "rocket-fuel", fixed = true})
+    put("inserter", 19, 18, W, 1, 1, {fixed = true}); put("iron-chest", 20, 18, nil, 1, 1, {fixed = true, bar = 9})
+    for _, q in ipairs{{4, 18}, {11, 21}, {15, 21}, {19, 20}} do put("medium-electric-pole", q[1], q[2]) end
+  end) end
   o.crude, o.water = {3, 19}, {10, 16}
+  if deep then tunnel(10, 17, 10, 24); pipe("pipe", 10, 16); o.water = {10, 25} end
   return o
 end
 
@@ -127,6 +144,62 @@ function M.export_gas(st, F, o, oil)
   end
 end
 
+-- Structures for the first rockets: three machines side by side near the mall, plates and plastic in one chest, what they make in the other. (The rows for them open with the
+-- last steps of the second factory. On two maps of five the silo stood for a hundred and seventy thousand ticks without a single one, with seven thousand
+-- plates of copper in the chests from long before.)
+M.FW, M.FH = 9, 5
+function M.frames(F)
+  local e, fill = {}, {}
+  for x = 0, 6, 3 do
+    e[#e + 1] = F:ent("assembling-machine-2", x, 2, N, 3, 3, {recipe = "low-density-structure", fixed = true})
+    e[#e + 1] = F:ent("inserter", x, 1, N, 1, 1, {fixed = true}); e[#e + 1] = F:ent("inserter", x + 2, 1, SO, 1, 1, {fixed = true})
+    local c = F:ent("iron-chest", x, 0, nil, 1, 1, {role = "hamper", fixed = true})
+    e[#e + 1] = c; e[#e + 1] = F:ent("iron-chest", x + 2, 0, nil, 1, 1, {fixed = true})
+    for _, q in ipairs{{"copper-plate", 1000}, {"steel-plate", 100}, {"plastic-bar", 250}} do fill[#fill + 1] = {ent = c, x = c.x, y = c.y, item = q[1], keep = q[2]} end
+  end
+  e[#e + 1] = F:ent("medium-electric-pole", 1, 1); e[#e + 1] = F:ent("medium-electric-pole", 7, 1)
+  return e, fill
+end
+-- The first closed slot of a tap's chest, from when somebody at a bench wants what is in it by the hundred. (Plastic closed at two hundred bars, forty structures, and stood full for
+-- a hundred thousand ticks beside machines that wanted six hundred; green circuits at four hundred, twenty blue chips, while sixteen hundred were asked for.)
+local WIDE = {{"plastic-bar", 10, "low-density-structure"}, {"electronic-circuit", 7, "processing-unit"}}
+local function widen(st)
+  for _, q in ipairs(WIDE) do
+    local c = not K.locked(q[3]) and st.tap_chest[q[1]]
+    if c and c.valid then
+      local inv = c.get_inventory(defines.inventory.chest)
+      if #inv >= q[2] and inv.get_bar() < q[2] then inv.set_bar(q[2]) end
+    end
+  end
+end
+local function frames(st, promote)
+  if st.frames or K.locked("low-density-structure") then return end
+  st.frames = true
+  T.survey(E.surface())
+  local mx, my = st.mall[1].x + 9, st.mall[1].y + 9
+  local F = D.find_block(st, M.FW, M.FH, 0, 0, mx, my, 150, function(F) local x, y = F:at(4, 2); return abs(x - mx) + abs(y - my) end)
+  E.log{event = "shop", item = "low-density-structure", why = not F and "no ground" or nil}
+  if not F then return end
+  local e, fill = M.frames(F)
+  local n0, ids = #st.units, {}
+  E.emit(st, "shop", e)
+  st.benches = st.benches or {}
+  st.benches[#st.benches + 1] = {give = {["low-density-structure"] = 0.11}, cap = 300, fill = fill}
+  for i = n0 + 1, #st.units do ids[#ids + 1] = i end
+  promote(st, ids)
+end
+-- A chest beside the silo, filled by hand with what lies in other chests. (Every tap takes half of what comes by until its own chest is full: rockets took twenty-nine thousand
+-- ticks each instead of nine, with three hundred and fifty blue chips and a hundred structures in those chests.) The robots' own two chests stand left and right of it.
+function M.hopper(st, silo)
+  local c = silo.F:ent("iron-chest", 2, 7, nil, 1, 1, {role = "hamper", fixed = true})
+  E.emit(st, silo.key, {silo.F:ent("fast-inserter", 3, 7, W, 1, 1, {fixed = true}), c}, {nowire = true})
+  local fill = {}
+  for i, n in ipairs{"low-density-structure", "processing-unit", "rocket-fuel"} do fill[i] = {ent = c, x = c.x, y = c.y, item = n, keep = 100} end
+  st.benches = st.benches or {}
+  -- (no `cap`: the mall makes nothing for it)
+  st.benches[#st.benches + 1] = {give = {["rocket-part"] = 0}, silo = true, fill = fill}
+end
+
 -- Blue science flows and the oil field is tapped: a place near the mall, crude from the pipes that lie there, water from the shore.
 function M.open(st, promote)
   -- the later pieces as soon as what they make is known
@@ -134,14 +207,16 @@ function M.open(st, promote)
     local q = st.shop.later[i]
     if not K.locked(q.item) then
       local n0, ids = #st.units, {}
-      E.emit(st, "shop", q.works)
+      E.emit(st, "shop", q.works, {size = 14})   -- (the first half need not wait for the parts of the second)
       st.benches[#st.benches + 1] = {give = {[q.item] = q.rate}, cap = q.cap, fill = q.fill}
       table.remove(st.shop.later, i)
       for k = n0 + 1, #st.units do ids[#ids + 1] = k end
       promote(st, ids)
     end
   end
-  if not st.hand or st.shop or not st.cfg.scratch.workshop or not st.miles.blue or game.tick % 300 >= st.cfg.plan_every then return end
+  if not st.hand or not st.cfg.scratch.workshop or not st.miles.blue or game.tick % 300 >= st.cfg.plan_every then return end
+  widen(st); frames(st, promote)
+  if st.shop then return end
   local nets, fields = {}, {}
   for _, o in ipairs(st.D.oils or {}) do if o.drawn then nets[#nets + 1] = o.crude; fields[o.crude] = o; for _, j in ipairs(o.jacks) do nets[#nets + 1] = j.pipes; fields[j.pipes] = o end end end
   if #nets == 0 then return end
@@ -154,19 +229,23 @@ function M.open(st, promote)
   if #plain == 0 then st.shop = nil; return end
   local mx, my = st.mall[1].x + 9, st.mall[1].y + 9
   local shut, why = {}, "no ground"
-  for _ = 1, 4 do
+  -- (without the corner for rocket fuel where there is no room for it)
+  local deep = true
+  for try = 1, 8 do
+    if deep and try > 4 then deep, shut = false, {} end
     st.journal = {}
-    local F = D.find_block(st, M.W, M.H, M.X, M.Y, mx, my, 150, function(F)
+    local F = D.find_block(st, M.W, deep and M.DEEP or M.H, M.X, M.Y, mx, my, 150, function(F)
       local x, y = F:at(6, 10)
       for _, s in ipairs(shut) do if abs(s[1] - x) + abs(s[2] - y) < 30 then return 1e9 end end
       local d = 1e9
       for _, e in ipairs(plain) do d = min(d, abs(e.x - x) + abs(e.y - y)) end
       return abs(x - mx) + abs(y - my) + 0.7 * d
     end)
-    if not F then break end
-    local o = M.plan(F)
+    if not F and not deep then break end
+    if not F then deep, shut = false, {} else
+    local o = M.plan(F, deep)
     -- what the plan leaves free is open to the two pipes that come in
-    local x0, y0, w0, h0 = F:rect(M.X, M.Y, M.W, M.H)
+    local x0, y0, w0, h0 = F:rect(M.X, M.Y, M.W, deep and M.DEEP or M.H)
     for x = x0, x0 + w0 - 1 do for y = y0, y0 + h0 - 1 do E.set(st, "occ", k2(x, y), nil) end end
     E.claim(st, o.pipes); E.claim(st, o.works); for _, q in ipairs(o.later) do E.claim(st, q.works) end
     local cx, cy = F:tile(o.crude[1], o.crude[2]); local wx, wy = F:tile(o.water[1], o.water[2])
@@ -223,12 +302,13 @@ function M.open(st, promote)
       local ids = {}
       for i = n0 + 1, #st.units do ids[#ids + 1] = i end
       promote(st, ids)
-      E.log{event = "shop", pieces = #o.pipes + #o.works, water = #wet, crude = #run, gas = link and #link + 1 or 0}
+      E.log{event = "shop", pieces = #o.pipes + #o.works, deep = deep, water = #wet, crude = #run, gas = link and #link + 1 or 0}
       return
     end
     why = not clear and "buried pipe" or wet and "no crude, or too far for one pipeline" or "no water"
     local x, y = F:at(6, 10)
     shut[#shut + 1] = {x, y}
+    end
     E.rollback(st, 0); st.journal = nil
   end
   if st.journal then E.rollback(st, 0); st.journal = nil end

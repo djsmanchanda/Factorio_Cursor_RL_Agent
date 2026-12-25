@@ -1,7 +1,8 @@
 -- Path: forge/belt/space.lua | Purpose: The space platform: collect asteroid chunks, crush them and turn them into science packs.
 --
--- Everything stands round the hub, which is the platform's chest. Three arms each hold an asteroid collector and a crusher for
--- one kind of chunk; a furnace and assemblers take the other places. Circuit conditions keep the hub from filling up.
+-- Everything stands round the hub, which is the platform's chest. Each arm holds an asteroid collector and a crusher that works on whatever the hub is
+-- short of (S.steer); a furnace and assemblers take the other places. Circuit conditions keep the hub from filling up. It begins small and grows
+-- round the same hub, and nothing that stands is ever taken down for it (S.SIZES).
 local frame = require("frame")
 local E = require("engine")
 local B = require("blocks")
@@ -9,50 +10,91 @@ local K = require("tech")
 local S = {}
 local N, EA, SO, W = 0, 4, 8, 12
 
--- Local frame: the hub's upper edge lies at b = -4, a runs -4 .. 3 along it. A side has two places, three tiles wide.
-local ARMS = {
-  {rot = 0, chunk = "metallic-asteroid-chunk", recipe = "metallic-asteroid-crushing", gives = "iron-ore", keep = 200},
-  {rot = 1, chunk = "oxide-asteroid-chunk", recipe = "oxide-asteroid-crushing", gives = "ice", keep = 100},
-  {rot = 3, chunk = "carbonic-asteroid-chunk", recipe = "carbonic-asteroid-crushing", gives = "carbon", keep = 100},
-}
-local PLACES = {
-  {rot = 0, n = "electric-furnace", gives = "iron-plate", keep = 200},
-  {rot = 1, n = "assembling-machine-2", recipe = "space-science-pack", gives = "space-science-pack", keep = 2000},
-  {rot = 3, n = "assembling-machine-2", recipe = "space-science-pack", gives = "space-science-pack", keep = 2000},
+-- Local frame: the hub's upper edge lies at b = -4, a runs -4 .. 3 along it. A side has three places, three tiles wide, at a = -5, -2 and 1. The fourth
+-- side is kept free for the line of assemblers.
+local ARMS = {0, 3, 1}
+local KINDS = {
+  {chunk = "metallic-asteroid-chunk", recipe = "metallic-asteroid-crushing", again = "metallic-asteroid-reprocessing", gives = "iron-ore", keep = 100},
+  {chunk = "carbonic-asteroid-chunk", recipe = "carbonic-asteroid-crushing", again = "carbonic-asteroid-reprocessing", gives = "carbon", keep = 50},
+  {chunk = "oxide-asteroid-chunk", recipe = "oxide-asteroid-crushing", again = "oxide-asteroid-reprocessing", gives = "ice", keep = 200},
 }
 S.PACK = "space-science-pack"
 local STARTER = "space-platform-starter-pack"
 local in_line
+local AM, KEEP = "assembling-machine-2", 2000
+local TILE = "space-platform-foundation"
+-- Where the assemblers beside the hub stand, in the order they come: side and place.
+local PLACES = {{1, 1}, {3, 1}, {0, -2}, {1, -2}, {3, -2}}
+-- Solar panels fill the corners first, then the room behind the machines, then both sides of the line. Each joins what stands when its turn comes.
+local PANELS = {{3, 5}, {4, -8}, {-8, -7}, {-8, 5}, {6, 5}, {1, -11}, {8, 1}, {-11, -4}, {-2, -11}, {8, -2}, {-11, -1}, {4, -11}, {9, 5},
+  {-11, 5}, {6, 8}, {-8, 8}, {6, 11}, {-8, 11}, {6, 14}, {-8, 14}, {6, 17}, {-8, 17}, {-8, -10}}
+-- The sizes a platform grows through, the cheapest step first. `gives`: packs a second; `machines` stand at the hub, the first `fast` ones hold speed modules;
+-- `line`: pairs of assemblers along the belts (a third pair waited for chunks); `needs`: a recipe without which there is not enough ice for it.
+S.SIZES = {
+  {gives = 0.65, arms = 2, machines = 2, panels = 5, fast = 2},
+  {gives = 1.25, arms = 3, machines = 5, panels = 8, fast = 2},
+  {gives = 1.5, arms = 3, machines = 5, panels = 12, fast = 5},
+  {gives = 2.5, arms = 3, machines = 5, panels = 19, fast = 5, line = 2, needs = "metallic-asteroid-reprocessing"},
+}
 
--- Returns entities and foundation tiles. `panels`: rows of four solar panels below the hub.
-function S.plan(panels)
-  local e, tiles = {}, {}
+-- The line: a belt runs out along the right-hand assemblers, turns round the end and comes back along the left-hand ones. Plates ride on its outer lane, and
+-- the packs of both sides fall on the inner one, which ends at the hub. Between the two a second belt, for the long arms, has a lane of ice and one of carbon.
+-- Each lane holds one thing, so none can jam. What is fed in stops when the hub has packs enough.
+local function line(put, n)
+  local full, take = {gate = S.PACK, keep = KEEP}, {filter = S.PACK}
+  local function feed(item) return {filter = item, gate = full.gate, keep = full.keep} end
+  put("inserter", 1, 4, N, 1, 1, feed("ice")); put("transport-belt", 1, 5, W); put("transport-belt", 0, 5, SO)
+  put("long-handed-inserter", 0, 4, N, 1, 1, feed("carbon"))
+  put("long-handed-inserter", 2, 4, N, 1, 1, feed("iron-plate")); put("transport-belt", 2, 6, W)
+  put("inserter", -1, 4, SO, 1, 1, take); put("transport-belt", -1, 5, W)
+  put("inserter", -2, 4, SO, 1, 1, take); put("transport-belt", -2, 5, W)
+  local last = 7 + 3 * n
+  for y = 6, last do
+    put("transport-belt", 1, y, SO); put("transport-belt", -1, y, N)
+    -- (the inner belt ends one tile early: the turn round the end would take what is on it)
+    if y < last then put("transport-belt", 0, y, SO) end
+  end
+  put("transport-belt", 1, last + 1, W); put("transport-belt", 0, last + 1, W); put("transport-belt", -1, last + 1, N)
+  for y = 8, last, 3 do
+    put(AM, 3, y, N, 3, 3, {recipe = S.PACK}); put("inserter", 2, y, W); put("long-handed-inserter", 2, y + 1, W); put("inserter", 2, y + 2, EA)
+    put(AM, -5, y, N, 3, 3, {recipe = S.PACK}); put("inserter", -2, y, EA); put("long-handed-inserter", -2, y + 1, EA); put("inserter", -2, y + 2, W)
+  end
+  -- plates for it: a second furnace
+  put("electric-furnace", -5, 5, N, 3, 3); put("inserter", -4, 4, N, 1, 1, {filter = "iron-ore"}); put("inserter", -3, 4, SO, 1, 1, {gate = "iron-plate", keep = 100})
+end
+
+-- Returns entities and foundation tiles of a platform of that size. Every size holds all of the one before it.
+function S.plan(size)
+  local z, e, tiles = S.SIZES[size or 1], {}, {}
   local function pave(F, a, b, w, h)
-    for x = a, a + w - 1 do for y = b, b + h - 1 do local tx, ty = F:tile(x, y); tiles[tx .. "," .. ty] = {tx, ty} end end
+    for x = a, a + w - 1 do for y = b, b + h - 1 do local tx, ty = F:tile(x, y); if tx < -5 or tx > 4 or ty < -5 or ty > 4 then tiles[tx .. "," .. ty] = {tx, ty} end end end
   end
-  for _, q in ipairs(ARMS) do
-    local F = frame(nil, 0, 0, q.rot)
-    pave(F, -4, -11, 3, 7)
-    e[#e + 1] = F:ent("crusher", -4, -7, EA, 3, 2, {recipe = q.recipe})
-    e[#e + 1] = F:ent("inserter", -4, -5, N, 1, 1, {gate = q.gives, keep = q.keep})
-    e[#e + 1] = F:ent("inserter", -2, -5, SO, 1, 1, {filter = q.chunk})
-    e[#e + 1] = F:ent("inserter", -3, -8, N)
-    e[#e + 1] = F:ent("asteroid-collector", -4, -11, N, 3, 3, {chunk = q.chunk})
+  for i = 1, z.arms do
+    local F, q = frame(nil, 0, 0, ARMS[i]), KINDS[i]
+    local function part(n, a, b, d, w, h, name, extra) extra.arm, extra.part = i, name; e[#e + 1] = F:ent(n, a, b, d, w, h, extra) end
+    -- (the mouth of a collector hangs over the edge)
+    pave(F, -5, -10, 3, 2); pave(F, -4, -8, 1, 1); pave(F, -5, -7, 3, 2)
+    part("crusher", -5, -7, EA, 3, 2, "crusher", {recipe = q.recipe})
+    part("inserter", -4, -5, N, 1, 1, "out", {gate = q.gives, keep = q.keep})
+    part("inserter", -3, -5, SO, 1, 1, "back", {filter = q.chunk})
+    part("inserter", -4, -8, N, 1, 1, "feed", {filter = q.chunk})
+    part("asteroid-collector", -5, -11, N, 3, 3, "catch", {chunk = q.chunk})
   end
-  for _, q in ipairs(PLACES) do
-    local F = frame(nil, 0, 0, q.rot)
-    pave(F, 1, -8, 3, 4)
-    e[#e + 1] = F:ent(q.n, 1, -8, N, 3, 3, {recipe = q.recipe})
-    e[#e + 1] = F:ent("inserter", 1, -5, SO, 1, 1, q.recipe and {} or {filter = "iron-ore"})
-    e[#e + 1] = F:ent("inserter", 3, -5, N, 1, 1, {gate = q.gives, keep = q.keep})
+  local function place(rot, a, n, gives, keep, recipe, mods)
+    local F = frame(nil, 0, 0, rot)
+    pave(F, a, -8, 3, 3)
+    e[#e + 1] = F:ent(n, a, -8, N, 3, 3, {recipe = recipe, mods = mods and 2 or nil})
+    e[#e + 1] = F:ent("inserter", a, -5, SO, 1, 1, recipe and {} or {filter = "iron-ore"})
+    e[#e + 1] = F:ent("inserter", a + 2, -5, N, 1, 1, {gate = gives, keep = keep})
   end
-  -- power: four panels a row (no poles: a platform is one electric network from end to end)
+  -- (a store of plates is a store of electricity: two hundred of them took the first machines a third of theirs for as long as it filled)
+  place(0, 1, "electric-furnace", "iron-plate", 50, nil, z.fast == 5)
+  for i = 1, z.machines do place(PLACES[i][1], PLACES[i][2], AM, S.PACK, KEEP, S.PACK, i <= z.fast) end
   local F = frame(nil, 0, 0, 0)
-  pave(F, -6, 5, 12, 3 * panels)
-  for r = 0, panels - 1 do
-    for _, a in ipairs{-6, -3, 0, 3} do e[#e + 1] = F:ent("solar-panel", a, 5 + 3 * r, N, 3, 3) end
-  end
-  return e, tiles
+  if z.line then line(function(n, x, y, d, w, h, extra) pave(F, x, y, w or 1, h or 1); e[#e + 1] = F:ent(n, x, y, d, w, h, extra) end, z.line) end
+  -- (no poles: a platform is one electric network from end to end)
+  for i = 1, z.panels do local q = PANELS[i]; pave(F, q[1], q[2], 3, 3); e[#e + 1] = F:ent("solar-panel", q[1], q[2], N, 3, 3) end
+  return e, S.solid(tiles)
 end
 
 -- What the finished platform needs beyond its hub, as items.
@@ -94,11 +136,13 @@ end
 function S.missing(p)
   local want = {}
   for _, g in pairs(p.surface.find_entities_filtered{type = {"entity-ghost", "tile-ghost"}}) do want[g.ghost_name] = (want[g.ghost_name] or 0) + 1 end
+  for _, g in pairs(p.surface.find_entities_filtered{type = "item-request-proxy"}) do for _, c in pairs(g.item_requests) do want[c.name] = (want[c.name] or 0) + c.count end end
   for _, c in pairs(p.hub.get_inventory(defines.inventory.hub_main).get_contents()) do if want[c.name] then want[c.name] = want[c.name] > c.count and want[c.name] - c.count or nil end end
   return want
 end
 -- Ask the ground for it. By itself a silo launches only full rockets, and the last few inserters would never leave: each request says that
--- what is left, or one rocket's worth of it, is enough.
+-- what is left, or one rocket's worth of it, is enough. Rockets go up by weight, with a mix in them: the room that is left in the last one goes to more
+-- of the same for the next size (`memo.more`), which then needs fewer rockets of its own.
 local LIFT = 1e6
 function S.request(p, want, memo)
   local point = p.hub.get_requester_point()
@@ -107,23 +151,89 @@ function S.request(p, want, memo)
   local names, i = {}, 0
   for n in pairs(want) do names[#names + 1] = n end
   table.sort(names)
+  local room = 0
+  for _, n in ipairs(names) do room = room - want[n] * prototypes.item[n].weight end
+  room = room % LIFT
   for _, n in ipairs(names) do
     i = i + 1
-    sec.set_slot(i, {value = {type = "item", name = n, quality = "normal"}, min = want[n], minimum_delivery_count = math.min(want[n], math.max(1, math.floor(LIFT / prototypes.item[n].weight))), import_from = p.space_location})
+    local load = math.max(1, math.floor(LIFT / prototypes.item[n].weight))
+    local more = math.min(memo.more and memo.more[n] or 0, math.floor(room / prototypes.item[n].weight))
+    room = room - more * prototypes.item[n].weight
+    sec.set_slot(i, {value = {type = "item", name = n, quality = "normal"}, min = want[n] + more, minimum_delivery_count = math.min(want[n], load), import_from = p.space_location})
   end
   for k = i + 1, memo.slots or 0 do sec.clear_slot(k) end
   memo.slots = i
 end
-local function limit(x, e) x.get_or_create_control_behavior().circuit_condition = {first_signal = {type = "item", name = e.gate}, comparator = e.above and ">" or "<", constant = e.above or e.keep} end
+local function limit(x, e) x.get_or_create_control_behavior().circuit_condition = {first_signal = {type = e.virtual and "virtual" or "item", name = e.gate}, comparator = e.above and ">" or "<", constant = e.above or e.keep} end
 -- Another amount for an arm that takes from the hub only what lies there beyond it.
 function S.spare(ents, item, n)
   for _, e in ipairs(ents) do if e.above and e.gate == item and e.above ~= n then e.above = n; if e.e and e.e.valid then limit(e.e, e) end end end
+end
+-- What the arms work on. In orbit round Nauvis six chunks come by for one with ice in it, and a small platform is passed by hardly three of those a minute,
+-- however many collectors it has: one side that looked for ice gave enough for half a pack a second, while the other two let all of theirs go by. So every
+-- collector takes every kind, a few of each, and its crusher takes on what the hub is shortest of. Once the labs know how, what is left of the
+-- other kinds is worked over for ice: without a pause for a line (`eager`), otherwise only when ice is nearly gone, since it costs the assemblers power.
+function S.steer(p, ents, eager)
+  local hub, arms, level, low = p.hub.get_inventory(defines.inventory.hub_main), {}, {}, 1
+  for _, e in ipairs(ents) do if e.arm and e.e and e.e.valid then arms[e.arm] = arms[e.arm] or {}; arms[e.arm][e.part] = e.e end end
+  for i, k in ipairs(KINDS) do level[i] = hub.get_item_count(k.gives) / k.keep; if level[i] < level[low] then low = i end end
+  local loose = 0
+  for _, k in ipairs(KINDS) do loose = loose + hub.get_item_count(k.chunk) end
+  for i = 1, #ARMS do local a = arms[i] or {}; if a.crusher and a.out and a.back and a.feed and a.catch then
+    local box, lies, f = a.catch.get_inventory(defines.inventory.chest), {}, 0
+    for i, k in ipairs(KINDS) do
+      local n = box.get_item_count(k.chunk)
+      lies[i] = n + hub.get_item_count(k.chunk)
+      if n < 10 then f = f + 1; a.catch.set_filter(f, k.chunk) end
+    end
+    for i = f + 1, #KINDS do a.catch.set_filter(i, nil) end
+    local now = a.crusher.get_recipe()
+    now = now and now.name
+    local kind, over
+    for i, k in ipairs(KINDS) do if now == k.recipe then kind = i elseif now == k.again then kind, over = i, true end end
+    local to, again = kind, over
+    -- (it stays with what it is at until that is used up or there is enough of it, or something else is nearly gone)
+    if not kind or over or lies[kind] == 0 or level[kind] >= 1 or level[low] < 0.25 and lies[low] > 0 then
+      local best
+      for i in ipairs(KINDS) do if level[i] < 1 and lies[i] > 0 and (not best or level[i] < level[best]) then best = i end end
+      if best and (best == low or level[low] > 0.5 or K.locked(KINDS[1].again)) then to, again = best, false
+      elseif level[low] < (eager and 1 or 0.3) and loose < 12 and not K.locked(KINDS[1].again) then
+        local most
+        for i in ipairs(KINDS) do if i ~= low and lies[i] > 0 and (not most or lies[i] > lies[most]) then most = i end end
+        if most then to, again = most, true end
+      elseif best then to, again = best, false end
+    end
+    -- (what one arm is at counts for the next: they would all go for the same thing)
+    if to and not again then level[to] = level[to] + 0.3; for i in ipairs(KINDS) do if level[i] < level[low] then low = i end end end
+    local k = KINDS[to or 1]
+    local want = again and k.again or k.recipe
+    local same = want == now
+    a.feed.use_filters = true; a.feed.set_filter(1, k.chunk); a.back.set_filter(1, k.chunk)
+    -- what is still inside goes first, or an arm would stand for ever with a chunk in its hand that nobody takes
+    if not same and a.crusher.get_inventory(defines.inventory.crafter_input).is_empty() and a.crusher.get_output_inventory().is_empty() and not a.crusher.is_crafting()
+      and not a.feed.held_stack.valid_for_read and not a.back.held_stack.valid_for_read then a.crusher.set_recipe(want); same = true end
+    a.out.get_or_create_control_behavior().circuit_condition = {first_signal = {type = "item", name = k.gives}, comparator = "<", constant = same and not again and k.keep or 1e6}
+  end end
+end
+-- Has it the speed modules it is meant to have? The hub hands out what a proxy asks for.
+local function fast(e)
+  local x, item = e.e, "speed-module"
+  local inv = x.get_module_inventory()
+  local have = inv.get_item_count(item)
+  if have >= e.mods then return true end
+  if not x.surface.find_entities_filtered{type = "item-request-proxy", position = x.position, radius = 0.6, limit = 1}[1] then
+    local at = {}
+    for i = 1, e.mods do if not inv[i].valid_for_read then at[#at + 1] = {inventory = inv.index, stack = i - 1, count = 1} end end
+    x.surface.create_entity{name = "item-request-proxy", position = x.position, force = x.force, target = x, modules = {{id = {name = item}, items = {in_inventory = at}}}}
+  end
+  return false
 end
 -- Recipes, filters and circuit conditions of whatever stands by now. Returns how many pieces are still missing.
 function S.tend(p, ents)
   local s, hub, open = p.surface, p.hub, 0
   local red = defines.wire_connector_id.circuit_red
-  hub.get_or_create_control_behavior().read_contents = true
+  local book = hub.get_or_create_control_behavior()
+  book.read_contents, book.read_speed = true, true   -- (the speed as signal V, in km/s)
   for _, e in ipairs(ents) do
     if not (e.e and e.e.valid) then
       local x = s.find_entity(e.n, {e.x, e.y})
@@ -140,6 +250,7 @@ function S.tend(p, ents)
         end
       end
     end
+    if e.mods and e.e and not K.locked("speed-module") and not fast(e) then open = open + 1 end
   end
   return open
 end
@@ -148,11 +259,13 @@ end
 -- Everything one platform is made of.
 local function cargo(st)
   -- it is made before the first launch, so that no rocket waits for the mall
-  local ents, tiles = S.plan(st.cfg.panels)
+  local ents, tiles = S.plan(1)
   local n = 0
-  for _, t in pairs(tiles) do if t[1] < -5 or t[1] > 4 or t[2] < -5 or t[2] > 4 then n = n + 1 end end
-  local list = S.bill(ents)
-  list["space-platform-starter-pack"], list["space-platform-foundation"] = 1, n
+  for _ in pairs(tiles) do n = n + 1 end
+  local list, more = S.bill(ents), S.bill((S.plan(2)))
+  -- (of machines, arms and panels as many as the second size takes: they fly on the same rockets)
+  for item in pairs(list) do if not K.locked(item) then list[item] = more[item] end end
+  list["space-platform-starter-pack"], list[TILE] = 1, n
   local names = {}
   for item in pairs(list) do names[#names + 1] = item end
   table.sort(names)
@@ -162,20 +275,25 @@ local function cargo(st)
   end
   st.orbit = {step = "cargo"}
 end
--- Silo, concrete, landing pad and the cargo for the platform, queued behind the second bus. `do_` holds the director's own steps.
--- `share` of what the silo eats is asked for now, and `step` begins the next step of the build: an engineer finishes one thing after the other.
-function S.open(st, do_, share, step)
-  local d = st.D
-  if share then
-    for _, l in pairs(d.silo.row.inp) do do_.require(st, l, l.zones.silo * share) end
-    return
-  end
-  for _, p in ipairs(d.rows) do if p.spec.chest then
+-- The line for concrete: a quarry, a mine and a smelter of its own.
+function S.chests(st, do_)
+  for _, p in ipairs(st.D.rows) do if p.spec.chest then
     for slot, l in pairs(p.row.inp) do do_.require(st, l, p.row.need[slot] * p.row.take) end
     do_.row_base(st, p)
     while p.drawn < p.cells do do_.row_unit(st, p) end
     for _, e in ipairs(B.fluid_cells(p.F, p.spec, 0, p.cells - 1, st.cfg.machine)) do if e.part then E.cover(st, e.x, e.y, 23) end end
   end end
+end
+-- Silo, concrete, landing pad and the cargo for the platform, queued behind the second bus. `do_` holds the director's own steps.
+-- `share` of what the silo eats is asked for now, and `step` begins the next step of the build: an engineer finishes one thing after the other.
+-- `later`: the workshop makes concrete enough for silo and pad, and the line for it comes with the last taps.
+function S.open(st, do_, share, step, later)
+  local d = st.D
+  if share then
+    for _, l in pairs(d.silo.row.inp) do do_.require(st, l, l.zones.silo * share) end
+    return
+  end
+  if not later then S.chests(st, do_) end
   local s, lab = d.silo, st.designs[1].lab
   if step then step() end
   for _, l in pairs(s.row.inp) do do_.require(st, l, l.zones.silo * (step and 0.4 or 1)) end
@@ -191,45 +309,82 @@ function S.open(st, do_, share, step)
   if step then step() end
   cargo(st)
 end
--- One platform makes a third of a white pack a second in a new game, and half a one once inserters carry more. When the target has climbed well past
--- that, or the labs run short of them, another one goes up, as long as no journey needs the rockets.
-S.EACH = 0.33
+-- What the step to the next size takes beyond what stands, as items.
+function S.step(size)
+  local list, z = {}, S.SIZES[size + 1]
+  if not z then return list end
+  local a, at = {}, {}
+  if size > 0 then a, at = S.plan(size) end
+  local b, bt = S.plan(size + 1)
+  local have = S.bill(a)
+  for n, q in pairs(S.bill(b)) do if q > (have[n] or 0) then list[n] = q - (have[n] or 0) end end
+  local n = 0
+  for k in pairs(bt) do if not at[k] then n = n + 1 end end
+  list[TILE] = n
+  -- (a machine that gets modules now has none yet)
+  n = 0
+  for _, e in ipairs(b) do n = n + (e.mods or 0) end
+  for _, e in ipairs(a) do n = n - (e.mods or 0) end
+  if n > 0 then list["speed-module"] = n end
+  if size == 0 then list["space-platform-starter-pack"], list[TILE] = 1, list[TILE] + 60 end
+  return list
+end
+-- The next size of a platform: whatever is new is laid out beside what works, and the platform is `build`ing again until the rockets have brought it.
+function S.enlarge(o)
+  local size = o.size + 1
+  local ents, tiles = S.plan(size)
+  local have = {}
+  for _, e in ipairs(o.ents) do have[e.n .. e.x .. "," .. e.y] = e end
+  for _, e in ipairs(ents) do
+    local old = have[e.n .. e.x .. "," .. e.y]
+    if old then old.mods = e.mods else o.ents[#o.ents + 1] = e end
+  end
+  o.size, o.tiles, o.more, o.step, o.t = size, tiles, S.step(size), "build", game.tick
+  E.log{event = "orbit", step = "grows", size = size, gives = S.SIZES[size].gives, pieces = S.lay(o.p, o.ents, tiles)}
+end
+-- Packs a second a platform is drawn for (one from before there were sizes makes half a one).
+local function gives(o) return o.size and S.SIZES[o.size].gives or 0.5 end
+local function flow(item, span) return E.force().get_item_production_statistics(storage.world or "nauvis").get_flow_count{name = item, category = "input", precision_index = defines.flow_precision_index[span], count = false} / 60 end
+
+-- One more pack a second takes 100 to 240 tiles round the same hub, 175 on another platform, which also needs a rocket for its hub. It happens when the target
+-- has climbed past what the platforms make, or the labs run short of white packs, as long as no journey needs the rockets.
 function S.grow(st, want)
   local o = st.orbit
-  if not o or o.step ~= "run" or not st.miles.space or E.line(st) > 20 or game.tick - (o.up or st.miles.space + st.t0) < 36000 then return end
-  local n = #(st.orbits or {}) + 1
+  if not o or o.step ~= "run" or not st.miles.space or game.tick % 600 >= st.cfg.plan_every then return end
+  local all, out, small = {o}, 0, nil
+  for _, q in ipairs(st.orbits or {}) do all[#all + 1] = q end
+  for _, q in ipairs(all) do
+    out = out + gives(q)
+    local z = q.size and S.SIZES[q.size + 1]
+    if not small and z and not (z.needs and K.locked(z.needs)) and q.p and q.p.valid and q.p.hub then small = q end
+  end
+  local bill = S.step(small and small.size or 0)
+  for n in pairs(bill) do if K.locked(n) then return end end
   local labs = st.areas and st.areas.lab
-  if n >= (st.cfg.platforms or 1) or want < 1.1 * S.EACH * n and not (labs and (labs.miss[S.PACK] or 0) > 0.15) then return end
-  -- (every rocket for a second platform is one the freighter waits for)
-  if st.ship and st.ship.step ~= "ready" or st.cfg.planets and not st.ship and (st.hand or not K.locked("thruster")) then return end
+  if want < 1.1 * out and not (labs and (labs.miss[S.PACK] or 0) > 0.15) or game.tick - (o.up or 0) < 36000 then return end
+  -- (every rocket and every tile for it is one the freighter waits for. Three platforms of five once grew before it to save the labs not a second, and it waited three
+  -- hundred thousand ticks behind them)
+  if st.ship and st.ship.step ~= "ready" or st.cfg.planets and not st.ship then return end
   for _, t in ipairs(st.trips or {}) do
     if t.step ~= "run" and t.step ~= "dead" and not (t.step == "find" and not E.force().technologies["planet-discovery-" .. t.world].researched) then return end
   end
+  -- What it takes must come together within a quarter of an hour, or everything else would go without steel for longer.
+  local seen = st.stock_seen or {}
+  local steel = 20 * math.max(0, bill[TILE] - (seen[TILE] or 0))
+  if (seen["steel-plate"] or 0) + 900 * flow("steel-plate", "ten_minutes") < steel then return end
+  if small then
+    for i, q in ipairs(st.orbits or {}) do if q == small then st.orbits[i], st.orbit = o, q end end
+    S.enlarge(small)
+    return
+  end
+  local n = #(st.orbits or {}) + 1
+  if n >= (st.cfg.platforms or 1) or E.line(st) > 20 then return end
   st.orbits = st.orbits or {}
   st.orbits[n] = o
   E.log{event = "orbit", step = "another", n = n + 1, want = want}
   cargo(st)
 end
 
--- Two speed modules for each of the machines that make the packs. They work without a break and hold up the rest of the platform; and between the first white
--- pack and the first journey lie two thousand of them. The hub hands out what a proxy asks for.
-local function speed(st, o)
-  local list = {}
-  for _, e in ipairs(o.ents) do if e.recipe == S.PACK and e.e and e.e.valid then list[#list + 1] = e.e end end
-  local n, item = 2 * #list, "speed-module"
-  local got = o.p.hub.get_inventory(defines.inventory.hub_main).get_item_count(item)
-  local have = st.stock_seen and st.stock_seen[item] or 0
-  st.orbit_lack = got < n and have < n - got and {[item] = n - got - have} or nil
-  if got < n then st.reserved[item] = n - got; S.request(o.p, {[item] = n}, o); return end
-  for _, m in ipairs(list) do
-    local k = m.get_module_inventory().index
-    o.p.surface.create_entity{name = "item-request-proxy", position = m.position, force = m.force, target = m, modules = {{id = {name = item}, items = {in_inventory = {{inventory = k, stack = 0, count = 1}, {inventory = k, stack = 1, count = 1}}}}}}
-  end
-  st.reserved[item] = nil
-  S.request(o.p, {}, o)
-  o.sped = true
-  E.log{event = "orbit", step = "modules", n = n}
-end
 -- What of the platform's cargo has yet to be made. Pieces in line for more than it still misses are cut down to that: rockets take whatever lies there, also
 -- what was made for a piece further back.
 function in_line(st, want)
@@ -255,6 +410,7 @@ function S.tick(st, promote)
   local o = st.orbit
   if not o or game.tick % 60 >= st.cfg.plan_every then return end
   local f = E.force()
+  for _, l in ipairs{st.orbits or {}, {o}} do for _, q in ipairs(l) do if q.size and q.p and q.p.valid and q.p.hub then S.steer(q.p, q.ents, S.SIZES[q.size].line) end end end
   -- A rocket takes nine thousand ticks to put together, longer than its parts take to make: four speed modules nearly halve that.
   if not st.silo_fast and st.silo and st.silo.valid and not K.locked("speed-module") then
     st.silo_fast = true
@@ -278,7 +434,8 @@ function S.tick(st, promote)
     E.log{event = "orbit", step = "ordered"}
   elseif o.step == "starter" then
     if not (o.p and o.p.valid and o.p.hub) then return end
-    o.ents, o.tiles = S.plan(st.cfg.panels)
+    o.ents, o.tiles = S.plan(1)
+    o.size, o.more = 1, S.step(1)
     local n = S.lay(o.p, o.ents, o.tiles)
     o.p.hub.request_missing_construction_materials = false
     o.step, o.t = "build", game.tick
@@ -300,10 +457,8 @@ function S.tick(st, promote)
     if open == 0 and not next(want) then
       o.step, o.up = "run", game.tick
       S.request(o.p, {}, o)
-      E.log{event = "orbit", step = "built"}
+      E.log{event = "orbit", step = "built", size = o.size}
     end
-  elseif o.step == "run" and not o.sped and not K.locked("speed-module") then
-    if game.tick % 600 < st.cfg.plan_every then speed(st, o) end
   elseif o.step == "run" and game.tick % 7200 < 60 then
     for _, l in ipairs{st.orbits or {}, {o}} do for _, q in ipairs(l) do
       if q.p and q.p.valid and q.p.hub and S.tend(q.p, q.ents) > 0 then
@@ -327,10 +482,11 @@ function S.tick(st, promote)
   end
 end
 -- Packs made in orbit so far.
+function S.count(p) return E.force().get_item_production_statistics(p.surface).get_input_count(S.PACK) end
 function S.made(st)
   local n = 0
   for _, l in ipairs{st.orbits or {}, {st.orbit}} do for _, o in ipairs(l) do
-    if o.p and o.p.valid and o.p.surface then n = n + E.force().get_item_production_statistics(o.p.surface).get_input_count(S.PACK) end
+    if o.p and o.p.valid and o.p.surface then n = n + S.count(o.p) end
   end end
   return n
 end

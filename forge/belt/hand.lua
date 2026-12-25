@@ -284,7 +284,7 @@ function H.plan(st)
   -- parts for the workshop, as long as what it makes is still wanted
   for _, b in ipairs(st.benches or {}) do
     b.on = false
-    for n in pairs(b.give) do b.on = b.on or not K.locked(n) and (st.stock_seen and st.stock_seen[n] or 0) < (b.caps and b.caps[n] or b.cap or 400) end
+    for n in pairs(b.give) do b.on = b.on or (not b.silo or st.silo and st.silo.valid) and not K.locked(n) and (st.stock_seen and st.stock_seen[n] or 0) < (b.caps and b.caps[n] or b.cap or 400) end
     for _, f in ipairs(b.fill) do
       local x = alive(f)
       local d = x and b.on and f.keep - x.get_item_count(f.item) or 0
@@ -379,6 +379,13 @@ function H.plan(st)
   h.need, h.todo, h.hot = need, todo, {}
   for _, q in ipairs(todo) do if q.hot and q.item then h.hot[q.item] = (q.rocket or h.hot[q.item] == 2) and 2 or 1 end end
   if not st.outpost then for _, p in pairs(st.pairs) do local j = p.lacks and silo_job(p); if j then for n in pairs(j.i) do if p.lacks[n] then h.hot[n] = 2 end end end end end
+  -- (a rocket that stands half built holds up everybody who wants to leave)
+  for _, b in ipairs(st.benches or {}) do if b.silo then for _, f in ipairs(b.fill) do local x = f.lack and alive(f); if x and x.get_item_count(f.item) < 10 then h.hot[f.item] = 2 end end end end
+  -- (and a full load for the workshop is worth a walk to the far end of the bus: seven hundred bars of plastic lay ready there for eighty thousand ticks, and there was always something
+  -- to do nearer by. Never for a handful, or the road would take the whole day.)
+  local load = {}
+  for _, b in ipairs(st.benches or {}) do if b.cap and b.on then for _, f in ipairs(b.fill) do if f.lack then load[f.item] = (load[f.item] or 0) + f.lack end end end end
+  for n, q in pairs(load) do local mine = pocket[n] or 0; if q >= 300 and mine < 100 and (st.stock_seen and st.stock_seen[n] or 0) - mine >= 300 then h.hot[n] = 2 end end
   -- what has been missing for a while counts for more and more: two hundred fires always have something to say, and a full chest has to wait for ever
   h.since = h.since or {}
   for n, q in pairs(need) do h.since[n] = st.lab_up and (pocket[n] or 0) < q and (h.since[n] or game.tick) or nil end
@@ -390,6 +397,7 @@ function H.plan(st)
     for n, q in pairs(st.orbit and st.orbit.step == "build" and st.orbit.want or {}) do o[n] = q end
     for _, q in ipairs(st.standing or {}) do o[q[1]] = q[2] end
   end
+  for n in pairs(o) do h.hot[n] = max(h.hot[n] or 0, n == "space-platform-starter-pack" and 2 or 1) end
   h.ship = st.outpost and st.idle and pocket or next(o) and o or nil
   -- (far from home there is nowhere to put the rubble that comes with what is wanted)
   if st.outpost and slots(h) < 20 then for _, n in ipairs{"iron-ore", "copper-ore", "stone", "wood", "coal", "spoilage"} do
@@ -585,6 +593,12 @@ function ACT.take(st, h, q)
   h.cool = game.tick + 6
   return true
 end
+-- What a rocket waits for and no robot can see, as it lies in a plain chest of the mall. (The first starter pack lay in one for eighty thousand ticks beside a finished rocket, until
+-- that chest was swapped for a better one.)
+local function stranded(h, q, x, i, mine)
+  local want = not q.store and x.type == "container" and h.ship and h.ship[i.name]
+  return want and min(i.count, want - mine) or 0
+end
 -- One thing within reach, or nothing. Called again as soon as the hands are free.
 local function work_here(st, h, moving)
   local c, now = h.c, game.tick
@@ -682,7 +696,7 @@ local function work_here(st, h, moving)
       local inv = bag(q, x)
       for _, i in pairs(inv.get_contents()) do
         local mine = count(h, i.name)
-        local lack = (h.need[i.name] or 0) - mine - (q.camp and h.free[i.name] or 0)
+        local lack = max((h.need[i.name] or 0) - mine - (q.camp and h.free[i.name] or 0), stranded(h, q, x, i, mine))
         local top = max(lack, (q.store or h.ship and h.ship[i.name]) and 0 or free > 14 and spare(h, i.name, mine) or 0)
         local k = min(q.twin and max(0, i.count - 6) or i.count, top)   -- (what keeps the pair going stays in it)
         if k > 0 and (free > 2 or mine > 0) then
@@ -867,7 +881,7 @@ local function decide(st, h)
     if x then
       local low = x.get_item_count(f.item) < 10
       f.dry_t = low and (f.dry_t or now) or nil
-      offer(f.x, f.y, low and 200 + min(3000, (now - f.dry_t) / 4) or 60, "bench")   -- (every one of them: a hundred engines in the chest once hid that there was not one circuit)
+      offer(f.x, f.y, low and b.silo and 15000 or low and 200 + min(3000, (now - f.dry_t) / 4) or 60, "bench")   -- (every one of them: a hundred engines in the chest once hid that there was not one circuit)
     end
   end end end
   for _, l in ipairs(st.pilot and st.pilot.labs or {}) do
@@ -922,7 +936,7 @@ local function decide(st, h)
     if x then for _, i in pairs(bag(q, x).get_contents()) do
       if q.twin then i.count = max(0, i.count - 6) end
       local mine = count(h, i.name)
-      local lack = (h.need[i.name] or 0) - mine - (q.camp and h.free[i.name] or 0)
+      local lack = max((h.need[i.name] or 0) - mine - (q.camp and h.free[i.name] or 0), stranded(h, q, x, i, mine))
       seen[i.name] = (seen[i.name] or 0) + i.count
       -- (with full pockets there is no point in going)
       local takes = free > 2 or mine % prototypes.item[i.name].stack_size > 0

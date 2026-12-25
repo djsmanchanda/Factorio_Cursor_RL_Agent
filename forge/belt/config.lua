@@ -35,8 +35,10 @@ M.defaults = {
     path = {"automation-2", "fast-inserter", "oil-processing", "electric-energy-distribution-1", "plastics", "sulfur-processing", "chemical-science-pack",
       -- (electric furnaces before robots: two hundred fires take more of the engineer's time than the first twenty robots give back)
       "advanced-material-processing-2", "construction-robotics", "research-speed-1", "research-speed-2", "rocket-silo", "inserter-capacity-bonus-2", "solar-energy", "speed-module", "worker-robots-speed-1", "worker-robots-speed-2",
+      -- (the freighter takes accumulators: red and green packs only, and they are there before its parts are ordered)
+      "electric-energy-accumulators",
       -- (the slowest pack first: what waits for it gets all of it, and the time in between is for the white ones)
-      "physical-projectile-damage-5", "space-platform-thruster", "planet-discovery-vulcanus", "logistic-system"},
+      "physical-projectile-damage-4", "space-platform-thruster", "planet-discovery-vulcanus", "logistic-system"},
     learn = {"advanced-material-processing", "fast-inserter"},  -- what the first labs study beyond what the build waits for
     -- coal for the engineer, as a hundred furnaces burn two pieces a second; gears are what everything built by hand takes
     mall_also = {coal = 2, ["iron-gear-wheel"] = 2},
@@ -161,7 +163,6 @@ M.defaults = {
   campus_rate = {["military-science-pack"] = 0.25, ["utility-science-pack"] = 0.25},
   campus_mall = {["processing-unit"] = 0.15, ["low-density-structure"] = 0.1, ["electric-engine-unit"] = 0.15, ["steel-plate"] = 2.5, ["rocket-fuel"] = 0.05},
   space = false, silo_rate = 0.3,         -- rocket silo, platform and space science; rocket parts a second the silo is fed for
-  panels = 2,                              -- rows of four solar panels on the platform
   campus_lanes = 19, campus_spine = 150,
   -- steam modules on surplus solid fuel, so that no refinery ever stops on a full belt. All steam shares the load evenly: with half of
   -- these, a quiet factory burned too little, lubricant ran out and utility science with it
