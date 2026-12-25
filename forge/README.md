@@ -51,7 +51,7 @@ very large bases. (`max-threads` in the game's settings is about drawing the pic
 All games get large memory pages from Linux (`forge.env`): 13% faster, same results.
 
 **A limit for one machine.** A file `at_once` in the lab folder with a number in it, such as `2`, holds back every game started with `forge.run` until fewer than that many run there (`forge.turn`),
-whoever started them, a visible one included. Without the file there is no limit. Starship, the user's desktop, has it set to 2.
+whoever started them, a visible one included. Without the file there is no limit. Starship, the user's desktop, has one.
 
 ## Rules it keeps
 
