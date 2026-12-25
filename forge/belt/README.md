@@ -361,6 +361,8 @@ what only that ground can make; the pad also hands the parts for the next rocket
 | Trouble | demolishers: nothing stands on their rounds, belts across them are mended | everything rots, and eggs hatch: what nobody takes is burnt |
 | Packs a second | 0.37 | 0.2 to 0.35 |
 
+[Fulgora](FULGORA.md) is available as an additional destination. Its scrap belt feeds local rocket parts and electromagnetic science. The return path currently ends at the Nauvis pad.
+
 **Into the labs.** Metallurgic packs share the belt of the white ones, agricultural packs join the belt of the military or utility ones. Each kind keeps a lane to
 itself, so one that no technology asks for cannot hold up the other. Research that has waited three minutes for a pack from another planet steps aside for ten.
 

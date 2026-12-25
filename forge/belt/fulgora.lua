@@ -1,0 +1,472 @@
+-- Path: forge/belt/fulgora.lua | Purpose: Pick a scrap plateau, weather its storms and turn the mine into rockets and electromagnetic packs.
+local C = require("colony")
+local D = require("design")
+local E = require("engine")
+local R = require("router")
+local T = require("terrain")
+local frame = require("frame")
+local abs, min, max, floor, ceil = math.abs, math.min, math.max, math.floor, math.ceil
+local N, EAST, S, W = 0, 4, 8, 12
+local EMP, PACK, PLATE = "electromagnetic-plant", "electromagnetic-science-pack", "holmium-plate"
+local PU, LDS, STEEL = "processing-unit", "low-density-structure", "steel-plate"
+local BELT, ARM, BOX = "transport-belt", "fast-inserter", "passive-provider-chest"
+local ROD, VAULT = "lightning-rod", "fulgoran-ruin-vault"
+local F = {PACK = PACK, LOAD = 400, DIG = {}, GATHER = {}, DUG = {[EMP] = true}, STOCK = {}, SPARE = {}}
+F.WATCH = {"scrap", "holmium-ore", PLATE, EMP, "superconductor", "supercapacitor", PACK, "rocket-fuel", "rocket-part", "accumulator"}
+F.OPEN = {{"cargo-landing-pad", 1}, {"roboport", 1}, {"storage-chest", 2}, {"medium-electric-pole", 2},
+  {"copper-cable", 24}, {STEEL, 16}, {"stone-brick", 8}, {"construction-robot", 30}, {"logistic-robot", 15}}
+-- Only the imported share. The recycler and rod are hand crafts. The four plants are assembled in the local mall.
+F.MADE = {
+  [ROD] = {["copper-cable"] = 12, [STEEL] = 8, ["stone-brick"] = 4},
+  recycler = {[PU] = 6, [STEEL] = 20, ["iron-gear-wheel"] = 40, concrete = 20},
+  ["rocket-silo"] = {pipe = 100, ["electric-engine-unit"] = 200}
+}
+local function key(x, y) return x * 4096 + y end
+local function dist(a, b) return (a.x - b.x)^2 + (a.y - b.y)^2 end
+local function heading(d) return d / 4 + 1 end
+
+-- A single belt passes all the consumers. Nothing is sorted into a branch that has to keep moving.
+-- The second row eats the gears, cables and surplus circuits and side-loads the other lane.
+function F.line(G, n, sinks)
+  local all, groups, fluids = {}, {}, {}
+  local function put(kind, name, x, y, d, w, h, opt)
+    local e = G:ent(name, x, y, d, w, h, opt)
+    groups[kind] = groups[kind] or {}
+    table.insert(groups[kind], e)
+    all[#all + 1] = e
+    return e
+  end
+  local function belt(x, y, d) put("belt", BELT, x, y, d) end
+  local function arm(x, y, d, filter, kind)
+    return put(kind or "arms", ARM, x, y, d, 1, 1, {filter = filter})
+  end
+  local function port(fluid, x, y, d, late)
+    local a, b = G:tile(x, y)
+    fluids[fluid] = fluids[fluid] or {}
+    table.insert(fluids[fluid], {a, b, heading(G:dir(d)), late = late})
+  end
+  local function machine(name, recipe, x, y, d)
+    local size = name == EMP and 4 or 3
+    return put(name == EMP and "plants" or "works", name, x, y, d, size, size, {role = recipe, process = recipe})
+  end
+  for i = 0, n - 1 do
+    local x = i * 2
+    belt(x, -6, EAST); belt(x + 1, -6, EAST)
+    arm(x, -5, N, "scrap")
+    put("scrap", "recycler", x, -4, S, 2, 4)
+  end
+  -- Allow the silo its steel, concrete and circuits before the second pass.
+  local taps = {{STEEL, 28}, {"concrete", 14}, {PU, 6}, {LDS, 5}}
+  for i, tap in ipairs(taps) do
+    arm(2 * n + i - 1, 1, N, tap[1])
+    put("stores", BOX, 2 * n + i - 1, 2, nil, 1, 1, {bar = tap[2]})
+  end
+  local recover = {"iron-gear-wheel", "advanced-circuit", "copper-cable", PU}
+  local join = 2 * n + #taps + 2 * #recover
+  for i, item in ipairs(recover) do
+    local x = 2 * n + #taps + (i - 1) * 2
+    arm(x, 1, N, item)
+    put("recover", "recycler", x, 2, S, 2, 4)
+    belt(x, 6, EAST); belt(x + 1, 6, EAST)
+  end
+  for y = 1, 6 do belt(join, y, N) end
+
+  -- Chemical plants facing east take fluids on the right and deliver them on the left.
+  local ice = join + 2
+  local solution, plate = ice + 6, ice + 12
+  machine("chemical-plant", "ice-melting", ice, -4, EAST)
+  arm(ice + 1, -1, S, "ice")
+  port("water", ice - 1, -4, W)
+  machine("chemical-plant", "holmium-solution", solution, -4, EAST)
+  arm(solution, -1, S, "holmium-ore"); arm(solution + 2, -1, S, "stone")
+  port("water", solution + 3, -4, EAST); port("solution", solution - 1, -4, W)
+  machine("assembling-machine-2", PLATE, plate, -4, W)
+  port("solution", plate - 1, -3, W)
+  arm(plate + 1, -5, S, PLATE)
+  put("stores", BOX, plate + 1, -6, nil, 1, 1, {bar = 4})
+  -- The first plates all go to the plant workshop. Only then is the feed to the science line built.
+  arm(plate + 2, -6, W, PLATE, "release")
+  belt(plate + 3, -6, N)
+  local conductor = plate + 5
+  local capacitor, science, cells = conductor + 5, conductor + 10, conductor + 15
+  for x = plate + 3, capacitor + 3 do belt(x, -7, EAST) end
+  for _, q in ipairs{{conductor, "superconductor", "light"}, {capacitor, "supercapacitor", "electrolyte"}, {science, PACK, "electrolyte"}} do
+    local x = q[1]
+    machine(EMP, q[2], x, -5, EAST)
+    port(q[3], x + 1, -6, N)
+    if x ~= science then
+      arm(x + 3, -6, N, PLATE)
+      arm(x + 4, -3, W, q[2])
+    else
+      port("solution", x + 2, -1, S)
+      arm(x + 3, -6, S, PACK)
+      put("stores", BOX, x + 3, -7, nil, 1, 1, {role = "packs"})
+    end
+  end
+  arm(conductor, -1, S, "copper-plate"); arm(conductor + 2, -1, S, "plastic-bar")
+  arm(capacitor, -1, S, "electronic-circuit"); arm(capacitor + 2, -1, S, "battery")
+  machine("assembling-machine-2", "accumulator", cells, -4, N)
+  arm(cells, -1, S, "iron-plate"); arm(cells + 2, -1, S, "battery")
+  arm(cells - 1, -3, EAST, "accumulator")
+
+  local crack, fuel, salt = ice + 1, ice + 7, ice + 13
+  machine("chemical-plant", "heavy-oil-cracking", crack, 2, EAST)
+  port("water", crack + 3, 2, EAST); port("heavy", crack + 3, 4, EAST)
+  port("light", crack - 1, 4, W)
+  machine("assembling-machine-2", "rocket-fuel", fuel, 2, S)
+  port("light", fuel + 1, 5, S); arm(fuel, 1, N, "solid-fuel")
+  arm(fuel + 3, 3, W, "rocket-fuel")
+  put("stores", BOX, fuel + 4, 3, nil, 1, 1, {bar = 18})
+  machine(EMP, "electrolyte", salt, 2, N)
+  arm(salt + 1, 1, N, "stone")
+  port("heavy", salt - 1, 4, W, true); port("solution", salt + 4, 3, EAST, true)
+  port("electrolyte", salt + 2, 6, S)
+
+  -- Independent drains. Each recycler discharges into its own input store. The input arm stops
+  -- accepting overflow well before any stack fills. Its two return arms never stop.
+  local last = cells + 2
+  for i = 1, sinks do
+    local x = last - 4 * (i - 1)
+    arm(x, 1, N, nil, "drain").role = "in"..i
+    put("drain", "steel-chest", x, 2, nil, 1, 1, {role = "hamper"..i})
+    put("drain", "recycler", x, 3, N, 2, 4)
+    arm(x - 1, 2, EAST); belt(x - 2, 2, S); belt(x - 2, 3, S); belt(x - 2, 4, S)
+    arm(x - 1, 4, W)
+  end
+  for x = 0, last do belt(x, 0, EAST) end
+  return all, groups, fluids, last + 2
+end
+
+-- Reserve every mouth before routing. Each new branch starts at the machine (an underground
+-- pipe can start right there) and finishes on a surface pipe of this fluid's tree.
+local function plumb(col, fluids)
+  local out, late = {}, {}
+  for _, ports in pairs(fluids) do for _, p in ipairs(ports) do
+    if p.late then late[key(p[1], p[2])] = true end
+    col.occ[key(p[1], p[2])], col.fl[key(p[1], p[2])] = "mouth", true
+  end end
+  local h = fluids.heavy
+  local shore = D.shore(col, h[1][1], h[1][2])
+  if not shore then return false, "shore" end
+  E.claim(col, {shore.e}); out[1] = shore.e
+  h[#h + 1] = {shore.x, shore.y, shore.q}
+  col.occ[key(shore.x, shore.y)] = "mouth"
+  for _, name in ipairs{"electrolyte", "solution", "light", "water", "heavy"} do
+    local ports = fluids[name]
+    local tree = {ports[1]}
+    for i = 2, #ports do
+      local p = ports[i]
+      local k = key(p[1], p[2])
+      col.occ[k], col.fl[k] = nil, nil
+      local choices = {}
+      for _, q in ipairs(tree) do
+        local v = abs(p[1] - q[1]) + abs(p[2] - q[2])
+        choices[#choices + 1] = {v, key(q[1], q[2]), q}
+      end
+      table.sort(choices, function(a, b) if a[1] ~= b[1] then return a[1] < b[1] end return a[2] < b[2] end)
+      local run
+      for _, choice in ipairs(choices) do
+        local goal, q = choice[2], choice[3]
+        col.occ[goal], col.fl[goal] = nil, nil
+        run = R.pipe(col, {p}, q[1], q[2])
+        if run then break end
+        col.occ[goal], col.fl[goal] = true, true
+      end
+      if not run then return false, name.." "..i.." "..R.why end
+      E.claim(col, run)
+      for j, e in ipairs(run) do if j > 1 or i == 2 then
+        out[#out + 1] = e
+        if e.n == "pipe" and j > 1 then tree[#tree + 1] = {floor(e.x), floor(e.y)} end
+      end end
+    end
+  end
+  -- The plant starts facing north with bidirectional ports. A live oil pipe can empty
+  -- into the solution network before the plant has a recipe and its final rotation.
+  -- Leave both input joints open until the workshop has made the plant.
+  local joints, pipes = {}, {}
+  for _, e in ipairs(out) do
+    local here = key(floor(e.x), floor(e.y))
+    if late[here] then
+      joints[#joints + 1] = e
+    else pipes[#pipes + 1] = e end
+  end
+  if #joints ~= 2 then return false, "electrolyte inlets" end
+  col.joints = joints
+  E.emit(col, "fluid", pipes, {nowire = true})
+  return true
+end
+
+-- Score a whole rotating row against real drill ground. Keep different approaches to the patch
+-- so a bad coast, cliff or inaccessible belt exit need not rule out an island.
+local function sites(width, vaults)
+  local best, list = {}, {}
+  for rot = 0, 3 do
+    local G = frame(nil, 0, 0, rot)
+    for x = -T.R + 30, T.R - 30, 3 do for y = -T.R + 30, T.R - 30, 3 do
+      G.ox, G.oy = x, y
+      if E.buildable(G:rect(-1, -9, width + 2, 18)) then
+        local a, b = G:tile(-1, -6)
+        local ore = T.ore("scrap", a - 40, b - 40, 80, 80)
+        if ore >= 100 and T.amount("scrap", a - 40, b - 40, 80, 80) >= 150000 then
+          local vx, vy = G:at(width / 2, 0)
+          local d, vault
+          for _, e in ipairs(vaults) do
+            local z = (vx - e.position.x)^2 + (vy - e.position.y)^2
+            if not d or z < d then d, vault = z, e end
+          end
+          local score = math.sqrt(d) + 0.1 * (abs(x) + abs(y)) - min(ore, 320) * 0.2 - min(150, T.ore("scrap", a - 19, b - 19, 38, 38))
+          local k = key(floor(x / 20), floor(y / 20)) * 4 + rot
+          if not best[k] or score < best[k].score then best[k] = {score = score, G = frame(nil, x, y, rot), vault = vault, k = k} end
+        end
+      end
+    end end
+  end
+  for _, p in pairs(best) do list[#list + 1] = p end
+  table.sort(list, function(a, b) if a.score ~= b.score then return a.score < b.score end return a.k < b.k end)
+  return list
+end
+
+local function powered(col, e)
+  for _, p in ipairs(col.grid) do
+    local r = p.e.n == "substation" and 9 or p.e.n == "medium-electric-pole" and 3.5 or 2
+    if max(abs(e.x - p.x), abs(e.y - p.y)) <= r then return true end
+  end
+end
+local function wire(col, e)
+  if powered(col, e) then return true end
+  local p = E.spot(col, e.x, e.y, "substation", 8)
+  if not p then return false end
+  E.emit(col, "grid", {p})
+  return true
+end
+local function bank(col, count)
+  local list = {}
+  for r = 0, 46, 2 do for dx = -r, r, 2 do for dy = -r, r, 2 do
+    if max(abs(dx), abs(dy)) == r then
+      local e = E.spot(col, col.base.x + dx, col.base.y + dy, "accumulator", 0)
+      if e then
+        E.claim(col, {e})
+        if not wire(col, e) then return false end
+        list[#list + 1] = e
+        if #list == count then E.emit(col, "bank", list, {nowire = true, size = 12}); return true end
+      end
+    end
+  end end end
+end
+-- Protect even the far corners of the largest footprint. Rods go up before the ghosts they protect.
+function F.covers(p, e, w, h)
+  return (abs(e.x - p.x) + w / 2)^2 + (abs(e.y - p.y) + h / 2)^2 <= 15^2
+end
+local function protect(col)
+  local rods = {}
+  local function add(e)
+    local w, h = E.size(e.n, e.d)
+    for _, p in ipairs(rods) do if F.covers(p, e, w, h) then return true end end
+    local p = E.spot(col, e.x, e.y, ROD, 12)
+    if not p or not F.covers(p, e, w, h) then return false end
+    E.claim(col, {p}); rods[#rods + 1] = p
+    return wire(col, p)
+  end
+  if not add(col.units[col.pad_unit].ents[1]) then return false end
+  for _, u in ipairs(col.units) do for _, e in ipairs(u.ents) do if not add(e) then return false end end end
+  local after = {}
+  for i, p in ipairs(rods) do
+    local u = E.add(col, {kind = "rod", ents = {p}})
+    after[i] = u.id
+    table.insert(col.queue, 1 + i, table.remove(col.queue))
+  end
+  for _, u in ipairs(col.units) do if u.kind ~= "pad" and u.kind ~= "rod" then
+    u.deps = u.deps or {}
+    for _, id in ipairs(after) do u.deps[id] = true end
+  end end
+  col.rods = rods
+  return true
+end
+-- A long, narrow scrap seam can feed a drill standing beside it. Rank short double rows by
+-- *distinct* reserves in their overlapping mining areas, then try the belt before committing.
+local function mine(col, gx, gy, gd, target)
+  local candidates = {}
+  for rot = 0, 3 do
+    local G = frame(nil, 0, 0, rot)
+    for x = gx - 45, gx + 45 do for y = gy - 45, gy + 45 do
+      G.ox, G.oy = x, y
+      if T.ore("scrap", x - 5, y - 5, 11, 11) > 0 then
+        for length = 2, ceil(target / 2) do
+          local a, b, w, h = G:rect(-3, 0, 7, 4 * length - 1)
+          if not T.clear(a, b, w, h) or not E.rect_free(col, a, b, w, h) then break end
+          local amount = T.amount("scrap", a - 1, b - 1, w + 2, h + 2)
+          if amount >= 80000 then
+            local count, reserve, keep = 0, 0, {}
+            for m = 0, length - 1 do for _, side in ipairs{-3, 1} do
+              local units = T.amount("scrap", G:rect(side - 1, 4 * m - 1, 5, 5))
+              if units >= 3000 then
+                count = count + 1
+                keep[count] = {side, 4 * m}
+                reserve = reserve + min(20000, units)
+              end
+            end end
+            if count >= 5 then
+              local ex, ey = G:tile(0, 4 * length - 1)
+              local score = abs(ex - gx) + abs(ey - gy) + length - min(amount, 180000) / 3000 - reserve / 5000
+              candidates[#candidates + 1] = {score = score, G = frame(nil, x, y, rot), keep = keep, length = length, x = ex, y = ey, index = #candidates + 1}
+            end
+          end
+        end
+      end
+    end end
+  end
+  table.sort(candidates, function(a, b) if a.score ~= b.score then return a.score < b.score end return a.index < b.index end)
+  for i = 1, min(6, #candidates) do
+    local c = candidates[i]
+    local G, row = c.G, {}
+    for _, d in ipairs(c.keep) do row[#row + 1] = G:ent("electric-mining-drill", d[1], d[2], d[1] < 0 and EAST or W, 3, 3) end
+    for m = 0, c.length - 2 do row[#row + 1] = G:ent("medium-electric-pole", 1, 4 * m + 3) end
+    for y = 0, 4 * c.length - 2 do row[#row + 1] = G:ent(BELT, 0, y, S) end
+    col.journal = {}
+    E.claim(col, row)
+    local belt = R.belt(col, c.x, c.y, heading(G:dir(S)), gx, gy, gd)
+    if belt then
+      col.journal = nil
+      E.emit(col, "scrap-belt", belt, {nowire = true})
+      E.emit(col, "scrap-mine", row)
+      return #c.keep
+    end
+    E.rollback(col, 0)
+    col.journal = nil
+  end
+end
+
+local function draw(col, site, n, sinks)
+  local G, s = site.G, E.surface()
+  local all, groups, fluids, width = F.line(G, n, sinks)
+  local cx, cy = G:at(width / 2, 0)
+  col.hub, col.vault, col.sinks = {x = cx, y = cy}, site.vault, sinks
+  -- Ancient attractors aren't simple rocks and protect the initial drop before the first craft.
+  local ancient = s.find_entities_filtered{name = "fulgoran-ruin-attractor", position = col.hub, radius = 110}
+
+  E.claim(col, all)
+  local gx, gy = G:tile(-1, -6)
+  col.occ[key(gx, gy)] = "gate"
+  local clear = {}
+  for _, e in ipairs(ancient) do
+    local x, y = floor(e.position.x) - 2, floor(e.position.y) - 2
+    if E.rect_free(col, x, y, 5, 5) then E.claim_rect(col, x, y, 5, 5)
+    else clear[e.unit_number] = e end
+  end
+  local base = C.base(col, floor(cx), floor(cy), 45, function(B)
+    local x, y = B:at(4, 5)
+    for _, e in ipairs(ancient) do if not clear[e.unit_number] and (x - e.position.x)^2 + (y - e.position.y)^2 < 16^2 then return 0 end end
+    return 500
+  end)
+  if not base then return false, "pad" end
+  -- The landing pad and first port must fit before any construction robot can clear a ruin.
+  for _, e in pairs(clear) do
+    local x, y = base:at(0, 0)
+    if e.position.x > x - 2 and e.position.x < x + C.BASE_W + 2 and e.position.y > y - 2 and e.position.y < y + C.BASE_H + 2 then return false, "blocked camp" end
+  end
+  local pad = col.units[col.pad_unit].ents[1]
+  local shield
+  for _, e in ipairs(ancient) do if not clear[e.unit_number] and dist(e.position, pad) < 16^2 then shield = true end end
+  if not shield then return false, "unprotected pad" end
+  col.clear = clear
+
+  C.robots(col, 30, 15)
+  col.occ[key(gx, gy)] = nil
+  col.drills = mine(col, gx, gy, heading(G:dir(EAST)), n * 2)
+  if not col.drills then return false, "no local strip" end
+  local ok, why = plumb(col, fluids)
+  if not ok then return false, why end
+  local Y = D.find_block(col, 7, 4, 0, 0, col.base.x, col.base.y, 32, function(q)
+    local x, y = q:at(3, 2); return abs(x - col.base.x) + abs(y - col.base.y)
+  end)
+  if not Y then return false, "workshop" end
+  local shop = {Y:ent("assembling-machine-2", 2, 0, N, 3, 3, {process = EMP, role = EMP}),
+    Y:ent("requester-chest", 0, 1, nil, 1, 1, {role = "kit"}), Y:ent(ARM, 1, 1, W), Y:ent(ARM, 5, 1, W), Y:ent(BOX, 6, 1)}
+  E.add(col, {kind = "shop", ents = shop, extra = {["refined-concrete"] = 50 * #groups.plants}})
+  for _, kind in ipairs{"belt", "arms", "stores", "works", "scrap", "recover", "drain"} do E.emit(col, kind, groups[kind], {nowire = true}) end
+  col.plants = #groups.plants
+  local ready = {}
+  for _, e in ipairs(groups.plants) do
+    if e.process == "electrolyte" then e.recipe = e.process end
+    local unit = E.add(col, {kind = "plant", ents = {e}})
+    ready[unit.id] = true
+    if e.process == "electrolyte" then E.add(col, {kind = "joints", ents = col.joints, deps = {[unit.id] = true}}) end
+  end
+  E.add(col, {kind = "release", ents = groups.release, deps = ready})
+  -- All rocket ingredients are local. A separate requester feeds the silo, leaving the landing pad for imports.
+  local silo = {base:ent("rocket-silo", 9, 1, N, 9, 9, {recipe = "rocket-part", role = "silo"}),
+    base:ent(ARM, 18, 7, EAST), base:ent("requester-chest", 19, 7, nil, 1, 1, {ask = {[PU] = 50, [LDS] = 50, ["rocket-fuel"] = 50}})}
+  E.add(col, {kind = "silo", ents = silo, deps = ready, frame = "p0"})
+  col.process = {}
+  for _, u in ipairs(col.units) do for _, e in ipairs(u.ents) do
+    if e.process then col.process[#col.process + 1] = e end
+    if e.n:find("%-chest$") and e.n ~= "steel-chest" then E.cover(col, e.x, e.y, 23) end
+    if (e.process or e.n == ARM or e.n == "recycler") and not wire(col, e) then return false, "power" end
+  end end
+  if not bank(col, ceil(8 * 110 / 5)) then return false, "bank" end
+  -- A rod cannot wait on robots to clear its own site.
+  for _, e in pairs(clear) do E.claim_rect(col, floor(e.position.x) - 2, floor(e.position.y) - 2, 5, 5) end
+  if not protect(col) or col.fail then return false, "grid" end
+  return true
+end
+
+function F.design(col)
+  local vaults = E.surface().find_entities_filtered{name = VAULT, area = {{-T.R, -T.R}, {T.R, T.R}}}
+  if #vaults == 0 then return false, "no vault" end
+  -- A yellow input belt at 15 scrap/s. A recycler does 0.5 / 0.2 rolls/s.
+  local n = ceil(15 * prototypes.recipe["scrap-recycling"].energy / prototypes.entity.recycler.get_crafting_speed())
+  local sinks = ceil(n / 2)
+  local _, _, _, width = F.line(frame(nil, 0, 0), n, sinks)
+  local options = sites(width, vaults)
+  for i = 1, min(#options, 40) do
+    local candidate = {}
+    for k, v in pairs(col) do candidate[k] = type(v) == "table" and k ~= "cfg" and {} or v end
+    local ok, why = draw(candidate, options[i], n, sinks)
+    E.log{event = "fulgora", try = i, why = why, drills = candidate.drills, at = candidate.hub, rods = candidate.rods and #candidate.rods}
+    if ok then for k, v in pairs(candidate) do col[k] = v end; return true end
+  end
+  return false, "no protected scrap plateau"
+end
+
+function F.tend(col)
+  if col.clear and col.units[col.root].done then
+    for _, e in pairs(col.clear) do if e.valid then e.order_deconstruction(E.force()) end end
+    col.clear = nil
+  end
+  local h, vault = col.hand, col.vault
+  if not E.force().technologies.recycling.researched and h and not h.away and not h.dig and vault.valid and col.pad and col.pad.valid then
+    h.dig = {x = vault.position.x, y = vault.position.y, n = VAULT, t = game.tick, from = {h.c.position.x, h.c.position.y}}
+    h.dig_e = vault
+  end
+  for _, e in ipairs(col.process) do
+    local x = e.e
+    if x and x.valid and E.force().recipes[e.process].enabled and not x.get_recipe() then
+      x.set_recipe(e.process)
+      if x.supports_direction then x.direction = e.d end
+    end
+  end
+  -- Stop reserving plates when the last plant is paid for. Surplus stays on the science belt.
+  local shop, kit = col.role[EMP], col.role.kit
+  if shop and shop.valid and kit and kit.valid and shop.get_recipe() then
+    local left = col.plants - shop.products_finished - (shop.crafting_progress > 0 and 1 or 0)
+    local point = kit.get_requester_point()
+    local sec = point.sections[1] or point.add_section()
+    for i, item in ipairs(prototypes.recipe[EMP].ingredients) do
+      local need = min(item.amount, left * item.amount - shop.get_item_count(item.name))
+      if need > 0 then sec.set_slot(i, {value = {type = "item", name = item.name, quality = "normal"}, min = need})
+      elseif sec.filters_count >= i then sec.clear_slot(i) end
+    end
+  end
+  for i = 1, col.sinks do
+    local arm, box = col.role["in"..i], col.role["hamper"..i]
+    if arm and box and arm.valid and box.valid and not arm.get_control_behavior() then
+      local red = defines.wire_connector_id.circuit_red
+      arm.get_wire_connector(red, true).connect_to(box.get_wire_connector(red, true))
+      local c = arm.get_or_create_control_behavior()
+      c.circuit_enable_disable = true
+      c.circuit_condition = {first_signal = {type = "virtual", name = "signal-everything"}, comparator = "<", constant = 10}
+    end
+  end
+end
+C.PLANET.fulgora = F
+return F

@@ -1,0 +1,69 @@
+-- Path: tests/forge_fulgora.lua | Purpose: Check belt continuity, overflow return, fluid access and lightning margin through every rotation.
+script = {register_metatable = function() end}
+for _, name in ipairs{"design", "router", "terrain", "engine"} do package.loaded[name] = {} end
+package.loaded.colony = {PLANET = {}}
+local frame = require("frame")
+local F = require("fulgora")
+local floor = math.floor
+local vectors = {[0] = {0, -1}, [4] = {1, 0}, [8] = {0, 1}, [12] = {-1, 0}}
+local size = {recycler = {2, 4}, ["chemical-plant"] = {3, 3}, ["assembling-machine-2"] = {3, 3}, ["electromagnetic-plant"] = {4, 4}}
+local function key(x, y) return floor(x) * 4096 + floor(y) end
+
+local function check(rot, count)
+  local G = frame(nil, 17, -26, rot)
+  local all, groups, fluids = F.line(G, count, 3)
+  local occ, out, drains = {}, {}, {}
+  for _, e in ipairs(all) do
+    local s = size[e.n] or {1, 1}
+    local w, h = s[1], s[2]
+    if e.d == 4 or e.d == 12 then w, h = h, w end
+    for x = e.x - w / 2, e.x + w / 2 - 1 do for y = e.y - h / 2, e.y + h / 2 - 1 do
+      assert(x == floor(x) and y == floor(y) and not occ[key(x, y)], e.n)
+      occ[key(x, y)] = e
+    end end
+  end
+  for _, e in ipairs(all) do
+    local d = vectors[e.d]
+    if e.n == "fast-inserter" then
+      local a, b = occ[key(e.x + d[1], e.y + d[2])], occ[key(e.x - d[1], e.y - d[2])]
+      assert(a and b, "unreachable arm")
+      if not e.filter then
+        out[a] = b
+        if a.n == "transport-belt" and b.n == "steel-chest" then drains[a] = true end
+      end
+    elseif e.n == "transport-belt" then
+      out[e] = occ[key(e.x + d[1], e.y + d[2])] or out[e]
+    elseif e.n == "recycler" then
+      out[e] = assert(occ[key(e.x + 2.3 * d[1]+.35 * d[2], e.y + 2.3 * d[2]-.35 * d[1])])
+    end
+  end
+  for _, name in ipairs{"scrap", "recover"} do
+    for _, e in ipairs(groups[name]) do
+      local seen, p = {}, e
+      while not drains[p] do
+        assert(p and not seen[p], "overflow never reaches a drain")
+        seen[p], p = true, out[p]
+      end
+    end
+  end
+  local n = 0
+  for _, e in ipairs(groups.drain) do
+    if e.n == "recycler" then
+      n = n + 1
+      local p = out[e]
+      assert(p.n == "steel-chest")
+      for _ = 1, 4 do p = assert(out[p]) end
+      assert(p == e, "recycler does not return to its own input")
+    end
+  end
+  assert(n == 3 and #groups.scrap == count and #groups.plants == 4)
+  for fluid, mouths in pairs(fluids) do for _, p in ipairs(mouths) do
+    assert(not occ[key(p[1], p[2])], fluid)
+    local d = vectors[(p[3] - 1) * 4]
+    assert(occ[key(p[1] - d[1], p[2] - d[2])].process, fluid)
+  end end
+end
+for i = 0, 3 do check(i, 4); check(i, 6) end
+assert(F.covers({x = 0, y = 0}, {x = 10, y = 0}, 8, 8))
+assert(not F.covers({x = 0, y = 0}, {x = 11, y = 0}, 8, 8))
+print("ok")
