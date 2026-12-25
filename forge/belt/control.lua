@@ -378,7 +378,7 @@ local function row_base(st, p, slots)
 end
 -- Until research lets inserters carry more, a plain one hands over 0.8 pieces a second: a circuit takes three cables, a gear two plates, and
 -- such a row gives a third of what it is drawn for. Fast ones go in there as soon as they are known.
-local QUICK = {circuit = true, gear = true, belt = true, inserter = true, rail = true, processing = true}
+local QUICK = {circuit = true, gear = true, belt = true, inserter = true, rail = true, processing = true, tile = true}
 local function lab_open(p) local b = {}; for s in pairs(p.open) do b[s] = p.spec.belts[s] end return b end
 local function row_unit(st, p)
   local outer, giver = st.chunk, st.gives
@@ -388,7 +388,7 @@ local function row_unit(st, p)
   if not p.spec.fluid then E.emit(st, p.key .. "-belt", B.row_belts(p.F, p.open and {belts = lab_open(p)} or p.spec, p.drawn, last, p.row.joint), {nowire = true, size = 60}) end
   local ents = p.spec.fluid and B.fluid_cells(p.F, p.spec, p.drawn, last, st.cfg.machine, p.row.joint) or B.row_cells(p.F, p.spec, p.seq, p.drawn, last, st.cfg.machine, p.row.joint)
   -- (three chests of three hundred belts are plenty: filling bigger ones takes the gears green science lives on)
-  if st.hand and p.key == "belt" then for _, e in ipairs(ents) do if e.part then e.bar = 4 end end end
+  if st.hand and (p.key == "belt" or p.spec.key == "tile") then for _, e in ipairs(ents) do if e.part then e.bar = p.key == "belt" and 4 or 3 end end end
   if st.hand and QUICK[p.spec.key] then for _, e in ipairs(ents) do if e.n == "inserter" then e.n = "fast-inserter" end end end
   E.emit(st, p.key, ents, {size = 80})
   p.drawn = last + 1
@@ -1878,12 +1878,15 @@ local function plan(st)
   local soon = st.hand and st.lab_up and st.live_mw > 0.72 * generation(st)
   if (held and tight or soon) and game.tick - (st.promoted or -1e9) > 1800 then
     st.promoted = game.tick
-    local first, on_way = {}, false
+    local first, on_way, sunny = {}, false, 0
+    for _, id in ipairs(st.active) do if st.units[id].kind == "solar" then sunny = sunny + 1 end end
+    if sunny >= 10 then on_way = true end
     if not held then for _, id in ipairs(st.active) do if st.units[id].kind:find("^steam") then on_way = true end end end
     for _, id in ipairs(st.queue) do
       local k = st.units[id].kind
       if k:find("^steam") or k == "water" then first[#first + 1] = id; if k == "steam" then promote(st, first); on_way = true; break end end
-      if k == "solar" and not (st.hand and held and game.tick - st.held_t > 6000) then on_way = true end
+      -- (ten fields in line are enough even then: without a limit five more were drawn every half minute, five hundred of them in one game, and they asked for all the steel)
+      if k == "solar" then sunny = sunny + 1; if sunny >= 10 or not (st.hand and held and game.tick - st.held_t > 6000) then on_way = true end end
     end
     -- everything drawn already stands and it is still not enough: another steam module, or five more fields of panels
     if not on_way then

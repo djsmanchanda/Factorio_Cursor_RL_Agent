@@ -63,7 +63,7 @@ local function queue_rockets(st, list)
   st.queue = q
   return #list
 end
-function X.freight(st, items) return queue_rockets(st, pack(items)) end
+function X.freight(st, items) return queue_rockets(st, pack(items, {["cargo-landing-pad"] = true})) end
 -- The director calls this when a rocket has everything in it.
 function X.loaded(st) st.launch = (st.launch or 0) + 1 end
 local function pending(st)
@@ -293,11 +293,42 @@ local function preload(st, want, ready_only)
   return added
 end
 X.pu_cost, X.pu_budget, X.kit_order, X.top_up, X.preload = pu_cost, pu_budget, kit_order, top_up, preload
+-- What comes up to a hold without room for it is lost. (Three landing pads went that way, one after the other, while nineteen hundred plates of iron lay in there; then the
+-- freighter left without any.) So before a rocket goes the plates beyond the first few hundred go down, and after them of the largest heap. Returns true when there is room.
+local function room_for(st, load)
+  local h = hub(st)
+  local inv, need = h.get_inventory(HUB), 0
+  for _, c in pairs(load) do
+    local size = prototypes.item[c.name].stack_size
+    need = need + ceil(max(0, c.count - (-inv.get_item_count(c.name)) % size) / size)
+  end
+  need = need - inv.count_empty_stacks()
+  if need <= 0 then return true end
+  local p = st.ship.p
+  if not p.space_location then return false end
+  local out, spare = "iron-plate", floor((inv.get_item_count("iron-plate") - 400) / 100)
+  if spare < 1 then
+    spare = 0
+    for _, c in pairs(inv.get_contents()) do
+      local n = floor(c.count / prototypes.item[c.name].stack_size) - 1
+      if c.name ~= Ship.AMMO and n > spare then out, spare = c.name, n end
+    end
+    if spare < 1 then return true end
+  end
+  local pod = h.create_cargo_pod()
+  if not pod then return false end
+  local n = inv.remove{name = out, count = min(spare, need) * prototypes.item[out].stack_size}
+  if n > 0 then pod.get_inventory(defines.inventory.cargo_unit).insert{name = out, count = n} end
+  pod.cargo_pod_destination = {type = defines.cargo_destination.surface, surface = p.space_location.name}
+  E.log{event = "ship", step = "makes room", item = out, n = n}
+  return need <= spare
+end
 local function launch(st)
   if (st.launch or 0) == 0 or not hub(st) then return end
   if st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready then
-    if not st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
-      if st.silo.launch_rocket({type = defines.cargo_destination.station, station = hub(st)}) then
+    local load = st.silo.get_inventory(defines.inventory.rocket_silo_rocket)
+    if not load.is_empty() then
+      if room_for(st, load.get_contents()) and st.silo.launch_rocket({type = defines.cargo_destination.station, station = hub(st)}) then
         st.launch, st.bare = st.launch - 1, nil; st.flights = (st.flights or 0) + 1
         if st.ship then st.ship.sent = game.tick end
       end
@@ -754,8 +785,9 @@ function step.kit(st, t)
     if game.tick - t.miss_t > 7200 then
       t.miss_t = nil
       t.tries = (t.tries or 0) + 1
-      -- a full hold takes no more: off it goes with what there is
-      if t.tries > 3 or t.tries > 1 and hub(st).get_inventory(HUB).count_empty_stacks() == 0 then break end
+      -- a full hold takes no more: off it goes with what there is. (But for the landing pad: one arrived without, and there is no colony then)
+      local pad = (t.kit["cargo-landing-pad"] or 0) > holds(st, "cargo-landing-pad")
+      if not pad and (t.tries > 3 or t.tries > 1 and hub(st).get_inventory(HUB).count_empty_stacks() == 0) then break end
       local lack = {}
       for m, k in pairs(t.kit) do local d = k - holds(st, m); if d > 0 then lack[m] = d end end
       E.log{event = "trip", world = t.world, step = "again", lack = lack}
@@ -809,6 +841,7 @@ function step.fly(st, t)
   local h, land = hub(st), t.col.land
   E.log{event = "trip", world = t.world, step = "arrives", magazines = holds(st, Ship.AMMO), fuel = floor(fuel(st))}
   -- the landing pad first, then the engineer beside it
+  if holds(st, "cargo-landing-pad") < 1 then return end
   local pod = h.create_cargo_pod()
   if not pod then return end
   pod.get_inventory(defines.inventory.cargo_unit).insert{name = "cargo-landing-pad", count = h.get_inventory(HUB).remove{name = "cargo-landing-pad", count = 1}}

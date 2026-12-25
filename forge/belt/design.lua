@@ -91,6 +91,11 @@ local ROWS2 = {
     cells = {W = cell("stone-wall", {D = true}, {feeds = true}), P = cell("military-science-pack", {A = true, B = true}, {out = true, takes = {["stone-wall"] = true}})}},
   -- what a rocket takes: concrete for the silo and the landing pad, fuel, and the silo itself
   {key = "concrete", space = true, fluid = "water", chest = "concrete", take = 2, rate = 0.75, pattern = {"P"}, belts = {C = "stone-brick", D = "iron-ore"}},
+  -- Tiles for the platforms: three hundred for the freighter alone, twenty plates of steel and twenty cables each. Made in the mall between everything else they came by twos in a
+  -- thousand ticks, and full rockets waited for them more than half of the time. (Two machines, three plates of steel a second.)
+  {key = "tile", space = true, chest = "space-platform-foundation", take = 1, rate = 0.15, pattern = {"P", "W", "P"}, inline = {["copper-cable"] = true},
+    belts = {A = "steel-plate", B = "copper-plate"},
+    cells = {W = cell("copper-cable", {B = true}, {feeds = true}), P = cell("space-platform-foundation", {A = true}, {out = true, takes = {["copper-cable"] = true}})}},
   {key = "rocketfuel", space = true, with = "acid", fluid = "light-oil", product = "rocket-fuel", y = 1 / 15, pattern = {"P"}, belts = {C = "solid-fuel"}},
   {key = "silo", space = true, belts = {A = "processing-unit", B = "low-density-structure", D = "rocket-fuel"}},
 }
@@ -195,7 +200,7 @@ local function demand(st, P)
     elseif r.chest then
       local take = r.take or cfg.parts[r.key]
       if take then
-        local per, inp, need = parts(r.chest), {}, {}
+        local per, inp, need = parts(r.chest, r.inline), {}, {}
         local rate = r.rate or cfg.parts_rate[r.key]
         for slot, item in pairs(r.belts) do need[slot] = per[item] * rate; inp[slot] = want(item, r.key, need[slot] * take) end
         rows[i][1] = {take = take, inp = inp, side = 1, need = need, rate = rate}

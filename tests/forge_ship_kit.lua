@@ -401,7 +401,7 @@ assert(r_thr.thruster == 1 and r_thr["space-platform-foundation"] == nil, "fresh
 local h10 = make_hub({}, 59)
 local p10 = make_platform(h10, {thruster = 1})
 local st10 = make_state{miles = {space = 10000}, stock = {}, silo_status = defines.rocket_silo_status.rocket_ready}
-st10.silo.get_inventory = function() return {is_empty = function() return false end} end
+st10.silo.get_inventory = function() return {get_contents = function() return {} end, is_empty = function() return false end} end
 st10.silo.launch_rocket = function() return true end
 st10.ship = {step = "build", p = p10, ents = {}, tiles = {}, first = true, sent = 50000}
 st10.launch = 1

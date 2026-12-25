@@ -2588,3 +2588,14 @@ held back 4/12/1/0/5% against 32/34/17/12/15%. White science 843/945/1,100/1,083
 1,087/1,108/1,240/1,273/1,344, landing 1,220/1,380/1,398/none/none against 1,245/1,401/1,368/none/none. So the shortage is gone, and the games are not faster on average yet: maps 1
 and 5 gain, 3 and 4 lose. (Map 5's comparison is 4d46589f, which builds military science later.) All 15 Forge test files and the fast gate (940) passed. A new game of this version
 plays on the desktop since 11:58. Lifecycle: new Forge worlds only.
+
+## 2026-12-25 13:00 IST — Forge belt factory: an area for platform tiles, and no cargo is lost at a full hold
+- Platform tiles have an area of their own on the second bus: one machine for cable between two for tiles, steel and copper by belt, chests that robots empty. The mall made two tiles
+  in a thousand ticks, the freighter takes 374 with its starter pack, and a full rocket waited for them 51 to 70% of the time.
+- What a rocket brings to a full hold is lost. Four landing pads were made in one game, none was on board, and the freighter left without one: the game broke off over Vulcanus. Before
+  a rocket goes, plates beyond the first few hundred go down now, and nobody leaves without the pad.
+- At most ten solar fields are in line while power is short: e4a76cec drew five more every 1,800 ticks once there was no room for boilers, 536 in one game and about a thousand in others.
+Evidence: tile area, five maps, one game each from scratch to 1.4 million, against e4a76cec (from saves at 400,000): freighter finished 1,124/1,054/1,229/1,130/1,223 thousand against
+1,092/1,184/1,264/1,313/1,348; white science 953/930/1,105/974/1,079 against 843/945/1,100/1,083/1,120. The other two changes came after that round and were checked on copies of
+saves only (the pad is on board, no fields without limit). All 15 Forge test files and the fast gate (940) passed. The game of e4a76cec on the desktop landed on Vulcanus at 1,216,000.
+Open: the weapon upgrade waits for military science, whose bricks wait for the engineer. Lifecycle: new Forge worlds only.
