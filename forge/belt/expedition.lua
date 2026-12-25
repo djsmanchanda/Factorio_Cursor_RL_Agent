@@ -1083,7 +1083,11 @@ local function gather(st)
   if st.hand and not st.hand.away then
     -- (the engineer loads rockets by hand)
     for _, e in ipairs(d or {}) do
-      if (e.slots or 0) > 0 and e.e and e.e.valid then local sec = e.e.get_requester_point().sections[1]; for i = 1, e.slots do sec.clear_slot(i) end end
+      if (e.slots or 0) > 0 and e.e and e.e.valid then
+        local point = e.e.get_requester_point(); local sec = point.sections[1]
+        point.trash_not_requested = false
+        for i = 1, e.slots do sec.clear_slot(i) end
+      end
       e.slots = 0
     end
     return
@@ -1151,10 +1155,20 @@ local function gather(st)
   for k, e in ipairs(d) do
     local point = e.e.get_requester_point()
     local sec, i = point.sections[1] or point.add_section(), 0
+    local function ask(n, q) if q > 0 then i = i + 1; sec.set_slot(i, {value = {type = "item", name = n, quality = "normal", comparator = "="}, min = q}) end end
+    -- What no load has asked for in a while goes back. (Six robots left over from one lay here for six hundred thousand ticks: only the silo may take from these chests, the hangar waited
+    -- for four, and as there were six in stock nobody made any. The fleet stayed at 56 instead of 200.) Not at once, and nothing that is still on the list: that changes with every rocket,
+    -- and hundreds of plates would be carried away and back.
+    e.seen = e.seen or {}
     for j, n in ipairs(names) do
-      local q = floor((list[n] + (j + k) % #d) / #d)
-      if q > 0 then i = i + 1; sec.set_slot(i, {value = {type = "item", name = n, quality = "normal", comparator = "="}, min = q}) end
+      e.seen[n] = game.tick
+      ask(n, max(floor((list[n] + (j + k) % #d) / #d), e.e.get_item_count(n)))
     end
+    for _, c in ipairs(e.e.get_inventory(defines.inventory.chest).get_contents()) do
+      e.seen[c.name] = e.seen[c.name] or game.tick
+      if (list[c.name] or 0) <= 0 and game.tick - e.seen[c.name] < 9000 then ask(c.name, c.count) end
+    end
+    if not point.trash_not_requested then point.trash_not_requested = true end
     for j = i + 1, e.slots or 0 do sec.clear_slot(j) end
     e.slots = i
   end
