@@ -2670,3 +2670,15 @@ fast gate (940) passed.
 Also tried, on fe9df4a3: growth beside building, with power to spare. Without modules until the engineer has left three of five maps landed by 1.5 million, with them four, against five
 without growth. Begun after the engineer has left: iron plates +19% on map 1, +8% on map 3, -34% on map 2, whose power sank to 61 MW. Not adopted.
 Open: after the engineer has left robots build nearly nothing (repair in test). Lifecycle: new Forge worlds only.
+
+## 2026-12-25 16:52 IST — Forge belt factory: robots go on building after the engineer has left
+- On map 5 two hundred robots slept for 400,000 ticks beside eleven hundred open pieces: 87 pieces that no robot could reach took every place among the open ones (80), so that not even the
+  roboport was put down that would have brought robots there. On map 1 two ports waited for poles of a solar field that lay out of reach itself.
+- With the engineer on another planet a piece is only begun when every part of it lies within the construction area of a standing port; what lies open out of reach takes nobody's place;
+  the next port goes to where most work waits, at most 49 tiles from one that stands, and gets its electricity from poles that stand ([fleet.lua](forge/belt/fleet.lua)).
+Evidence: from two saves at 1.9 million, 40,000 ticks on: 2,219 things built on map 5 against 63, ports 51 to 57; open blueprints on map 1 59 against 344. No piece begun after the change
+lay out of reach, no port further than 50 tiles from the next. Five maps from after departure to 1.9 million, together with the new packing of 84623b51: pieces finished 220/272/75/162/269
+against 39/271/127/171/58 before both; iron plates +17% on map 1 and +10% on map 5, about the same on maps 2 and 4, -8% on map 3. First packs of Vulcanus at 1,810,000 on map 1 (1,761,000 with
+the packing alone) and 1,687,000 on map 2 (1,721,000). In those games up to seven parts of a piece were looked at, now all are: that was tried on the two saves only. All 16 Forge test files
+and the fast gate (940) passed.
+Open: loading the freighter takes 36,000 to 126,000 ticks a round beside a finished rocket; in 24 to 58% of that time no logistic robot is free. Lifecycle: new Forge worlds only.
