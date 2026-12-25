@@ -1280,7 +1280,7 @@ local function line(st)
     if not t then
       -- the colony that waits for something, or has packs to give
       -- (a colony with a freighter of its own needs the hauler only to fetch the engineer)
-      local function due(q) return q.step == "run" and not Liner.serves(st, q) and worth(st, q) end
+      local function due(q) return q.step == "run" and game.tick >= (q.retry or 0) and not Liner.serves(st, q) and worth(st, q) end
       for i, q in ipairs(st.trips) do if i ~= s.last and due(q) then s.route = i end end
       if s.pick then s.route = s.pick end
       if not s.route and st.trips[s.last or 0] and due(st.trips[s.last]) then s.route = s.last end
@@ -1333,6 +1333,14 @@ local function line(st)
     local h_ent = hub(st)
     local held = {}
     if h_ent then for _, i in pairs(h_ent.get_inventory(HUB).get_contents()) do held[i.name] = i.count end end
+    -- A pickup can supersede a supply order while rockets are loading.
+    -- Never let the ordinary partial-load timeout waive its return ticket.
+    local passenger = s.pick == s.route
+    local missing, changed
+    if passenger then
+      missing, changed = Handoff.reserve(s, Handoff.ride_gap(t.col, C.PLANET[t.world]), held)
+      if changed and s.asked then orders(st, s, s.all, at, nil, s.first) end
+    end
     st.standing = {{"barrel", 4}, {"iron-stick", 64}}
     for n, k in pairs(s.all or {}) do local q = k - (held[n] or 0); if q > 0 then st.standing[#st.standing + 1] = {n, q} end end
     table.sort(st.standing, function(a, b) return a[1] < b[1] end)
@@ -1372,7 +1380,7 @@ local function line(st)
     end
     local fit = X.fit(st, (crowded or waited > 108000) and X.FULL or (waited > 72000 or done) and X.FIRST or X.OUT, nil, waited < 36000 and not done)
     local late = done or waited > (not s.rush and 150000 or most and 36000 or 72000)
-    if not s.crammed and not (late and fit) and (broken or not full or not fit) then
+    if missing or not s.crammed and not (late and fit) and (broken or not full or not fit) then
       if s.asked then
         -- An order says how few are enough, counted when it was written, and the silo waits at the first one it cannot fill. When nothing has come for a
         -- while it is written anew for what is left, with what lies ready at home in front.
@@ -1433,6 +1441,18 @@ local function line(st)
       end
     end
     if fit and not broken and not aloft then
+      -- Reconsider an empty supply run instead of spending two flights on
+      -- a manifest the silo could not fill. A science pickup is useful too.
+      if not passenger and next(s.load) then
+        local pack = C.PLANET[t.world].PACK
+        local useful = min(demand(st, pack), t.col.stock_seen[pack] or 0) >= 200
+        for n in pairs(s.load) do if (held[n] or 0) > 0 and (t.col.want[n] or 0) > 0 then useful = true end end
+        if not useful then
+          t.retry, s.route = game.tick + 3600, nil
+          orders(st, s, {}, at)
+          return
+        end
+      end
       s.last, s.home_t, s.gone, t.want_t = s.route, nil, game.tick, nil
       st.standing = {{"barrel", 4}, {"iron-stick", 64}}
       orders(st, s, {}, at)
@@ -1466,8 +1486,13 @@ local function line(st)
       if got > 0 then t.first = t.first or game.tick end
       if st.trips[s.pick or 0] == t and not s.aboard then
         if s.slots ~= 0 then orders(st, s, {}, at) end
-        lift(st, t)
-        return
+        -- Stock can change en route. Keep the pickup, but let the only
+        -- supply ship fetch its missing ingredients rather than orbit forever.
+        if not flee and (stay < 5400 or open or not next(Handoff.ride_gap(t.col, C.PLANET[t.world]))) then
+          lift(st, t)
+          return
+        end
+        E.log{event = "trip", world = t.world, step = "resupply pickup", parts = t.col.silo.rocket_parts}
       end
       E.log{event = "ship", step = "brings", from = t.world, pack = pack, n = got}
       s.there = nil
@@ -1532,6 +1557,8 @@ local function transfer(st)
   if c.repaired and not ready then return false end
   if at_home(st) and not s.to and s.route ~= owner then s.route = nil end
   s.pick = owner
+  -- This includes the scheduled liner's orders, even if it got here first.
+  c.silo.use_transitional_requests = false
   st.transfer = {world = q.world, step = "fetch", start = game.tick, early = ready}
   E.log{event = "trip", world = q.world, step = "pickup", early = ready, queue = #c.queue, active = #c.active}
   return false

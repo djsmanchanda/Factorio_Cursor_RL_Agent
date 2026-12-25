@@ -142,10 +142,13 @@ function N.draw(st, acid)
   return machines
 end
 function N.tick(st)
-  if not st.D2 or not st.D2.nets or not st.D2.nets["sulfuric-acid"] or not st.robots_up or not E.force().technologies["uranium-mining"].researched then return end
+  if st.cfg.polar_pending or not st.robots_up then return end
   if not st.cells and game.tick >= (st.next_uranium or 0) then
+    local acid = st.D2 and st.D2.acid
+    local tech = E.force().technologies
+    if not acid or not acid.pipes or not tech["uranium-mining"].researched or not tech["logistic-system"].researched then return end
     local why
-    st.cells, why = N.draw(st, st.D2.nets["sulfuric-acid"])
+    st.cells, why = N.draw(st, acid.pipes)
     st.next_uranium = game.tick + 36000
     E.log{event = "uranium", ok = not not st.cells, why = why}
   end
