@@ -20,5 +20,13 @@ def lua(script):
     assert run.returncode == 0, run.stderr
 
 
+def test_edge_deck():
+    lua("forge_edge.lua")
+
+
 def test_edge_research():
     lua("forge_edge_goals.lua")
+
+
+def test_edge_journey():
+    lua("forge_edge_journey.lua")

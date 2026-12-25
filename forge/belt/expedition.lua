@@ -18,7 +18,7 @@ require("vulcanus")
 require("gleba")
 require("fulgora")
 require("aquilo")
-local Polar, Nuclear = require("polar"), require("nuclear")
+local Polar, Nuclear, Edge = require("polar"), require("nuclear"), require("edge")
 local Manifest = require("manifest")
 local Handoff = require("handoff")
 local X = {}
@@ -816,7 +816,7 @@ local function orders(st, s, list, from, least, ahead)
   s.slots = rows(sec, list, from, least, ahead, st)
 end
 
-X.orders, X.holds = orders, holds   -- (for the liner)
+X.orders, X.holds, X.where, X.fly = orders, holds, where, fly   -- (for the liner and the last journey)
 
 ---------------------------------------------------------------- one planet after the other
 local TECH = DISCOVERY
@@ -1705,6 +1705,7 @@ function X.tick(st)
   for _, t in ipairs(st.trips) do
     if step[t.step] then step[t.step](st, t); if t.step ~= "find" and t.step ~= "fetch" then return end; break end
   end
+  if pending(st) == 0 and Edge.tick(st, X) then return end
   if pending(st) == 0 then preload(st, nil, false) end
   line(st)
 end
