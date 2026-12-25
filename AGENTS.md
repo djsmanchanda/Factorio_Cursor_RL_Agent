@@ -34,7 +34,16 @@ Ask only when intent is materially ambiguous, unsafe, or requires authority beyo
 | Running Forge, parallel games | `forge/README.md` |
 | Belt factory: design, rules, growth, space, planets, checks | `forge/belt/README.md` |
 | Oil district | `forge/belt/OIL_DISTRICT.md` |
-| Recent results | newest entries at the end of `CURRENT_STATUS.md` |
+| Recent results | `tail -n 40 CURRENT_STATUS.md` (newest entries are at the bottom) |
+
+## Keep context small
+
+Output over 10,000 characters made up almost half of everything agents read in December 2026. Before printing, ask how much will come back.
+
+- **Any command:** limit unknown output with `head`, `cut -c1-200` or a narrower `grep`; send long output to a file and read the part you need. Print results from scripts, not raw rows.
+- **Game logs (`forge.jsonl`, up to 37 MB):** `python3 forge/events.py LOG` lists the events and their fields; add an event name and `--keys` to see a few rows. Check field names there before writing a parser; fields marked `?` are not in every row.
+- **Large Lua files (`control.lua`, `design.lua`, `hand.lua`, `expedition.lua`):** `grep -n 'function' FILE | cut -c1-150` first, then read the range. Do not re-read what is already in your context.
+- **Long documents:** `grep -n '^## ' FILE` first, then only the sections you need. `forge/belt/README.md` is about 50 KB; a plain `cat` is cut off.
 
 ## Experiments
 
