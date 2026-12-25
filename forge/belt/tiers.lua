@@ -97,6 +97,8 @@ function M.upgrade(st)
   if st.hand and fires > 0 and fires < 3 and st.stock_seen and (st.stock_seen["steel-plate"] or 0) >= 250 and (st.stock_seen["advanced-circuit"] or 0) >= 120 and (st.stock_seen["stone-brick"] or 0) >= 100 then
     busy["electric-furnace"] = nil; open = min(open, 2)
   end
+  -- (new furnaces first for the line in front that has everything else: swaps stand at the head of the queue and would take every one that is made. A precaution)
+  if st.cold and game.tick - st.cold < 1200 and not (st.stock_seen and (st.stock_seen["steel-plate"] or 0) < 100) then busy["electric-furnace"] = true end
   if open >= 3 then return end
   local list, what = {}, nil
   -- the first robots can only take from chests they see: those of the mall and the taps come before everything else
