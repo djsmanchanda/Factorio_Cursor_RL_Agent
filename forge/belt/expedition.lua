@@ -15,6 +15,8 @@ local B = require("blocks")
 require("vulcanus")
 require("gleba")
 require("fulgora")
+require("aquilo")
+local Polar, Nuclear = require("polar"), require("nuclear")
 local X = {}
 local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, math.ceil
 local LIFT, SLOTS = 1e6, 18          -- grams and stacks a rocket takes
@@ -87,7 +89,7 @@ end
 local function hub(st) local s = st.ship; return s and s.p and s.p.valid and s.p.hub or nil end
 local function holds(st, n) local h = hub(st); return h and h.get_inventory(HUB).get_item_count(n) or 0 end
 -- Pre-loading colony kit while the freighter is built or waits on planet discovery, without crowding the hub or starving ship PUs.
-local DISCOVERY = {vulcanus = "planet-discovery-vulcanus", gleba = "planet-discovery-gleba", fulgora = "planet-discovery-fulgora"}
+local DISCOVERY = {vulcanus = "planet-discovery-vulcanus", gleba = "planet-discovery-gleba", fulgora = "planet-discovery-fulgora", aquilo = "planet-discovery-aquilo"}
 local KIT_CAP = 30
 local pu_memo = {}
 local function pu_cost(n, d)
@@ -690,9 +692,9 @@ local function import(st)
   for i, n in ipairs(X.PACKS) do sec.set_slot(1 + i, {value = {type = "item", name = n, quality = "normal"}, min = 400, import_from = storage.world or "nauvis"}) end
   st.pad_outer = true
 end
-X.PACKS = {"metallurgic-science-pack", "agricultural-science-pack", "electromagnetic-science-pack"}
+X.PACKS = {"metallurgic-science-pack", "agricultural-science-pack", "electromagnetic-science-pack", "cryogenic-science-pack"}
 -- What the labs get of them is what the freighter brings: the factory at home is not to blame when it is little.
-X.OUTER = {["metallurgic-science-pack"] = 0.1, ["agricultural-science-pack"] = 0.1, ["electromagnetic-science-pack"] = 0.1}
+X.OUTER = {["metallurgic-science-pack"] = 0.1, ["agricultural-science-pack"] = 0.1, ["electromagnetic-science-pack"] = 0.1, ["cryogenic-science-pack"] = 0.1}
 -- Kinds that have reached a lab: from then on technologies that take them can be studied.
 local function arrive(st)
   st.outer, st.outer_in = X.OUTER, st.outer_in or {}
@@ -764,6 +766,11 @@ function step.find(st, t)
   end
   -- magazines before cargo: a hold full of parts has no room for them. A rocket of plates is worth 250.
   local s, at = st.ship, where(st)
+  if t.world == "aquilo" and not s.polar then
+    if at ~= (storage.world or "nauvis") or s.to or s.growing or pending(st) > 0 then return end
+    if Polar.refit(s, not st.cfg.polar_solar) then t.step = "commission" end
+    return
+  end
   t.arm_t = t.arm_t or game.tick
   -- (what lies there as plates counts: the ship works them up while the kit is still on the ground)
   -- (the kit brings another thousand plates, and loading it takes longer than working these up)
@@ -863,8 +870,39 @@ function step.ride(st, t)
   if st.hand.c.surface ~= st.ship.p.surface or game.tick - t.t < 3600 then return end
   t.step = "wait"
 end
+-- The first kit is freighted by hand. Subsequent orders specify total stock,
+-- including the cells for the surface as well as those for the voyage.
+local function polar_stores(st, list, missing)
+  for n, q in pairs(Polar.stores) do
+    if n ~= "uranium-fuel-cell" or not st.cfg.polar_solar then
+      local k = q - (missing and holds(st, n) or 0)
+      if k > 0 then list[n] = (list[n] or 0) + k end
+    end
+  end
+  return list
+end
+function step.commission(st, t)
+  if pending(st) > 0 then return end
+  local s = st.ship
+  S.lay(s.p, s.ents, s.tiles)
+  local open, roles = Polar.tend(s.p, s.ents)
+  local want = S.missing(s.p)
+  if open == 0 then polar_stores(st, want, true) end
+  if open == 0 and Polar.ready(s.p, s.ents, roles) then t.step = "find"
+  elseif next(want) and game.tick >= (s.recheck or 0) then
+    X.freight(st, want)
+    s.recheck = game.tick + 3600
+  end
+end
 function step.wait(st, t)
   local s, crowded = st.ship, hub(st).get_inventory(HUB).count_empty_stacks() == 0
+  if t.world == "aquilo" then
+    local _, roles = Polar.tend(s.p, s.ents)
+    if not Polar.ready(s.p, s.ents, roles) then
+      orders(st, s, polar_stores(st, {}), where(st))
+      return
+    end
+  end
   t.wait_t = t.wait_t or game.tick
   local long = game.tick - t.wait_t
   if X.fit(st, (crowded or long > 60000) and X.FULL or X.FIRST, nil, long < 40000) then
@@ -1121,6 +1159,7 @@ local function line(st)
       local list, fix = {}, S.missing(s.p)
       s.fix = next(fix) and fix or nil
       for n, k in pairs(s.load) do list[n] = k end
+      if t.world == "aquilo" then polar_stores(st, list) end
       for n, k in pairs(fix) do list[n] = (list[n] or 0) + k end
       for n, q in pairs(Ship.SPARE) do if holds(st, n) < q / 2 then list[n] = (list[n] or 0) + q end end
       if s.fix and holds(st, Ship.AMMO) < 100 then list[Ship.AMMO] = 200 end
@@ -1225,6 +1264,13 @@ local function line(st)
       return
     end
     if s.mix then s.mix = {}; mix(st) end
+    if t.world == "aquilo" then
+      local _, roles = Polar.tend(s.p, s.ents)
+      if not Polar.ready(s.p, s.ents, roles) then
+        orders(st, s, s.all, at, nil, s.first)
+        return
+      end
+    end
     if fit and not broken and not aloft then
       s.last, s.home_t, s.gone, t.want_t = s.route, nil, game.tick, nil
       st.standing = {{"barrel", 4}, {"iron-stick", 64}}
@@ -1288,6 +1334,9 @@ local function respawn(st)
 end
 function X.tick(st)
   if not st.cfg.planets or not (st.silo and st.silo.valid) then return end
+  if (game.tick - st.t0) % 600 == 0 then
+    for _, world in ipairs(st.cfg.planets) do if world == "aquilo" then Nuclear.tick(st) end end
+  end
   if not (st.miles.space or st.cfg.bench == "planets") then
     if st.hand and not st.ship and not st.ship_parts and game.tick % 600 < st.cfg.plan_every then ship(st) end
     return
@@ -1305,6 +1354,7 @@ function X.tick(st)
   ground(st)
   if not st.ship or st.ship.step ~= "ready" then ship(st); return end
   supply(st)
+  if st.ship.polar then Polar.tend(st.ship.p, st.ship.ents) end
   if game.tick % 600 < 60 then ease(st) end
   -- what asteroids have knocked off is marked at once; the platform puts it back from what it carries
   if game.tick % 300 < 60 and hub(st) and S.tend(st.ship.p, st.ship.ents) > 0 then

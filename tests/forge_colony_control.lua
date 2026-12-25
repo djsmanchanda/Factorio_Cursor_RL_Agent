@@ -21,6 +21,7 @@ local function start()
   -- everything that needs no other planet is known
   local memo = {}
   local OUT = {["metallurgic-science-pack"] = true, ["agricultural-science-pack"] = true, ["electromagnetic-science-pack"] = true, ["cryogenic-science-pack"] = true, ["promethium-science-pack"] = true}
+  if cfg.world == "aquilo" then OUT = {["cryogenic-science-pack"] = true, ["promethium-science-pack"] = true} end
   local function known(t)
     if memo[t.name] ~= nil then return memo[t.name] end
     local y = true
@@ -29,13 +30,13 @@ local function start()
     for _, p in pairs(t.prerequisites) do y = (known(p) or p.name:find("^planet%-discovery") ~= nil and p.name ~= "planet-discovery-aquilo") and y end
     -- what is earned on the spot has to be earned
     local far = t.prototype.research_trigger and false
-    for _, p in pairs(t.prerequisites) do if p.name:find("^planet%-discovery") then far = true end end
+    for _, p in pairs(t.prerequisites) do if p.name:find("^planet%-discovery") and (cfg.world ~= "aquilo" or p.name == "planet-discovery-aquilo") then far = true end end
     if far then y = false end
     memo[t.name] = y
     return y
   end
   for _, t in pairs(f.technologies) do t.researched = false end
-  for _ = 1, 40 do for _, t in pairs(f.technologies) do if not t.researched and (known(t) or t.name:find("^planet%-discovery") and t.name ~= "planet-discovery-aquilo") then local open = true; for _, p in pairs(t.prerequisites) do open = open and p.researched end; if open then t.researched = true end end end end
+  for _ = 1, 40 do for _, t in pairs(f.technologies) do if not t.researched and (cfg.world ~= "aquilo" or t.level <= 7) and (known(t) or t.name:find("^planet%-discovery") and t.name ~= "planet-discovery-aquilo") then local open = true; for _, p in pairs(t.prerequisites) do open = open and p.researched end; if open then t.researched = true end end end end
   K.learnt()
   local w = cfg.world or "vulcanus"
   local p = helpers.create_profiler()
