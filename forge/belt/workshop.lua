@@ -6,6 +6,7 @@ local T = require("terrain")
 local E = require("engine")
 local D = require("design")
 local R = require("router")
+local Pipes = require("pipenet")
 local B = require("blocks")
 local K = require("tech")
 local M = {}
@@ -267,15 +268,13 @@ function M.open(st, promote)
       table.sort(ends, function(p, q) if p[3] ~= q[3] then return p[3] < q[3] end return k2(p[1], p[2]) < k2(q[1], q[2]) end)
       for t = 1, min(9, #ends), 4 do if not run then
         run, field = R.pipe(st, {{cx, cy, floor(F:dir(SO) / 4) + 1}}, ends[t][1], ends[t][2]), ends[t][4]
-        -- the net it joins must stay within what a pipeline spans (one with a pump in it is two nets)
+        -- the net it joins must stay within what a pipeline spans
         if run and field then
-          local all, pumped = {run, D.hung(field), field.crude}, false
-          for _, j in ipairs(field.jacks) do all[#all + 1] = j.pipes; all[#all + 1] = {j.jack} end
-          for _, l in ipairs(all) do for _, e in ipairs(l) do pumped = pumped or e.n == "pump" end end
-          if not pumped and D.span(all) > D.PIPE_SPAN + 10 then
+          local all = {D.hung(field), field.crude}
+          for _, j in ipairs(field.jacks) do all[#all + 1] = j.pipes end
+          local net = Pipes.net(all, run[1].x, run[1].y)
+          if Pipes.span{run, net} > D.PIPE_SPAN + 10 then
             -- a pump makes two nets of it; it pushes away from the wells, not towards them as for a field that joins
-            local net = {}
-            for i = 2, #all do for _, e in ipairs(all[i]) do net[#net + 1] = e end end
             if D.relay(st, run, net, true) then for _, e in ipairs(run) do if e.n == "pump" then e.d = (e.d + 8) % 16; field = nil end end else run = nil end
           end
         end

@@ -5,6 +5,7 @@
 local T = require("terrain")
 local E = require("engine")
 local B = require("blocks")
+local Pipes = require("pipenet")
 local R = require("router")
 local frame = require("frame")
 local D = {}
@@ -952,21 +953,30 @@ end
 ---------------------------------------------------------------- oil field and water
 -- A pipeline stops flowing when it spans more than 320 tiles either way. A pump ends one and begins the next.
 local PIPE_SPAN, PUMP_SPAN = 300, 250
-local function span(lists)
-  local x0, x1, y0, y1 = huge, -huge, huge, -huge
-  for _, l in ipairs(lists) do for _, e in ipairs(l) do x0, x1, y0, y1 = min(x0, e.x), max(x1, e.x), min(y0, e.y), max(y1, e.y) end end
-  return max(x1 - x0, y1 - y0)
-end
+local span = Pipes.span
 -- Pumps for a run that is too long. `run` lists its pieces from the goal back; `block` is what the goal end already joins. A buried stretch gives
 -- its first two tiles to the pump and dives behind it. Returns false when no stretch has the room.
--- `tie`: `block` is a net with a length of its own, so the first pump stands as close to it as it can.
+-- `tie`: `block` is a net with a length of its own, so the first pump stands as close to it as it can. What counts of it is the part that `run` joins.
+-- (That part was not measured: a field joined with its first pump 16 tiles out, the net came to 320.8 tiles, and plastic and all research stopped for good.)
 local function relay(st, run, block, tie)
+  if tie then local net = Pipes.net({block}, run[1].x, run[1].y); if #net > 0 then block = net end end
   if span{run, block} <= PIPE_SPAN then return true end
   local x0, x1, y0, y1 = huge, -huge, huge, -huge
   local function grow(e) x0, x1, y0, y1 = min(x0, e.x), max(x1, e.x), min(y0, e.y), max(y1, e.y); return max(x1 - x0, y1 - y0) end
   if not tie then for _, e in ipairs(block) do grow(e) end end
   local spot, i = nil, 1
   while i <= #run do
+    if tie and spot and Pipes.span{block, {table.unpack(run, 1, spot)}} > Pipes.LIMIT then spot = nil end
+    if tie and not spot and Pipes.span{block, {table.unpack(run, 1, i)}} > Pipes.LIMIT then
+      -- no buried stretch is near enough: two tiles of straight pipe do as well
+      local q, dx, dy = Pipes.straight(run, block)
+      if not q then return false end
+      local b, c = run[q], table.remove(run, q + 1)
+      run[q] = {n = "pump", x = (b.x + c.x) / 2, y = (b.y + c.y) / 2, d = dx == 1 and 4 or dx == -1 and 12 or dy == 1 and 8 or 0}
+      E.claim(st, {run[q]})
+      x0, x1, y0, y1 = huge, -huge, huge, -huge
+      i, tie = q + 1, nil
+    end
     if grow(run[i]) > PUMP_SPAN or tie and spot then
       if not spot then return false end
       tie = nil
@@ -1155,12 +1165,13 @@ local function join_wells(st, o, wells, from, nets, want, leave, block)
       E.claim(st, {jk})
       for t = 1, min(3, #ends) do
         local ps, tg = R.pipe(st, jack_starts(w), ends[t][1], ends[t][2], true)
-        -- (a net that grows past its limit stops altogether; one with a pump in it is two nets, and nobody knows here which)
+        -- (a net that grows past its limit stops altogether)
         local wide = false
         if ps then
-          local pumped, all = false, {ps, block or {}}
-          for _, l in ipairs(nets) do all[#all + 1] = l; for _, e in ipairs(l) do pumped = pumped or e.n == "pump" end end
-          wide = not pumped and span(all) > PIPE_SPAN + 10
+          local all = {ps, block or {}}
+          for _, l in ipairs(nets) do all[#all + 1] = l end
+          for _, j in ipairs(o.jacks) do all[#all + 1] = j.pipes end
+          wide = Pipes.span{Pipes.net(all, ps[1].x, ps[1].y)} > Pipes.LIMIT - 5
         end
         if ps and not wide then
           jk.d = R.DIR[tg]; E.claim(st, ps); learn(ps)

@@ -2551,3 +2551,12 @@ against 955/1,032/1,142/1,236/1,365; freighter finished 1,215/1,166/1,220/none/n
 without); map 1 landed at 1,351 without them and not by 1.4 million with them. Purple science is later on four maps and missing on maps 4 and 5.
 All 12 Forge test files and the fast gate (940) passed. Open: the finished freighter waits for 10 to 11 rockets of cargo for Vulcanus, over 100 thousand ticks.
 Lifecycle: new Forge worlds only.
+
+## 2026-12-25 08:45 IST — Forge belt factory: two faults that stopped games for good
+- The engineer walked to the silo for ever: `walk` was content 8.5 tiles away, boarding asked for 7, and the chest beside the silo (0bea5510) stands in the way of the last
+  step. A finished freighter and a full rocket waited beside them (maps 3 of `rp` and `bc`). Copies of both saves leave for Vulcanus within 9,000 ticks now.
+- A net of pipes that spans more than 320 tiles stops flowing. Nets with a pump in them were not measured, so the workshop joined a crude pipe that a second field had already
+  stretched: 320.8 tiles, no plastic and no research from tick 555,000 on (map 4). [pipenet.lua](forge/belt/pipenet.lua) follows the pipes tile by tile, underground too, up to
+  the pumps; all three places that join crude pipes measure that. If no buried stretch is near enough for the first pump, it takes two tiles of straight pipe.
+Evidence: map 4 replayed from tick 400,000 has the silo researched at 780,000 (never in the stopped game, 852,000 without the belt-fed parts area). All 13 Forge test files and the
+fast gate (940) passed. Lifecycle: new Forge worlds only.

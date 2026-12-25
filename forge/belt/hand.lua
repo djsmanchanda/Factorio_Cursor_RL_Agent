@@ -1061,7 +1061,8 @@ function H.tick(st)
   -- on the way to a rocket nothing else matters
   if h.walk_to then
     if not h.goal then
-      if away(c, h.walk_to.x, h.walk_to.y) <= h.walk_to.r then h.there = true; return end
+      -- (`walk` is content with a tile and a half more: a chest in the way kept one engineer arriving beside a finished rocket for ever)
+      if away(c, h.walk_to.x, h.walk_to.y) <= h.walk_to.r + 1.5 then h.there = true; return end
       go(st, h, h.walk_to.x, h.walk_to.y, h.walk_to.r)
     end
     walk(st, h)
