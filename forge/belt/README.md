@@ -241,6 +241,7 @@ The test base defaults to 0.25 of each.
 - The packs travel by belt to the far ends of both lab rows and are handed on from lab to lab. Each belt forks shortly before the labs.
 
 Research goals are a list (`goals`). When every list waits for packs nobody makes yet, the labs of a new game study whatever else is open, the cheapest first: they never stand still. A goal waits until every pack it needs is being made; the last one fills the time until then.
+Only the last goal repeats. An intermediate technology is complete once its named level has finished, even when its next level remains available. An unfinished level can resume after a pause.
 
 ## Space
 

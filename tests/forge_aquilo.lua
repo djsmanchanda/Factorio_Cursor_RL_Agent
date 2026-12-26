@@ -80,6 +80,11 @@ st.trips[1].col.landed = 1
 local goals = Config.research_goals(st)
 assert(#goals==#old+3 and goals[#old]=="uranium-mining" and goals[#goals]==old[#old])
 assert(st.study_i==#goals and Config.research_goals(st)==goals, "preserve the repeatable goal across activation")
+local damage = {name = "physical-projectile-damage-7", level = 7, prototype = {level = 7}}
+assert(not Config.past_goal(damage, goals), "finish the requested level even after an interruption")
+damage.level = 8
+assert(Config.past_goal(damage, goals), "the next damage level cannot preempt the way to Aquilo")
+assert(not Config.past_goal(damage, {"other", damage.name}), "an explicit last goal can repeat")
 local custom = Config.load{planets={"aquilo"},goals={"custom"}}
 assert(Config.research_goals{cfg=custom}==custom.goals and #custom.goals==1)
 print("ok")

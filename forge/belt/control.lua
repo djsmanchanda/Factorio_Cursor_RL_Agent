@@ -1205,6 +1205,11 @@ local function study(st)
   if st.hand and (st.study_wait or 0) > game.tick and not f.current_research then return end
   st.study_wait = game.tick + 600
   local cur_res = f.current_research
+  -- A save can already be paying for another level of a completed intermediate goal.
+  if cur_res and Config.past_goal(cur_res, goals) then
+    f.research_queue = {}
+    cur_res, st.study_i = nil, nil
+  end
   local mod300 = game.tick % 300 < st.cfg.plan_every
   if cur_res and not mod300 then return end
   -- a new game goes straight for blue science and from there for robots: one after the other, whatever else the build could use. What was begun while
@@ -1230,7 +1235,7 @@ local function study(st)
   end
   local function open(n, packs)
     local t = f.technologies[n]
-    if not t or not t.enabled or t.researched or t.prototype.research_trigger or (st.stalled[n] or 0) > game.tick or parched(t) then return false end
+    if not t or not t.enabled or t.researched or t.prototype.research_trigger or Config.past_goal(t, goals) or (st.stalled[n] or 0) > game.tick or parched(t) then return false end
     for _, p in pairs(t.prerequisites) do if not p.researched then return false end end
     -- a goal waits until every pack it needs has been made
     if packs then for _, g in pairs(t.research_unit_ingredients) do if not made(g.name) then return false end end end
