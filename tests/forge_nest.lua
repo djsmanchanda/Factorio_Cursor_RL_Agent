@@ -52,7 +52,21 @@ for _, n in ipairs{"terrain", "router", "frame", "design", "colony"} do package.
 package.loaded.colony.PLANET = {}
 local G = require("gleba")
 local function inv(q) return {get_item_count = function() return q end} end
-local function chamber(busy, out, inside) return {valid = true, is_crafting = function() return busy end, get_output_inventory = function() return inv(out) end, get_inventory = function() return inv(inside) end} end
-assert(G.lays(chamber(false, 0, 1)) and G.lays(chamber(true, 0, 0)) and G.lays(chamber(false, 2, 0)))
-assert(not G.lays(chamber(false, 0, 0)) and not G.lays(nil))
+local egg = {busy = false, out = 0, inside = 1}
+local col = {role = {lay = {valid = true}, egg1 = {valid = true, is_crafting = function() return egg.busy end, get_output_inventory = function() return inv(egg.out) end, get_inventory = function() return inv(egg.inside) end}},
+  hand = {}, units = {{kind = "chamber", late = true}}, queue = {1}}
+local function at(t, busy, out, inside) game.tick, egg.busy, egg.out, egg.inside = t, busy, out, inside; G.lays(col); return col.breeds, col.role.lay.use_filters end
+local lays, held = at(0, false, 0, 1); assert(lays and held)
+-- the eggs stay for the engineer; a moment without any is no reason for a nest
+lays, held = at(300, false, 3, 0); assert(lays and held)
+lays, held = at(900, false, 0, 0); assert(lays and held)
+-- empty for a minute: from nests again. All chambers there: the arm is free
+lays, held = at(4300, false, 0, 0); assert(not lays and not held)
+col.queue = {}; lays, held = at(4600, true, 3, 0); assert(lays and not held)
+-- one goes back into the chamber, unless it has one
+local tray, fed = 1, 0
+local out = {get_item_count = function() return tray end, remove = function(q) tray = tray - q.count end}
+local cell = {get_inventory = function() return inv(fed) end, insert = function(q) fed = fed + q.count; return q.count end}
+H.brood(cell, out, "pentapod-egg"); assert(tray == 0 and fed == 1)
+tray = 2; H.brood(cell, out, "pentapod-egg"); assert(tray == 2 and fed == 1)
 print("ok")

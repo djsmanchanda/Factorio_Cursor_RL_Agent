@@ -86,7 +86,7 @@ local function river(F)
   for _, x in ipairs{6, 8} do put(S, "inserter", x, -5, SO, 1, 1, {filter = "bioflux"}) end
   put(S, "inserter", 5, -3, EA, 1, 1, {filter = "spoilage"}); put(S, "passive-provider-chest", 4, -3, nil, 1, 1)
   -- eggs: each chamber takes one back for two and a half; what science leaves is burnt
-  chamber("egg1", 9, 2, SO, "pentapod-egg"); put(S, "inserter", 9, 1, SO); put(S, "inserter", 10, 1, N, 1, 1, {filter = "pentapod-egg"}); put(S, "fast-inserter", 11, 1, N, 1, 1, EAT)
+  chamber("egg1", 9, 2, SO, "pentapod-egg"); put(S, "inserter", 9, 1, SO, 1, 1, {role = "lay"}); put(S, "inserter", 10, 1, N, 1, 1, {filter = "pentapod-egg"}); put(S, "fast-inserter", 11, 1, N, 1, 1, EAT)
   chamber("egg2", 13, 2, SO, "pentapod-egg"); put(S, "inserter", 13, 1, SO); put(S, "inserter", 14, 1, N, 1, 1, {filter = "pentapod-egg"}); put(S, "fast-inserter", 15, 1, N, 1, 1, EAT)
   chamber("science", 15, -4, N, G.PACK)
   put(S, "inserter", 15, -1, N, 1, 1, {filter = "spoilage"}); put(S, "inserter", 16, -1, SO, 1, 1, {filter = "pentapod-egg"}); put(S, "inserter", 17, -1, SO, 1, 1, EAT); put(S, "inserter", 15, -5, N, 1, 1, {filter = "bioflux"})
@@ -203,14 +203,23 @@ local function drain_branches(col)
   end end
 end
 
--- Does the first egg chamber lay, or has it an egg to begin with? Then nobody goes to a nest: the engineer takes what the other chambers are made with out of it. (It waits for
--- nutrients at first; one engineer went for more eggs meanwhile and was killed.)
-function G.lays(m)
-  if not (m and m.valid) then return false end
-  return m.is_crafting() or m.get_output_inventory().get_item_count("pentapod-egg") > 0 or m.get_inventory(defines.inventory.crafter_input).get_item_count("pentapod-egg") > 0
+-- Does the first egg chamber lay, or has it an egg to begin with? Then nobody goes to a nest. (It waits for nutrients at first, and between two eggs it is empty for a moment;
+-- one engineer went for more meanwhile and was killed.)
+function G.lays(col)
+  local m = col.role.egg1
+  if not (m and m.valid) then col.lay_t = nil
+  elseif m.is_crafting() or m.get_output_inventory().get_item_count("pentapod-egg") > 0 or m.get_inventory(defines.inventory.crafter_input).get_item_count("pentapod-egg") > 0 then col.lay_t = game.tick end
+  col.breeds = col.lay_t and game.tick - col.lay_t < 3600 or nil
+  -- While other chambers wait for an egg its arm lays none on the river, or they are gone before the engineer comes: one chamber laid two hundred and sixty and not one became a
+  -- chamber. The engineer puts one back into it when it takes the others (`brood`, hand.lua).
+  local arm = col.role.lay
+  if not (arm and arm.valid) then return end
+  local wait = false
+  if col.breeds and col.hand and not col.hand.away then for _, id in ipairs(col.queue) do wait = wait or col.units[id].late or false end end
+  arm.use_filters = wait   -- (with a filter and nothing on it, it takes nothing)
 end
 function G.tend(col)
-  col.breeds = G.lays(col.role.egg1) or nil
+  G.lays(col)
   if game.tick % 3600 < col.cfg.plan_every then drain_branches(col) end
   for _, l in ipairs{col.queue, col.active} do for _, id in ipairs(l) do local u = col.units[id]; if u.kind == "light" or u.kind == "feed" or u.kind == "chamber" and not u.late then col.cold_t = nil; return end end end
   local out = {}
