@@ -822,10 +822,11 @@ X.orders, X.holds = orders, holds   -- (for the liner)
 local TECH = DISCOVERY
 local step = {}
 -- Out of the pod on other ground. A hub does not let go of a character without a player, so the pod comes down empty and the engineer stands where it
--- landed, with the empty pockets it left with.
+-- landed, with the empty pockets it left with and the armor it wore.
 local function step_out(st, world, x, y)
   local h, s = st.hand, game.surfaces[world]
   local c = s.create_entity{name = "character", position = s.find_non_colliding_position("character", {x, y}, 30, 0.5), force = E.force()}
+  Hand.dress(h.c, c)
   h.c.destroy()
   h.c = c
 end

@@ -2094,6 +2094,9 @@ local function plan(st)
   end
   if packs or idle_packs then needs[#needs + 1] = packs or idle_packs end
   if #order > 0 then table.insert(needs, 1, order) end
+  -- (what makes every walk shorter comes before stores for later steps, tiles and cargo. Behind them, and with two hundred and fifty plates of steel in the chests as a condition, not one
+  -- piece of it was made in two hundred thousand ticks, and three engineers of six flew to the first planet without)
+  if st.hand and not pressed and st.hand.gear_want then needs[#needs + 1] = st.hand.gear_want end
   if next(later) then
     local names = {}
     for n in pairs(later) do names[#names + 1] = n end
@@ -2107,9 +2110,6 @@ local function plan(st)
   if tiles then needs[#needs + 1] = tiles end
   -- (and what flies next, from machines nobody else needs)
   if st.hand and st.cargo and #st.cargo > 0 then needs[#needs + 1] = st.cargo end
-  if st.hand and not pressed and st.hand.gear_want and #st.hand.gear_want > 0 and (stock["steel-plate"] or 0) >= 250 then
-    needs[#needs + 1] = st.hand.gear_want
-  end
   st.held = held
   if clear and not st.units[clear].placed and game.tick - (st.cleared or -1e9) > 1800 then st.cleared = game.tick; promote(st, {clear}) end
   st.wall = wall and {wall, ahead}

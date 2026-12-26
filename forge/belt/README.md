@@ -490,6 +490,9 @@ The first two columns are the final code. The other two ran just before the last
 The engineer walks some 220,000 tiles and puts down 22,000 pieces by hand on the way to white science. Now and then it is boxed in between machines and steps
 through: 57 times in the default game, 8 times without the second bus.
 
+The exoskeleton is studied right after the rocket silo and worn as soon as it is made. Its parts stand behind everything that is in line to be built. Each piece has a fixed place in the
+armor (`GEAR_AT`, hand.lua), the armor flies along, and what is lost is made again.
+
 **With the test base** (`"start": "base"`). Runs are in [belt_runs_20261223.json](../../docs/overhaul/evidence/belt_runs_20261223.json).
 
 | | Tick |
