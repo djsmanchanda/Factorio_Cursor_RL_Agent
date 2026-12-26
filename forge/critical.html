@@ -1,0 +1,55 @@
+<!-- Path: forge/critical.html | Purpose: Explore observed milestone paths and unit states offline. -->
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forge · Milestone paths</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f6f0;color:#1b302e;font:16px/1.45 system-ui,sans-serif}main{max-width:1200px;margin:auto;padding:4vw}
+h1{letter-spacing:-.045em;font-size:clamp(32px,5vw,58px);margin:.1em 0}h2{font-size:21px;margin:30px 0 10px}p{max-width:85ch;color:#465954}
+label{display:grid;gap:5px;font-weight:600}select{padding:10px;background:white;border:1px solid #b6c1b7;border-radius:6px;font:inherit;color:inherit;max-width:100%}
+nav{display:flex;align-items:end;flex-wrap:wrap;gap:18px;margin:24px 0}strong{font-size:24px;font-variant-numeric:tabular-nums}
+.line{display:flex;width:100%;gap:0}button{border:1px solid #f7f6f0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:0;text-indent:6px;height:38px;text-align:left;color:#162523;font:600 14px system-ui;cursor:pointer}
+button:hover,button:focus{outline:2px solid #1c302e;outline-offset:-2px}#detail{padding:10px 0;min-height:48px;color:#245b53}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{padding:7px 0;border-bottom:1px solid #ccd4cb;text-align:right}td:first-child,th:first-child{text-align:left}small{display:block;margin-bottom:6px;color:#415d55}
+</style><main>
+<small>FORGE &nbsp; / &nbsp; CAMPAIGN PROFILER</small><h1>Time to each milestone</h1>
+<p>Choose a target to trace its latest observed prerequisites. Each column of the flame graph represents game time counted once. Width measures ticks. The top row shows resource state during each stage, which can be concurrent with other work.</p>
+<nav><label>Run<select id="run"></select></label><label>Milestone<select id="goal"></select></label><strong id="total"></strong></nav>
+<section id="chart"></section><div id="detail" aria-live="polite"></div>
+<h2>Prerequisites in game order</h2><table><thead><tr><th>Reached</th><th>From</th><th>Until</th><th>Ticks</th></tr></thead><tbody id="steps"></tbody></table>
+<h2 id="scope"></h2><p>Each bar covers the whole observed run. Select a segment for its duration. Robot availability refers to construction robots in the home network. The planner bar shows queued and active work. A full silo or a ship in orbit can still be working.</p><section id="units"></section>
+<p>Events supply exact logged times. Resource states are sampled every 60 ticks, with robot and hold reports every 600. Open intervals end at the next sample. The prerequisite model omits hidden dependencies. Use paired games to measure savings.</p><a id="download">Download interval CSV</a>
+</main><script>
+const data=/*DATA*/;
+const el=id=>document.getElementById(id), number=x=>x.toLocaleString("en-US"), run=el("run"), goal=el("goal");
+const palette=["#e6ac71","#72b9a4","#a9b7e0","#e79789","#dbca80","#a8c9cb","#cec2e2"];
+function add(parent,tag,label){const node=document.createElement(tag);node.textContent=label;parent.append(node);return node}
+function bar(box,rows,total,level){
+ const line=add(box,"div","");line.className="line";
+ const grouped=new Map();
+ for(const row of rows){const key=row.slice(0,level).join(" › ");grouped.set(key,(grouped.get(key)||0)+row.at(-1))}
+ let i=0;
+ for(const [key,n] of grouped){
+  const pct=100*n/total,b=add(line,"button",key.split(" › ").at(-1));
+  b.style.width=pct+"%";b.style.background=palette[(i++ + level*2)%palette.length];
+  b.title=key+" · "+number(n)+" ticks · "+pct.toFixed(2)+"%";b.setAttribute("aria-label",b.title);
+  b.onfocus=b.onclick=b.onmouseenter=()=>el("detail").textContent=b.title;
+ }
+}
+function draw(){
+ const d=data[run.value],m=d.targets[goal.value];
+ el("total").textContent=number(m.tick)+" ticks";el("detail").textContent="Select a segment to see its share.";
+ for(const k of ["chart","steps","units"]) el(k).replaceChildren();
+ for(const level of [3,2,1])bar(el("chart"),m.stacks,m.tick,level);
+ for(const [a,b,name] of m.path){const row=add(el("steps"),"tr","");for(const v of [name,number(a),number(b),number(b-a)])add(row,"td",v)}
+ el("scope").textContent="Unit states over "+number(d.end)+" ticks";
+ for(const [name,c] of Object.entries(d.units)){
+  add(el("units"),"small",name.toUpperCase());bar(el("units"),Object.entries(c).sort((a,b)=>b[1]-a[1]),d.end,1);
+ }
+ el("download").href=encodeURIComponent(run.value)+".csv";
+}
+function choose(){
+ const old=goal.value;goal.replaceChildren();const targets=data[run.value].targets;
+ for(const n of Object.keys(targets))goal.add(new Option(n,n));
+ goal.value=old in targets?old:Object.keys(targets).at(-1);draw()
+}
+for(const id of Object.keys(data))run.add(new Option(id,id));run.onchange=choose;goal.onchange=draw;choose()
+</script></html>
