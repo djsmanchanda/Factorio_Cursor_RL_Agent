@@ -513,10 +513,20 @@ function F.tend(col)
   -- Stop reserving plates when the last plant is paid for. Surplus stays on the science belt.
   local shop, kit = col.role[EMP], col.role.kit
   if shop and shop.valid and kit and kit.valid and shop.get_recipe() then
-    local left = col.plants - shop.products_finished - (shop.crafting_progress > 0 and 1 or 0)
+    local busy = shop.crafting_progress > 0 and 1 or 0
+    local left = col.plants - shop.products_finished - busy
+    -- Rods can only be made on Fulgora, and new drills wait for them. Once the engineer has left, the workshop that made the plants makes them. (Two colonies stood still for one and a half
+    -- and two million ticks over a single rod, with all that goes into it in the chests.)
+    local rods = 0
+    if h and h.away then for _, q in ipairs(col.by_hand or {}) do if q.item == ROD then rods = rods + q.n end end end
+    local make = shop.get_recipe().name
+    if make == EMP and left <= 0 and busy == 0 and rods > 0 and E.force().recipes[ROD].enabled then shop.set_recipe(ROD); make = ROD end
+    if make == ROD then left = max(0, rods - busy - shop.get_output_inventory().get_item_count(ROD)) end
     local point = kit.get_requester_point()
     local sec = point.sections[1] or point.add_section()
-    for i, item in ipairs(prototypes.recipe[EMP].ingredients) do
+    local list = prototypes.recipe[make].ingredients
+    for i = #list + 1, sec.filters_count do sec.clear_slot(i) end
+    for i, item in ipairs(list) do
       local need = min(item.amount, left * item.amount - shop.get_item_count(item.name))
       if need > 0 then sec.set_slot(i, {value = {type = "item", name = item.name, quality = "normal"}, min = need})
       elseif sec.filters_count >= i then sec.clear_slot(i) end
