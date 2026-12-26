@@ -474,3 +474,11 @@ Tried and left out: modules in all six machines (dark 14 to 25% of the time), 88
 
 ## 2026-12-27 00:50 IST — Desktop slot recovery
 [Forge Operations](forge/OPERATIONS.md) allows one throttled slot at 93–96 °C on Starship with verified 100 °C CPU limits. Starts pause at 97 °C and can resume after three healthy readings. CPU and memory holds still apply. The console separates the adaptive target from the worker cap. Starship sensor detection and simulated heat passed, along with 87 offline Forge tests and 939 fast passes, one skip. Freeze the worker at idle and open the updated console to see the cap.
+
+## 2026-12-27 01:20 IST — Fulgora scrap replacement and colony roboport fix
+
+Colony pad requests now use a separate count from roboport locations. Three of four replays without this fix crashed. All five with it finished. Older saves migrate on the first colony tick.
+[Fulgora](forge/belt/FULGORA.md#keep-the-scrap-moving) looks for more scrap at half the original drill count or below. Its workshop can make lightning rods after the engineer leaves.
+In one replay pair per map from 1.5M saves, electromagnetic packs rose from 2,402 to 3,332 on rich-4 and 2,434 to 3,301 on rich-1 at tick 4,599,600, and from 2,684 to 4,294 on playground by 5.4M.
+Rich-4 completed Aquilo research at tick 4,414,810. Its control on `d58fcb45` peaked at 75.72%. The other controls also included the crash fix. Agricultural science supply still needs investigation.
+All 145 fast tests passed. Use a new belt mod freeze for continued saves and new games. These replays did not cover a start from tick zero or a flight to Aquilo.

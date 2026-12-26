@@ -37,3 +37,11 @@ stock, col.hand.away = {}, true
 check(3720)
 col.hand.away, col.crafts = false, false
 check(3750)
+-- An older save kept the number of its requests where roads look for places for roboports.
+col.slots = 7
+C.tick({t0 = 0}, col)
+assert(col.slots == nil and col.asks == 7, "preserve the old pad request count")
+local places = {{{x = 5, y = 9}}}
+col.slots = places
+C.tick({t0 = 0}, col)
+assert(col.slots == places and col.asks == 7, "keep roboport locations separate from pad requests")

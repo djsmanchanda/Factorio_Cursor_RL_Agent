@@ -123,4 +123,46 @@ do
   local q = tend(); assert(q and q.n == 3 and q.item == "productivity-module")
   assert(not tend(), "once")
 end
+-- Look for more scrap once at most half of the original drill count still has resources.
+do
+  local T, E = package.loaded.terrain, package.loaded.engine
+  local surveys, logs = 0, {}
+  T.survey = function() surveys = surveys + 1 end
+  E.surface = function() return {} end
+  E.log = function(e) logs[#logs + 1] = e end
+  defines = {entity_status = {no_minable_resources = 1, working = 2}}
+  game = {tick = 100000}
+  local lock = package.loaded.tech.locked; package.loaded.tech.locked = function() return true end
+  local function look(live, dry)
+    surveys, logs = 0, {}
+    local e = {}
+    for i = 1, live + dry do e[i] = {n = "electric-mining-drill", e = {valid = true, status = i <= live and 2 or 1}} end
+    local col = {role = {}, sinks = 0, process = {}, queue = {}, active = {}, drills = 12, units = {{kind = "scrap-mine", ents = e}}}
+    F.tend(col)
+    return surveys > 0, col
+  end
+  assert(not look(12, 0) and not look(7, 5), "more than half of the drills still have scrap")
+  assert(look(6, 6), "survey at exactly half capacity")
+  local found, col = look(5, 7)
+  assert(found and not col.no_strip and #logs == 0 and col.scrap_check == game.tick + 36000, "nothing near by: what is left goes on")
+  found, col = look(0, 12)
+  assert(found and col.no_strip and logs[1].why == "no local strip", "and nothing at all is said once")
+  package.loaded.tech.locked = lock
+end
+-- The workshop makes rods once its plants are done and nobody is there to make them by hand.
+do
+  prototypes = {recipe = {["electromagnetic-plant"] = {ingredients = {{name = "holmium-plate", amount = 150}, {name = "steel-plate", amount = 50}, {name = "processing-unit", amount = 50}, {name = "refined-concrete", amount = 50}}},
+    ["lightning-rod"] = {ingredients = {{name = "copper-cable", amount = 12}, {name = "steel-plate", amount = 8}, {name = "stone-brick", amount = 4}}}}}
+  local recipe, slots = "electromagnetic-plant", {}
+  local sec = {filters_count = 4, set_slot = function(i, v) slots[i] = {v.value.name, v.min} end, clear_slot = function(i) slots[i] = nil end}
+  local shop = {valid = true, products_finished = 4, crafting_progress = 0, get_recipe = function() return {name = recipe} end, set_recipe = function(n) recipe = n end,
+    get_item_count = function() return 0 end, get_output_inventory = function() return {get_item_count = function() return 0 end} end}
+  local col = {role = {["electromagnetic-plant"] = shop, kit = {valid = true, get_requester_point = function() return {sections = {sec}} end}}, sinks = 0, process = {}, plants = 4, yield = true,
+    vault = {valid = false}, hand = {away = nil}, by_hand = {{item = "lightning-rod", n = 1}, {item = "lightning-rod", n = 1}}}
+  F.tend(col); assert(recipe == "electromagnetic-plant", "the engineer is there")
+  col.hand.away, shop.products_finished = true, 3; F.tend(col); assert(recipe == "electromagnetic-plant", "plants first")
+  shop.products_finished = 4; F.tend(col)
+  assert(recipe == "lightning-rod" and slots[1][1] == "copper-cable" and slots[1][2] == 12 and slots[3][2] == 4 and not slots[4], "all that one rod takes and nothing of the plants")
+  col.by_hand = {}; F.tend(col); assert(next(slots) == nil, "no more than are wanted")
+end
 print("ok")

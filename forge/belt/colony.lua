@@ -306,8 +306,8 @@ local function requests(col, have)
   local point = col.pad.get_requester_point()
   local sec = point.sections[1] or point.add_section()
   for i, q in ipairs(ask) do sec.set_slot(i, {value = {type = "item", name = q[1], quality = "normal"}, min = q[2], import_from = col.world}) end
-  for k = #ask + 1, col.slots or 0 do sec.clear_slot(k) end
-  col.slots = #ask
+  for k = #ask + 1, col.asks or 0 do sec.clear_slot(k) end
+  col.asks = #ask
   -- A rocket cannot unload a new item into a full pad. While space is short,
   -- let robots move only unrequested surplus into the colony's storage chests.
   point.trash_not_requested = C.can_clear(network(col)) and C.needs_room(inside, all)
@@ -416,6 +416,8 @@ local function plan(col)
 end
 function C.tick(st, col)
   if not col.landed then return end
+  -- (`slots` are places for roboports along a bus: a colony that kept the number of its requests there broke the game off as soon as it wanted another port. Older saves still do)
+  if type(col.slots) == "number" then col.asks, col.slots = col.slots, nil end
   local h = col.hand
   if h and not h.away and not h.c.valid then return end
   local do_hand = h and not h.away

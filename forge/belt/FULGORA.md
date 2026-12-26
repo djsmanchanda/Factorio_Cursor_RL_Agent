@@ -17,8 +17,9 @@ A day is 10,800 ticks. During storms the nominal rate is one strike per chunk pe
 Budget 8 MW average for 110 seconds without a strike. At 5 MJ and 300 kW each, 176 accumulators store 880 MJ and can discharge at 52.8 MW. Four simultaneously active plants alone draw 8 MW. The bank covers typical duty, with possible slowdown through a long lull. The 20% sun is unnecessary.
 
 ## Keep the scrap moving
-Once all live drills report no mineable resources and the build queue is empty, the colony surveys again. It searches for a replacement strip with a belt entering the side of an existing scrap line. An established colony can use shorter seams. The plan reuses existing lightning coverage and orders extra rods before new work. The scrap_refill event records the drill count and whether the layout passed the protection check. If there is no reachable local strip, a more distant mine remains future work.
-If no new strip is reachable, the hauler accepts the same 200-pack minimum as a first pickup. The usual hub and destination demand checks still apply.
+When the build queue and active work are empty, the colony checks its scrap drills every 3,600 ticks. It surveys again when the number of drills with scrap left falls to half the original drill count or less. It searches for a replacement strip with a belt entering the side of an existing scrap line. An established colony can use shorter seams. The plan reuses existing lightning coverage and orders extra rods before new work. The scrap_refill event records the drill count and whether the layout passed the protection check. If the search fails while some drills still have scrap, the colony tries again after 36,000 ticks.
+
+Once all drills are exhausted and no new strip is reachable, the hauler accepts the same 200-pack minimum as a first pickup. The usual hub and destination demand checks still apply.
 
 
 A normal electric drill mines one scrap per second before bonuses. Each of six recyclers does 0.5 / 0.2 = 2.5 rolls/s. The 2.1.28 recipe makes **one shared roll** per scrap.
@@ -41,7 +42,7 @@ A full filtered tap simply misses the next item. Barred providers reserve silo s
 
 When a landing pad lacks space for outstanding deliveries, its logistics point temporarily moves unrequested stacks to the colony storage chests. Existing partial stacks count toward available space. This starts only once the colony has a storage chest and logistic robots: trashed goods sit in separate slots that the engineer and the stock count do not see.
 
-The engineer mines a vault for recycling, crafts rods and recyclers from the kit, and builds with robots. A first recovered ore unlocks solution. Melt one ice to 20 water. Two ore, one stone and 10 water make 100 solution. A plate costs 20 solution. After 50 plates the workshop can assemble plants, each costing 150 plates, 50 steel, 50 blue circuits and 50 imported refined concrete. Release the plate belt when all four stand.
+The engineer mines a vault for recycling, crafts rods and recyclers from the kit, and builds with robots. A first recovered ore unlocks solution. Melt one ice to 20 water. Two ore, one stone and 10 water make 100 solution. A plate costs 20 solution. After 50 plates the workshop can assemble plants, each costing 150 plates, 50 steel, 50 blue circuits and 50 imported refined concrete. Release the plate belt when all four stand. Once the engineer has left and the last plant is complete, the workshop can switch to making lightning rods for new strips. These rods must be made on Fulgora.
 
 * Crack 40 pumped heavy oil with 30 water into 30 light oil. Make electrolyte from one stone, 10 heavy oil and 10 solution for 10 base output. Both inlet pipes wait until the plant has its recipe and orientation. Building them earlier let heavy oil into the solution line on a rotated plan.
 * One plate, copper, plastic and five light oil give two superconductors. Two conductors, two plates, four green circuits, a battery and 10 electrolyte give a supercapacitor. The first unlocks science.
