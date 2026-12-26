@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # Path: forge/forge.py | Purpose: Run Forge worlds headless at full speed, one or many at a time, and collect results.
-"""Each run is one Factorio process in --test-save mode: no server, no RCON, no network ports."""
-import argparse, concurrent.futures as cf, contextlib, fcntl, json, os, shutil, subprocess, sys, tempfile, time
+"""Client for the shared Forge Operations queue. Only the worker starts engines."""
+import argparse, concurrent.futures as cf, fcntl, hashlib, json, os, re, shutil, socket, subprocess, sys, tempfile, time, uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LAB = Path(os.environ.get("FORGE_LAB", Path.home() / "Github_Desktop/Factorio_Cursor_RL_Agent/data/forge-lab"))
+LAB = Path(os.environ.get("FORGE_LAB", Path.home() / "forge-lab")).resolve()
 MODS = ["base", "elevated-rails", "quality", "recycler", "space-age", "factorio_forge"]
 
 
@@ -18,37 +18,9 @@ KINDS = {
 }
 
 
-def world(name):
-    path = LAB / "maps" / f"{name}.zip"
-    if path.exists():
-        return path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # The thread pool and separate cohorts can request the same new seed together.
-    # Keep the lock inode in place, even after publication, for callers already waiting.
-    with path.with_suffix(".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if path.exists():
-            return path
-        kind, seed = name.rsplit("-", 1)
-        d = Path(tempfile.mkdtemp(prefix=f"make-{name}-", dir=path.parent))
-        (d / "mods").mkdir(parents=True)
-        (d / "mods/mod-list.json").write_text(json.dumps({"mods": [{"name": m, "enabled": True} for m in MODS[:-1]]}))
-        (d / "config.ini").write_text(f"[path]\nread-data={LAB}/runtime/data\nwrite-data={d}\n[other]\ncheck-updates=false\n")
-        (d / "gen.json").write_text(json.dumps({"peaceful_mode": True, **KINDS[kind]}))
-        cmd = [str(LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"),
-               "--create", str(d / "map.zip"), "--map-gen-settings", str(d / "gen.json"), "--map-gen-seed", seed]
-        with turn():
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-        if r.returncode:
-            raise RuntimeError(r.stdout[-2000:])
-        os.replace(d / "map.zip", path)
-        shutil.rmtree(d)
-    return path
-
-
 # Two ways to use a machine (measured on 8 cores / 16 threads, docs/overhaul/evidence/forge_threads_20261224.json):
 #   "many"   the most ticks a second over all games: as many games at once as memory and cores carry
-#   "single" the soonest end of one game: two at a time, so that they hardly slow each other down
+#   "single" the soonest end of one game: one at a time, exclusive across the managed lab
 # Either way a Forge world gets ONE update thread. Its time goes into the mod's script and the inserters, which Factorio runs on one thread; a second thread
 # only waits (2 threads -3%, 16 threads -18%). A base of tens of thousands of belts and machines is different: pass threads=4 to 8 there (+33%).
 GAME_GB, KEEP_GB = 2.5, 3   # minimum per game and reserve for the rest of the host (GiB)
@@ -72,8 +44,12 @@ def available():
 
 def workers(mode="many"):
     if mode == "single":
-        return 2
-    return max(1, min(int((available() - KEEP_GB) / game_budget()), (os.cpu_count() or 4) * 3 // 4))
+        return 1
+    # This sizes client waiters only. Admission is always decided by the worker.
+    try:
+        return max(1, int(min((available() - KEEP_GB) / game_budget(), (os.cpu_count() or 4) * 3 // 4)))
+    except (OSError, ValueError):
+        return 1
 
 
 def game_load(budget):
@@ -101,15 +77,15 @@ def running():
     return game_load(0)[1]
 
 
-def capacity(limit=None, memory=0):
+def capacity(limit=None, memory=0, *, reserve=KEEP_GB, minimum=0):
     """Called with .gate held. Leave space for this launch and existing small games."""
-    budget = game_budget()
+    budget = max(minimum, game_budget())
     games, own, growth = game_load(budget)
     cap = LAB / "at_once"
     if cap.exists() and (own if limit is None else games) >= int(cap.read_text()):
         return
     free = available()
-    if (limit is not None and games >= limit) or free < max(memory, KEEP_GB + budget + growth):
+    if (limit is not None and games >= limit) or free < max(memory, reserve + budget + growth):
         return
     return games, free
 
@@ -129,92 +105,170 @@ def fifo_policy():
                     return {}
 
 
-def mark_start(source):
-    # The gate serializes writers. An interrupted write must not strand a worker.
-    tmp = LAB / ".last_start.tmp"
-    tmp.write_text(json.dumps([source, time.monotonic()]))
-    tmp.replace(LAB / ".last_start")
-
-
-def cooling_down(source):
-    path = LAB / ".last_start"
-    if not path.exists():
-        return False
-    previous, started = json.loads(path.read_text())
-    if source == previous == "fifo":
-        return False  # The worker already enforces its own gap between tickets.
-    policy = fifo_policy()
-    return bool(policy) and 0 <= time.monotonic() - started < policy["gap"]
-
-
-@contextlib.contextmanager
-def turn():
-    """Direct launches share a live worker's limits and yield to its waiting tickets."""
-    warned = False
-    while True:
-        with (LAB / ".gate").open("a") as gate:
-            fcntl.flock(gate, fcntl.LOCK_EX)
-            policy = fifo_policy()
-            if policy is None:
-                ready = capacity()
-            elif policy and not any((LAB / "fifo").glob("*.waiting")) and not cooling_down("direct"):
-                ready = capacity(policy["limit"], policy["memory"])
-            else:
-                ready = None
-            if ready:
-                if policy:
-                    mark_start("direct")
-                yield
-                return
-        if not warned:
-            print("Waiting for Forge capacity. Check available RAM, game_gib, at_once and the FIFO worker.", file=sys.stderr)
-            warned = True
-        time.sleep(2)  # Never hold the gate while waiting for a ticket or memory.
-
-
 def env():
     """Large memory pages for the game's own memory: a world is hundreds of MB read every tick (+13%, same results)."""
     old = os.environ.get("GLIBC_TUNABLES")
     return {**os.environ, "GLIBC_TUNABLES": (old + ":" if old else "") + "glibc.malloc.hugetlb=1"}
 
 
-def stage(name, mod_dir, save, threads=1, *, replace=True):
-    d = LAB / "runs" / name
-    if replace and d.exists():
-        if (d / "job.json").exists():
-            raise FileExistsError(f"FIFO job already owns {d}")
-        shutil.rmtree(d)
-    d.mkdir(parents=True)
-    (d / "mods").mkdir()
-    shutil.copytree(mod_dir, d / "mods" / "factorio_forge")
+def validate_name(name):
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_-]{0,150}", name):
+        raise ValueError(f"invalid Forge name: {name!r}")
+    return name
+
+
+def atomic(path, value):
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as out:
+        json.dump(value, out, sort_keys=True, allow_nan=False)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(out.name, path)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def mod_digest(mod):
+    return hashlib.sha256(json.dumps([
+        (str(p.relative_to(mod)), digest(p)) for p in sorted(mod.rglob("*")) if p.is_file()
+    ]).encode()).hexdigest()
+
+
+def provenance(mod, owner=None):
+    """Resolve the source checkout, even when another worktree submitted the mod."""
+    source = Path(mod).resolve()
+    owner = owner or os.getenv("T3CODE_THREAD_ID") or os.getenv("FORGE_OWNER") or os.getenv("CODEX_THREAD_ID")
+    if not owner or not owner.strip():
+        raise ValueError("Set FORGE_OWNER or pass --owner when running outside a T3 thread")
+
+    def git(where, *args):
+        return subprocess.check_output(["git", "-C", where, *args], text=True, stderr=subprocess.DEVNULL).strip()
+
+    generated = False
+    try:
+        root = Path(git(source, "rev-parse", "--show-toplevel"))
+        if not git(source, "ls-files", "--", "."):
+            generated = True
+            root = ROOT
+    except subprocess.CalledProcessError:
+        # A generated test mod has no repository. Attribute its launcher and
+        # preserve the actual frozen bytes separately.
+        generated = True
+        root = ROOT
+    commit = git(root, "rev-parse", "--verify", "HEAD")
+    branch = git(root, "branch", "--show-current") or "DETACHED"
+    return dict(branch=branch, commit=commit, owner=owner.strip(), submit_host=socket.gethostname(),
+                thread=os.getenv("T3CODE_THREAD_ID"), agent=os.getenv("CODEX_THREAD_ID") or owner.strip(), generated=generated,
+                dirty=bool(git(root, "status", "--porcelain", "--untracked-files=normal")),
+                source_root=str(root), source_mod=str(source), mod_sha256=mod_digest(source))
+
+
+def stage(name, mod_dir, save, threads=1):
+    d = LAB / "runs" / validate_name(name)
+    d.mkdir(parents=True)  # exclusive claim, including already completed runs
+    shutil.copytree(mod_dir, d / "mods/factorio_forge")
     (d / "mods/mod-list.json").write_text(json.dumps({"mods": [{"name": m, "enabled": True} for m in MODS]}))
     (d / "config.ini").write_text(f"[path]\nread-data={LAB}/runtime/data\nwrite-data={d}\n[other]\ncheck-updates=false\n"
                                   f"update-runner-threads-count={threads}\n")
-    shutil.copy(save, d / "start.zip")
+    if save is not None:
+        shutil.copyfile(save, d / "start.zip")
     return d
 
 
-def run(name, cfg, mod_dir=ROOT / "forge/mod", save=ROOT / "saves/mod_playground.zip", timeout=3600, threads=1, *, load_rows=True):
-    d = stage(name, mod_dir, world(cfg["map"]) if cfg.get("map") else save, threads)
-    t = time.time()
-    cmd = [str(LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"),
-           "--test-save", str(d / "start.zip"), "--test-ticks", str(cfg.get("max_ticks", 400000) + 10), "--test-arg", json.dumps(cfg)]
-    with open(d / "stdout.txt", "w") as out:
-        try:
-            with turn():
-                t = time.time()   # (the wait for a turn does not count)
-                game = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, cwd=d, env=env())
-            code = game.wait(timeout)
-        except subprocess.TimeoutExpired:
-            game.kill()
-            game.wait()
-            code = "timeout"
-    log = (d / "stdout.txt").read_text()
-    err = log[log.find("non-recoverable") - 60:][:1500] if "non-recoverable" in log else ""
-    result = {"name": name, "code": code, "wall": round(time.time() - t, 1), "dir": str(d), "error": err}
+def submit(name, ticks, mod, cfg, resume=None, seconds=10800, *, save=None, mode="many",
+           owner=None, origin=None, cohort=None, command=None, workers=0):
+    validate_name(name)
+    if type(workers) is not int or workers < 0:
+        raise ValueError("invalid worker limit")
+    if not isinstance(cfg, dict) or type(ticks) is not int or type(seconds) is not int:
+        raise ValueError("expected a configuration object and integer ticks and timeout")
+    if mode not in ("many", "single") or min(ticks, seconds) <= 0:
+        raise ValueError("expected many or single and positive ticks and timeout")
+    if command and not re.fullmatch("forge[a-z0-9-]*", command):
+        raise ValueError("invalid test command")
+    if not (mod / "control.lua").is_file():
+        raise FileNotFoundError(mod / "control.lua")
+    origin = origin or provenance(mod, owner)
+    if not all(origin.get(k) for k in ("commit", "branch", "owner", "mod_sha256")):
+        raise ValueError("missing frozen source identity")
+    seed = cfg.get("map") if not resume else None
+    if seed is not None and (not isinstance(seed, str) or not re.fullmatch(r"(plain|rich)-[0-9]+", seed)):
+        raise ValueError("invalid map")
+    source = resume or (LAB / "maps" / (seed + ".zip") if seed else save or ROOT / "saves/mod_playground.zip")
+    if not source.is_file() and not seed:
+        raise FileNotFoundError(source)
+    jobs = LAB / "fifo"
+    jobs.mkdir(parents=True, exist_ok=True)
+    policy = fifo_policy()
+    if policy is not None and not policy.get("managed"):
+        raise RuntimeError("old worker active, wait for the Forge Operations worker")
+    d = stage(name, mod, source if source.is_file() else None)
+    if mod_digest(d / "mods/factorio_forge") != origin["mod_sha256"]:
+        raise ValueError("mod changed during freeze")
+    job = dict(name=name, ticks=ticks, seconds=seconds, resume=bool(resume), command=command,
+               source=str(source.resolve()), mod=str(mod.resolve()), cfg={**cfg, "max_ticks": ticks} if not command else cfg,
+               mode=mode, origin=origin, cohort=cohort, workers=workers, submitted=time.time(),
+               config_sha256=digest(d / "config.ini"), mods_sha256=digest(d / "mods/mod-list.json"),
+               save_sha256=digest(d / "start.zip") if (d / "start.zip").exists() else None)
+    with (jobs / ".submit").open("a+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock.seek(0)
+        seq = int(lock.read() or 0) + 1
+        lock.seek(0)
+        lock.truncate()
+        lock.write(str(seq))
+        lock.flush()
+        job["ticket"] = f"{seq:012}-{name}"
+        atomic(d / "job.json", job)
+        (d / "job.sha256").write_text(digest(d / "job.json"))
+        (jobs / (job["ticket"] + ".waiting")).hardlink_to(d / "job.json")
+    return d
+
+
+def worker_ready():
+    policy = fifo_policy() or {}
+    if not policy.get("managed"):
+        return False
+    try:
+        status = json.loads((LAB / "fifo/status.json").read_text())
+        return time.time() - status["time"] <= 60 and status["worker"]["pid"] == policy["pid"]
+    except (KeyError, OSError, ValueError, TypeError):
+        return False
+
+
+def wait(d, *, load_rows=True):
+    receipt = d / "result.json"
+    ticket = json.loads((d / "job.json").read_text())["ticket"]
+    while not receipt.is_file():
+        if (LAB / "fifo" / (ticket + ".held")).exists():
+            raise RuntimeError(f"ticket held: {ticket}")
+        if not worker_ready():
+            if receipt.exists():
+                break
+            raise RuntimeError(f"Forge worker offline. Inspect {d.name} with fifo.py show before resuming")
+        time.sleep(0.5)
+    result = json.loads(receipt.read_text())
+    if result.get("ticket") != ticket:
+        raise RuntimeError(f"receipt mismatch for {d.name}")
     if load_rows:
         result["rows"] = rows(d)
     return result
+
+
+def run(name, cfg, mod_dir=ROOT / "forge/mod", save=ROOT / "saves/mod_playground.zip", timeout=3600,
+        threads=1, *, load_rows=True, mode="many", owner=None, origin=None, cohort=None, command=None, end=None):
+    if threads != 1:
+        raise ValueError("Forge uses one update thread")
+    if not worker_ready():
+        raise RuntimeError("start the Forge Operations worker first (fifo.py start)")
+    # Repeated tests retain each attempt instead of deleting the last run.
+    if not cohort and (LAB / "runs" / validate_name(name)).exists():
+        name = f"{name}-{uuid.uuid4().hex[:10]}"
+    d = submit(name, end or cfg.get("max_ticks", 400000), mod_dir, cfg, seconds=timeout, save=save,
+               mode=mode, owner=owner, origin=origin, cohort=cohort, command=command)
+    return wait(d, load_rows=load_rows)
 
 
 def iter_rows(d):
@@ -232,6 +286,8 @@ def rows(d):
 
 
 def show(r, every=1, quiet=False):
+    origin = r["origin"]
+    print(f"{origin['branch']}@{origin['commit']}  owner {origin['owner']}")
     print(f"== {r['name']} code={r['code']} wall={r['wall']}s {r['error']}")
     n = 0
     for x in r["rows"]:
@@ -254,7 +310,7 @@ def milestones(r):
 def sweep(jobs, at_once=None, mode="many", **kw):
     """jobs: {name: cfg}. Runs them in parallel processes, `at_once` or as many as `mode` allows; yields results as they finish."""
     with cf.ThreadPoolExecutor(at_once or workers(mode)) as ex:
-        pending = {ex.submit(run, n, c, **kw) for n, c in jobs.items()}
+        pending = {ex.submit(run, n, c, mode=mode, **kw) for n, c in jobs.items()}
         for f in cf.as_completed(pending):
             pending.remove(f)
             yield f.result()
@@ -266,6 +322,13 @@ if __name__ == "__main__":
     ap.add_argument("--every", type=int, default=1)
     ap.add_argument("-q", action="store_true", help="one line per report")
     ap.add_argument("--mod", default="mod", help="mod directory under forge/")
+    ap.add_argument("--mode", choices=("many", "single"), default="many")
+    ap.add_argument("--owner")
     a = ap.parse_args()
     cfg = {"max_ticks": a.ticks, **json.loads(a.cfg)}
-    show(run(a.name, cfg, mod_dir=ROOT / "forge" / a.mod), a.every, a.q)
+    result = run(a.name, cfg, mod_dir=ROOT / "forge" / a.mod, mode=a.mode, owner=a.owner)
+    show(result, a.every, a.q)
+    if result["state"] == "timeout":
+        sys.exit(124)
+    code = result["code"]
+    sys.exit((code if code >= 0 else 128 - code) if isinstance(code, int) else 1)

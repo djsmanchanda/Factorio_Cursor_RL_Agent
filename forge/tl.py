@@ -2,7 +2,7 @@
 # Path: forge/tl.py | Purpose: Compact timeline of one Forge run for diagnosis.
 import json, sys, os
 from pathlib import Path
-LAB = Path(os.environ.get("FORGE_LAB", Path.home() / "Github_Desktop/Factorio_Cursor_RL_Agent/data/forge-lab"))
+LAB = Path(os.environ.get("FORGE_LAB", Path.home() / "forge-lab"))
 rows = [json.loads(l) for l in open(LAB / "runs" / sys.argv[1] / "script-output/forge.jsonl")]
 step = int(sys.argv[2]) if len(sys.argv) > 2 else 10
 print("miles", {r["name"]: r["tick"] for r in rows if r["event"] == "milestone"})

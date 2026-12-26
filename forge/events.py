@@ -9,7 +9,7 @@ import argparse, json, os
 from collections import Counter, deque
 from pathlib import Path
 
-LAB = Path(os.environ.get("FORGE_LAB", Path.home() / "Github_Desktop/Factorio_Cursor_RL_Agent/data/forge-lab"))
+LAB = Path(os.environ.get("FORGE_LAB", Path.home() / "forge-lab"))
 
 
 def rows(path):
