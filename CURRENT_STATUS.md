@@ -454,3 +454,6 @@ Preserved 1,302 original files in [old-workflows](old-workflows/README.md). Forg
 
 ## 2026-12-26 20:21 IST — Forge cleanup
 Removed dead branches and unused calculations, and shared script loading and Lua fixture execution. All 138 offline checks passed with and without the archive and planner modules. All 150 Forge test IDs and the retained 19,227-belt plan report matched the baseline. No live games or rollout. Use the new revision for future validation.
+
+## 2026-12-26 20:41 IST — Late-game Forge memory
+[Compact ore grids and bulk water scans](forge/COMPUTE.md#late-replay-capacity-on-26-december-2026) cut median peak game RSS by 25.8% across seven matched-window replays. Both batches reached three concurrent games. All events matched. Freeze the new belt mod for future games and keep long-run limits unchanged.

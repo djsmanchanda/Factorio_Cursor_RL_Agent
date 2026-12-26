@@ -767,6 +767,7 @@ function find_strip(st, ore, n, tx, ty, tag, reach)
   local cx, cy, min_ore = st.hub.x, st.hub.y, st.cfg.min_ore or 5000
   local blk_g, any_g, ore_gs, amt_gs, TR, TW = T.grids()
   local ore_g, amt_g = ore_gs[ore], amt_gs[ore]
+  local columns = ore_g.columns
   local lim_lo, lim_hi = -TR + 1, TR - 1
   local occ = st.occ
   local strip_defs = B.STRIP
@@ -777,6 +778,7 @@ function find_strip(st, ore, n, tx, ty, tag, reach)
     local x0, y0 = x + TR, y + TR
     local x1, y1 = x0 + w, y0 + h
     if x0 < 0 or y0 < 0 or x1 >= TW or y1 >= TW then return nil end
+    if g == ore_g then x0, x1 = columns[x0], columns[x1] end
     local a, b = g[y0], g[y1]
     return b[x1] - a[x1] - b[x0] + a[x0]
   end
@@ -785,12 +787,13 @@ function find_strip(st, ore, n, tx, ty, tag, reach)
     local x1, y1 = x0 + 5, y0 + 5
     if x0 < 0 or y0 < 0 or x1 >= TW or y1 >= TW then return false end
     local oa, ob = ore_g[y0], ore_g[y1]
-    local cnt = ob[x1] - oa[x1] - ob[x0] + oa[x0]
+    local lo, hi = columns[x0], columns[x1]
+    local cnt = ob[hi] - oa[hi] - ob[lo] + oa[lo]
     if cnt < 12 then return false end
     local aa, ab = any_g[y0], any_g[y1]
     if ab[x1] - aa[x1] - ab[x0] + aa[x0] ~= cnt then return false end
     local ma, mb = amt_g[y0], amt_g[y1]
-    if mb[x1] - ma[x1] - mb[x0] + ma[x0] < min_ore then return false end
+    if mb[hi] - ma[hi] - mb[lo] + ma[lo] < min_ore then return false end
     local bx0, by0 = dx + TR, dy + TR
     local bx1, by1 = bx0 + 3, by0 + 3
     local ba, bb = blk_g[by0], blk_g[by1]
@@ -1304,17 +1307,24 @@ end
 local function shore(st, gx, gy)
   local proto = prototypes.entity["offshore-pump"].fluidbox_prototypes[1].pipe_connections[1]
   local s, best = E.surface(), nil
+  -- A long coastline can need thousands of engine probes. Only the pump
+  -- coordinates and orientation change between synchronous calls.
+  local probe = {name = "offshore-pump", position = {}, force = "player", build_check_type = defines.build_check_type.manual}
   -- a pump is a little wider than its tile: two side by side cannot both be built
   local function crowded(x, y) for _, p in ipairs(st.pumps) do if max(abs(p[1] - x), abs(p[2] - y)) < 4 then return true end end end
   for _, k in ipairs(T.water) do
     local wx = floor(k / 4096 + 0.5)
     local wy = k - wx * 4096
     local d = abs(wx - gx) + abs(wy - gy)
-    if (not best or d < best.d) and max(abs(wx), abs(wy)) < T.R - 40 then
+    -- The pump is at most one tile away, its required clear outlet one
+    -- tile farther. Deep water cannot supply a legal outlet in any rotation.
+    if (not best or d < best.d) and max(abs(wx), abs(wy)) < T.R - 40
+        and T.blocked(wx - 2, wy - 2, 5, 5) < 25 then
       for try = 0, 19 do
         local q, side = try % 4 + 1, floor(try / 4)
         local x, y = wx + (side > 0 and R.DX[side] or 0), wy + (side > 0 and R.DY[side] or 0)
-        if s.can_place_entity{name = "offshore-pump", position = {x + 0.5, y + 0.5}, direction = R.DIR[q], force = "player", build_check_type = defines.build_check_type.manual} then
+        probe.position[1], probe.position[2], probe.direction = x + 0.5, y + 0.5, R.DIR[q]
+        if s.can_place_entity(probe) then
           local dq = (floor(proto.direction / 4) + q - 1) % 4 + 1
           local ox, oy = x + R.DX[dq], y + R.DY[dq]
           if T.clear(ox, oy, 1, 1) and not crowded(x, y) and E.free(st, {{n = "offshore-pump", x = x + 0.5, y = y + 0.5, d = R.DIR[q]}}) and not st.occ[k2(ox, oy)] and not st.occ[k2(x, y)] and not st.occ[k2(ox + R.DX[dq], oy + R.DY[dq])] then

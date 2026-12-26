@@ -547,7 +547,23 @@ run their first labs from robots at 64,260 and 25,140.
 Terrain queries use cumulative counts and ore amounts. A row with no new tiles has the
 same cumulative values as its predecessor. The grids expose those rows to the router
 and strip search by reference, so readers must treat **all grid rows as immutable**.
-Each survey still scans the current surface and builds fresh grids.
+Ore counts and amounts share a column map. For an x boundary `i` in survey
+coordinates, `grid.columns[i]` counts occupied columns strictly to its left.
+This keeps rectangle sums exact across gaps and at the last tile. Only the
+per-resource grids use these indices. Blocked and combined resource grids
+keep their original coordinates for direct router reads. Each survey still
+scans the current surface and builds fresh grids.
+
+The survey counts water in 16-tile runs from left to right, row by row.
+It skips dry runs, expands full runs directly and requests individual tile
+objects only for mixed runs. Preserve this order for pump ties and the
+Vulcanus pool sampler. See the [late replay tests](../COMPUTE.md#late-replay-capacity-on-26-december-2026).
+
+The offshore pump search considers the same water tiles in order. It skips a
+tile when all 25 tiles around it are blocked. The candidate pump and its outlet
+each move at most one tile, so none of those orientations could reach a clear
+outlet. The search reuses one placement query per call and copies the winning
+coordinates into a separate record.
 
 On Miniship on 26 December 2026, one game per build per map from tick 0 through 18,000
 with `{"start":"scratch","dump":2,"stop_at":"none","report_every":600}` gave these
