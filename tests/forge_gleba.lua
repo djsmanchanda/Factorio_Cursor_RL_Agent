@@ -150,22 +150,25 @@ assert(#col.by_hand==1 and col.by_hand[1].item=="biochamber")
 pocket.biochamber, pocket[egg]=1,1; tick(150)
 assert(roles.egg1.done and not roles.food.done and not roles.mash.done)
 pocket.biochamber, col.role.egg1 = nil, m
-water=59; tick(180); assert(s.rot.done and s.rot.loads[1].q==360 and not s.laid.done)
-water, food=60,29; tick(210); assert(not s.laid.done)
-food,fuel=30,1; tick(240); assert(not s.laid.done)
+water=59; tick(180); assert(not s.rot.done and not s.laid.done)
+assert(s.rot.bom.nutrients==33 and s.rot.loads[1].inlet=="input" and s.rot.loads[2].inlet=="fuel")
+assert(s.rot.loads[1].q==30 and s.rot.loads[2].q==3 and s.old_rot.n=="spoilage")
+pocket.nutrients=33; tick(210); assert(s.rot.done); pocket.nutrients=15
+water, food=60,29; tick(240); assert(not s.laid.done)
+food,fuel=30,1; tick(270); assert(not s.laid.done)
 if case=="timeout" then
   tick(18300); tick(18330)
   assert(not col.breeder and s.laid.deps[s.light.id] and not s.laid.done and col.wish[egg]==2)
   return
 end
-fuel=2; tick(270)
+fuel=2; tick(300)
 assert(s.laid.done and col.role.lay.use_filters)
-pocket[egg], inside = 0,1; tick(300)
+pocket[egg], inside = 0,1; tick(600)
 assert(col.breeder and col.breeds and col.role.lay.use_filters and not col.wish[egg])
-inside,out=0,2; tick(600)
+inside,out=0,2; tick(900)
 assert(not col.breeder and col.role.lay.use_filters and not roles.science.done)
 assert(roles.science.deps[s.light.id] and roles.science.deps[s.laid.id])
 local refill = col.units[#col.units]
 pocket.spoilage = 0
-tick(630); assert(col.wish[egg]==2 and col.wish.spoilage==360, "food and mash released only after output")
-tick(18630); assert(refill.done and not refill.loads and not col.wish.spoilage, "optional refill must expire")
+tick(930); assert(col.wish[egg]==2 and col.wish.spoilage==360, "food and mash released only after output")
+tick(18930); assert(refill.done and not refill.loads and not col.wish.spoilage, "optional refill must expire")

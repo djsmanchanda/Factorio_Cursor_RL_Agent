@@ -904,6 +904,9 @@ function ACT.load(st, h, q)
   local x = l.rocket and st.silo or E.surface().find_entity(l.at or "roboport", {q.x, q.y})
   if l.rocket then x = x and x.valid and x.get_inventory(defines.inventory.rocket_silo_rocket) end
   if not x then q.skip = game.tick + 300; return false end
+  if l.inlet == "input" then x = x.get_inventory(defines.inventory.crafter_input)
+  elseif l.inlet == "fuel" then x = x.get_fuel_inventory() end
+  if not x then q.skip = game.tick + 300; return false end
   local most = l.commit or l.q
   if not l.rocket then most = min(most, count(h, l.n) - reserved(h, l.n)) end
   local d = put(h, x, q.l.n, most)

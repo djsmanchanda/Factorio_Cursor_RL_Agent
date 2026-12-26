@@ -2,8 +2,8 @@
 local E = require("engine")
 local B = {}
 local EGG = "pentapod-egg"
--- The river's assembler turns ten spoilage into one half-fresh nutrient.
--- Allow for fuel (500 kW for 7.5 s, 2 MJ each) and a few in transit.
+-- Handcraft the first nutrient batch. The shared belt can be empty until
+-- the pilot starts, and the breeding chamber needs food and fuel separately.
 local SACK, LIMIT = 360, 18000
 local function live(x) return x and x.valid end
 local function powered(x) return live(x) and x.energy > 0 end
@@ -49,7 +49,14 @@ local function fallback(col, s, why)
   report(col, s, "fallback", why)
   if not s.pair.placed then s.pair.bom, s.pair.extra = {}, {} end
   if not s.laid.placed then s.laid.deps[s.light.id] = true end
-  if not s.rot.placed then s.rot.bom.spoilage, s.rot.extra.spoilage, s.rot.loads[1].q = 300, 300, 300 end
+  if s.old_rot then
+    if not s.rot.placed then
+      s.rot.bom, s.rot.extra, s.rot.loads = {spoilage=300}, {spoilage=300}, {s.old_rot}
+    else
+      -- A partially filled starter must not stay in the active work list.
+      for _, load in ipairs(s.rot.loads) do load.q = 0 end
+    end
+  end
   col.breeder = nil
 end
 
@@ -70,7 +77,13 @@ function B.ready(col, u)
       if why then fallback(col, s, why); return true end
       s.start = game.tick
       s.laid.deps[s.light.id] = nil
-      s.rot.bom.spoilage, s.rot.extra.spoilage, s.rot.loads[1].q = SACK, SACK, SACK
+      s.old_rot = s.rot.loads[1]
+      local m = col.at.egg1
+      s.rot.bom, s.rot.extra = {nutrients=33}, {nutrients=33}
+      s.rot.loads = {
+        {n="nutrients", q=30, at=m.n, x=m.x, y=m.y, inlet="input"},
+        {n="nutrients", q=3, at=m.n, x=m.x, y=m.y, inlet="fuel"},
+      }
       report(col, s, "gather")
     end
     return true
@@ -103,7 +116,7 @@ function B.tend(col)
     report(col, s, "first-output")
     -- The first craft can leave only one spare. Feed a second cycle so both
     -- food and mash can be made without taking the last egg from the tray.
-    local l = s.rot.loads[1]
+    local l = s.old_rot or s.rot.loads[1]
     if available(col, EGG) < 3 then
       E.add(col, {kind = "larder", ents = {}, extra = {spoilage = SACK}, brood_until = game.tick + LIMIT,
         loads = {{n = "spoilage", q = SACK, at = l.at, x = l.x, y = l.y}}})
