@@ -235,7 +235,7 @@ local function finish(col, u)
     if e.ask then E.ask(x, e.ask) end
     if e.role == "pad" then col.pad = x end
     if e.role == "silo" then col.silo = x; x.use_transitional_requests = true end
-    if h and e.takes then h.out[#h.out + 1] = {ent = e, x = e.x, y = e.y, furnace = true} end
+    if h and e.takes then h.out[#h.out + 1] = {ent = e, x = e.x, y = e.y, furnace = true, brood = e.role == "egg1" or nil} end
     if h and e.role == "pad" then h.out[#h.out + 1] = {ent = e, x = e.x, y = e.y, store = true} end
   end
   if u.act then

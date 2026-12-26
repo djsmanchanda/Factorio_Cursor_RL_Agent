@@ -1065,10 +1065,14 @@ local function work_here(st, h, moving, px, py)
             local want_ah = not no_spec and free > 10 and h.ahead and h.ahead[i.name] and max(0, h.ahead[i.name] - mine) or 0
             local spec = not no_spec and free > 12 and spare(st, h, i.name, mine) or 0
             local top = max(lack, want_ah, spec)
-            local k = ceil(min(q.twin and max(0, i.count - 6) or i.count, top))   -- (what keeps the pair going stays in it)
+            local k = ceil(min(q.twin and max(0, i.count - 6) or q.brood and i.count - 1 or i.count, top))   -- (what keeps the pair going stays in it)
             if k > 0 and (free > 2 or mine > 0) then
               k = c.insert{name = i.name, count = k}
-              if k > 0 then inv.remove{name = i.name, count = k}; q.look = now; h.cool = now + 6; return true end
+              if k > 0 then
+                inv.remove{name = i.name, count = k}
+                if q.brood then H.brood(x, inv, i.name) end
+                q.look = now; h.cool = now + 6; return true
+              end
             end
           end
           if q.store and not q.camp then
@@ -1270,6 +1274,12 @@ function H.feed(st, b, f, has, mine, now)
   if low and (b.silo or wanted and mine >= min(f.lack, max(20, f.lack / 4))) then return 15000 end
   return low and 200 + min(3000, (now - f.dry_t) / 4) or 60
 end
+-- What a chamber makes out of its own kind: one goes back in by hand. (On the belt a single egg drifted past the arm that should have caught it, and the brood was lost.)
+function H.brood(x, out, n)
+  if x.get_inventory(defines.inventory.crafter_input).get_item_count(n) > 0 or out.get_item_count(n) == 0 then return end
+  local k = x.insert{name = n, count = 1}
+  if k > 0 then out.remove{name = n, count = k} end
+end
 function H.spot(what, x, y) return what .. ":" .. floor(x) .. ":" .. floor(y) end
 function H.in_vain(h, b, now)
   local k = H.spot(b.what, b.x, b.y)
@@ -1434,6 +1444,7 @@ local function decide(st, h, hx, hy)
     local x = (q.look or 0) <= now and alive(q)
     if x then for _, i in pairs(bag(q, x).get_contents()) do
       if q.twin then i.count = max(0, i.count - 6) end
+      if q.brood then i.count = i.count - 1 end   -- (the last egg is for the chamber itself)
       local mine = count(h, i.name)
       local lack = max((h.need[i.name] or 0) - mine - (q.camp and h.free[i.name] or 0), stranded(h, q, x, i, mine))
       seen[i.name] = (seen[i.name] or 0) + i.count
