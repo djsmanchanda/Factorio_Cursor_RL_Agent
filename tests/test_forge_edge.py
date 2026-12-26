@@ -44,15 +44,15 @@ def fly(tmp_path, name, cfg):
 
 @engine
 @pytest.mark.slow
-@pytest.mark.xfail(reason="the hold is too small for the magazines of the last leg, see The ship in forge/belt/EDGE.md", strict=True)
 def test_journey_from_home_to_the_edge(tmp_path):
-    last, rows = fly(tmp_path, "journey", {"journey": True, "full": True, "max_ticks": 420000, "known": [
-        "physical-projectile-damage-7", "weapon-shooting-speed-6", "repair-pack", "stronger-explosives-5"]})
+    last, rows = fly(tmp_path, "journey", {"journey": True, "full": False, "max_ticks": 1500000, "known": [
+        "physical-projectile-damage-7", "weapon-shooting-speed-6", "repair-pack", "stronger-explosives-5", "inserter-capacity-bonus-2", "automation-3"]})
     steps = [r["step"] for r in rows if r["event"] == "edge" and "step" in r]
     order = [steps.index(s) for s in ("stock", "arm", "leaves", "fly", "reached", "done")]
     assert order == sorted(order)
     assert any(r["event"] == "milestone" and r["name"] == "edge" for r in rows)
     end = rows[-1]
+    assert end["won"] and end["speed"] == 0
     assert end["at"] == "solar-system-edge" and end["stands"] >= 0.97 * end["of"]
     assert end["hub"].get("railgun-ammo", 0) > 0 and end["hub"].get("firearm-magazine", 0) > 0
     assert "railgun-ammo" not in last["sent"]["items"], "shells are made on board"

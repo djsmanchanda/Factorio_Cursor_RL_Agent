@@ -3,7 +3,7 @@
 -- carries two kinds of ammunition: the one nobody takes would keep the other away for ever.
 package.path = "./?.lua;" .. package.path
 local floor = math.floor
-local SIZE = {crusher = {2, 3}, ["asteroid-collector"] = {3, 3}, ["solar-panel"] = {3, 3}, ["chemical-plant"] = {3, 3}, ["assembling-machine-2"] = {3, 3}, ["electric-furnace"] = {3, 3},
+local SIZE = {crusher = {2, 3}, ["asteroid-collector"] = {3, 3}, ["solar-panel"] = {3, 3}, ["chemical-plant"] = {3, 3}, ["assembling-machine-2"] = {3, 3}, ["assembling-machine-3"] = {3, 3}, ["electric-furnace"] = {3, 3},
   ["storage-tank"] = {3, 3}, thruster = {4, 5}, ["gun-turret"] = {2, 2}, accumulator = {2, 2}, ["cargo-bay"] = {4, 4}, ["rocket-turret"] = {3, 3}, ["railgun-turret"] = {3, 5},
   ["steam-turbine"] = {3, 5}, ["nuclear-reactor"] = {5, 5}, ["heat-exchanger"] = {3, 2}}
 local function size(n, d) local s = SIZE[n] or {1, 1}; if d == 4 or d == 12 then return s[2], s[1] end return s[1], s[2] end
