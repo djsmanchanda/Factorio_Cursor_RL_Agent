@@ -20,7 +20,12 @@ def test_measured_throughput_grows_then_rejects_a_plateau(ops):
     assert b.decide(70, {"a": 5200}, True, "many", 5, h)[0] == 1
 
 
-def test_starship_pressure_limits_existing_load_and_recovers(ops, monkeypatch):
+@pytest.fixture
+def default_host(monkeypatch, ops):
+    monkeypatch.setattr(ops.fifo.balance, "starship_thermal_profile", lambda: False)
+
+
+def test_desktop_pressure_limits_existing_load_and_recovers(default_host, ops, monkeypatch):
     m = ops.manager
     m.worker.update(desktop=True, unit="test.service")
     b = m.control = ops.fifo.balance.Balance(True)
@@ -40,7 +45,7 @@ def test_starship_pressure_limits_existing_load_and_recovers(ops, monkeypatch):
     assert b.decide(44, {}, True, "single", 4, dict(h, memory_psi=4))[0] == 0
 
 
-def test_desktop_reopens_only_one_throttled_slot_after_heat(ops, monkeypatch):
+def test_desktop_reopens_only_one_throttled_slot_after_heat(default_host, ops, monkeypatch):
     m = ops.manager
     m.worker.update(desktop=True, unit="test.service")
     m.control = ops.fifo.balance.Balance(True)
@@ -61,7 +66,7 @@ def test_desktop_reopens_only_one_throttled_slot_after_heat(ops, monkeypatch):
     assert quotas[-1] > 1
 
 
-def test_desktop_thermal_recovery_respects_other_blocks(ops):
+def test_desktop_thermal_recovery_respects_other_blocks(default_host, ops):
     b = ops.fifo.balance.Balance(True)
     h = ops.fifo.balance.sample(20)
 
@@ -82,6 +87,40 @@ def test_desktop_thermal_recovery_respects_other_blocks(ops):
     assert slots(46) == 0 and slots(48) == 0
     assert slots(50, limit=0) == 0
     assert slots(52) == 1 and b.pressured
+
+
+def test_starship_requires_verified_thermal_headroom(ops, monkeypatch, tmp_path):
+    balance = ops.fifo.balance
+    sensor = tmp_path / "hwmon8"
+    sensor.mkdir()
+    (sensor / "name").write_text("coretemp")
+    (sensor / "temp1_input").write_text("95000")
+    monkeypatch.setattr(balance.socket, "gethostname", lambda: "omarchy")
+    assert not balance.starship_thermal_profile(tmp_path)
+    (sensor / "temp1_crit").write_text("100000")
+    assert balance.starship_thermal_profile(tmp_path)
+    (sensor / "temp2_input").write_text("90000")
+    (sensor / "temp2_crit").write_text("95000")
+    assert not balance.starship_thermal_profile(tmp_path)
+
+
+def test_starship_sustained_95_allows_one_but_never_bypasses_pressure(ops, monkeypatch):
+    balance = ops.fifo.balance
+    monkeypatch.setattr(balance, "starship_thermal_profile", lambda: True)
+    b = balance.Balance(True)
+    h = dict(balance.sample(20), temperature=95)
+    for now in range(0, 60, 2):
+        assert b.decide(now, {}, True, "many", 7, h)[0] == 1 and b.pressured
+    assert b.decide(60, {"a": 1}, True, "many", 7, h)[0] == 1
+    assert b.decide(62, {}, True, "many", 7, dict(h, temperature=97))[0] == 0
+    for now in (64, 66, 68):
+        assert b.decide(now, {}, True, "many", 7, h)[0] == int(now == 68)
+    assert b.decide(70, {}, True, "many", 0, h)[0] == 0
+    assert b.decide(72, {}, True, "many", 7, dict(h, cpu_psi=12))[0] == 0
+    assert b.decide(74, {}, True, "many", 7, dict(h, available_gib=5))[0] == 0
+    assert b.decide(76, {}, True, "many", 7, h)[0] == 0
+    assert b.decide(106, {}, True, "many", 7, dict(h, cpu_psi=None))[0] == 0
+    assert balance.Balance(False).decide(0, {}, True, "many", 7, h)[0] == 0
 
 
 def test_single_ticket_waits_for_exclusivity_then_releases_queue(ops):
