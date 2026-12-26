@@ -53,11 +53,13 @@ local function check(spec, joint, n, rot, mirror)
     assert((a.x-b.x)^2+(a.y-b.y)^2 <= 7.5^2)
   end
   assert(new < old and #poles < n)
+  if spec.key == "circuit" then assert(#poles == 4 * n / 5) end
+  if spec.key == "gear" then assert(#poles == math.ceil(n / 2)) end
 end
-local checked = 0
+local checked, covered = 0, {}
 for _, r in ipairs(specs) do
   if B.compact(r).group then
-    checked = checked + 1
+    checked = checked + 1; covered[r.key] = true
     for rot=0,3 do for _, flip in ipairs{false,true} do
       for _, joint in ipairs{false,{A=true,B=true}} do
         check(r,joint,#r.pattern*4,rot,flip)
@@ -66,4 +68,20 @@ for _, r in ipairs(specs) do
     end end
   end
 end
-assert(checked >= 5)
+assert(checked >= 5 and covered.circuit and covered.gear)
+
+-- With a clear choice, the nearby side wins even when the alternating preference
+-- points across two live lanes. The rejected route must leave no reservations.
+local place = get(get(get(D.plan, "settle"), "attempt"), "place_row")
+local T = require("terrain")
+T.clear = function() return true end
+T.any_ore = function() return 0 end
+for _, sd in ipairs{-1, 1} do
+  local st = {cfg = {}, occ = {}, ugb = {}}
+  local b = {F = frame(nil, 0, 0), flip = sd == -1, w = 9, len = 50, k = 3, lanes = {}, pre = "", axis_off = 0}
+  for k = 0, 2 do b.lanes[k] = {{k = k, v0 = 1, cuts = {}}} end
+  local lane = b.lanes[sd == -1 and 0 or 2][1]
+  local row = place(st, b, {key = "test", pattern = {"P"}, belts = {B = "iron-plate"}}, {take = 1, inp = {B = lane}})
+  assert(row.sd == sd and #row.runs == 3 and not next(st.ugb))
+  assert(lane.last_branch == lane.last and lane.cuts[lane.last] == sd)
+end

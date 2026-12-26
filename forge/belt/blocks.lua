@@ -109,14 +109,21 @@ B.SLOT_Q = {A = 0, B = 1, C = 7, D = 8, X = 3, Y = 4, Z = 5}
 function B.compact(spec)
   if not spec.product or spec.fluid or spec.export or spec.tail then return spec end
   local n = #spec.pattern
-  if n ~= 1 and n ~= 3 then return spec end
+  if n ~= 1 and n ~= 3 and n ~= 5 then return spec end
   for i, key in ipairs(spec.pattern) do
     local c = spec.cells[key]
-    if c.inp2 or c.out2 or c.stock or c.machine or c.feeds and i ~= 2 then return spec end
+    if c.stock or c.machine then return spec end
+    if c.feeds and (n == 5 and i % 2 == 0 or n ~= 5 and i ~= 2) then return spec end
+    -- A doubled outer input needs the two columns nearest the shared pole.
+    if c.inp2 then
+      if not c.inp[c.inp2] or c.inp2 ~= "B" and (c.inp2 ~= "A" or i == 1 or i == n) then return spec end
+      for slot in pairs(c.inp) do if slot ~= c.inp2 then return spec end end
+    end
+    if c.out2 and i == n and n > 1 then return spec end
   end
   local copy = {}
   for k, v in pairs(spec) do copy[k] = v end
-  copy.group = n == 1 and 2 or 3
+  copy.group = n == 1 and 2 or n
   return copy
 end
 local function cell_start(spec, i)
@@ -170,10 +177,13 @@ function B.row_cells(F, spec, seq, i0, i1, machine, joint)
       local s = SLOT[at]
       if not armed[at] then armed[at] = true; e[#e + 1] = F:ent(s[1], p + s[2] + (at == "D" and (last and -1 or 0) or shift), s[3], s[4]) end
     end
-    if c.inp2 then local s = SLOT[joint and joint[c.inp2] and NEAR[c.inp2] or c.inp2]; e[#e + 1] = F:ent(s[1], p + 2, s[3], s[4]) end
+    if c.inp2 then
+      local s = SLOT[joint and joint[c.inp2] and NEAR[c.inp2] or c.inp2]
+      e[#e + 1] = F:ent(s[1], p + (last and 1 or 2), s[3], s[4])
+    end
     local box = spec.chest and F:ent("passive-provider-chest", p, 7, nil, 1, 1, {bar = 6, part = spec.chest}) or c.stock and F:ent("passive-provider-chest", p, 7, nil, 1, 1, {part = c.recipe}) or nil
     if c.out then e[#e + 1] = F:ent("inserter", p + shift, 6, N, 1, 1, c.stock and {stock = {c.recipe, c.stock}, box = box} or nil) end
-    if c.out and c.out2 then e[#e + 1] = F:ent("inserter", p + 1, 6, N) end
+    if c.out and c.out2 then e[#e + 1] = F:ent("inserter", p + 1 + shift, 6, N) end
     if box then e[#e + 1] = box end
     -- hand over to the neighbours that take this part
     if c.feeds then

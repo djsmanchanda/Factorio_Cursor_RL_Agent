@@ -448,6 +448,8 @@ local function commit(st, b, tmp)
   for _, c in pairs(tmp.cuts) do
     if c.join then c.lane.joined = max(c.lane.joined or 0, c.v) end
     if c.sd ~= 0 then c.lane.cuts[c.v] = c.sd else c.lane.flank = c.lane.flank or {}; c.lane.flank[c.v] = true; c.lane.joined = max(c.lane.joined or 0, c.v) end
+    -- Only ordinary outbound cuts may become elbows. Merges and mall taps stay splitters.
+    if not c.join and c.sd ~= 0 then c.lane.last_branch = max(c.lane.last_branch or 0, c.v) end
     c.lane.last = max(c.lane.last or 0, c.v); cuts[#cuts + 1] = {c.lane, c.v}
   end
   return cuts
@@ -606,6 +608,7 @@ local function place_row(st, b, r, row)
   end
   local probe, bcache = new_tmp(), {}
   for v0 = first, b.len - B.ROW_H - 2 do
+    local best
     for _, sd in ipairs(sides) do
       local F = frame(b.F, sd == 1 and b.w + B.MARGIN or -B.MARGIN, v0, 0, sd == -1)
       if rect_ok(st, F, 0, 0, wide, B.ROW_H) then
@@ -641,19 +644,28 @@ local function place_row(st, b, r, row)
           -- (labs get the belts of a colour when that colour is made)
           local arms
           if r.key == "lab" then arms = {}; for i, w in ipairs(ports) do arms[w.slot] = flatten{acc[i]} end end
-          local cuts = commit(st, b, tmp)
-          b.deep = max(b.deep or 0, v0 + B.ROW_H + 5)
-          local x, y, w, h = F:rect(0, 0, r.key == "lab" and wide or len, B.ROW_H)
-          E.claim_rect(st, x, y, w, h)
-          adopt(b, tmp)
-          if r.fluid then for _, e in ipairs(B.fluid_belts(F, r, cells)) do if e.n == "pipe" then E.claim(st, {e}) end end end
-          local seq = {}
-          for _ = 1, row.take do for _, c in ipairs(r.pattern) do seq[#seq + 1] = c end end
-          if r.tail then seq[#seq + 1] = r.tail end
-          b.flip = sd == -1
-          return {key = b.pre .. r.key, spec = r, F = F, seq = seq, cells = cells, runs = runs, arms = arms, cuts = cuts, v0 = v0, sd = sd, row = row, pre = b.pre}
+          -- Compare complete connections at equal depth before claiming either side.
+          local cost = 0
+          for _, e in ipairs(runs) do cost = cost + (e.n == "underground-belt" and 4 or 1) end
+          if not best or cost < best.cost then
+            best = {cost = cost, tmp = tmp, sd = sd, F = F, runs = runs, arms = arms}
+          end
         end
       end
+    end
+    if best then
+      local tmp, sd, F, runs, arms = best.tmp, best.sd, best.F, best.runs, best.arms
+      local cuts = commit(st, b, tmp)
+      b.deep = max(b.deep or 0, v0 + B.ROW_H + 5)
+      local x, y, w, h = F:rect(0, 0, r.key == "lab" and wide or len, B.ROW_H)
+      E.claim_rect(st, x, y, w, h)
+      adopt(b, tmp)
+      if r.fluid then for _, e in ipairs(B.fluid_belts(F, r, cells)) do if e.n == "pipe" then E.claim(st, {e}) end end end
+      local seq = {}
+      for _ = 1, row.take do for _, c in ipairs(r.pattern) do seq[#seq + 1] = c end end
+      if r.tail then seq[#seq + 1] = r.tail end
+      b.flip = sd == -1
+      return {key = b.pre .. r.key, spec = r, F = F, seq = seq, cells = cells, runs = runs, arms = arms, cuts = cuts, v0 = v0, sd = sd, row = row, pre = b.pre}
     end
   end
 end

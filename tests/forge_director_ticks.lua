@@ -28,10 +28,10 @@ for _, m in ipairs{"terrain", "blocks", "design", "mrp", "grow", "fleet", "tiers
 -- Expose local functions only in this harness. Count report invocations without polling the whole factory.
 local file = assert(io.open("control.lua"))
 local control = assert(load(file:read("*a") .. [[
-  return study, harbour, function(fn) report = fn end, report
+  return study, harbour, function(fn) report = fn end, report, lane_to
 ]], "@control.lua"))
 file:close()
-local study, harbour, set_report, report = control()
+local study, harbour, set_report, report, lane_to = control()
 set_report(function() reports[#reports + 1] = game.tick end)
 local Config = require("config")
 local function run(t)
@@ -40,6 +40,28 @@ local function run(t)
 end
 
 local cases = {}
+function cases.lanes()
+  script.register_metatable = noop
+  local frame = require("frame")
+  local run
+  package.loaded.engine.emit = function(_, _, ents) run = ents end
+  for rot = 0, 3 do for _, sd in ipairs{-1, 1} do
+    local F = frame(nil, 0, 0, rot)
+    local st = {D = {bus = {F = F}}}
+    local l = {item = "iron-plate", k = 1, v0 = 1, cuts = {[2] = sd, [5] = sd}, last_branch = 5, last = 5, v1 = 5}
+    lane_to(st, l, 2)
+    assert(run[2].n == "splitter")
+    lane_to(st, l, 5)
+    assert(#run == 4 and run[3].n == "transport-belt" and run[4].n == "transport-belt")
+    assert(run[3].d == F:dir(sd == 1 and 4 or 12) and run[4].d == F:dir(8))
+    local x, y = F:at(4.5 + sd, 5.5)
+    assert(run[4].x == x and run[4].y == y)
+    l.drawn, l.last_branch = 5, nil
+    lane_to(st, l, 5)
+    assert(#run == 1 and run[1].n == "splitter")
+  end end
+end
+
 function cases.study()
   for name, cost in pairs{a = 100, b = 50, c = 5} do
     local proto = {level = 1, prerequisites = {}, effects = {{type = "unlock-recipe", recipe = name}},

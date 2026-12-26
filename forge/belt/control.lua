@@ -284,7 +284,12 @@ local function lane_to(st, l, v)
   local b, ents = st.D.bus, {}
   local u = 3 * l.k + 1
   for q = l.drawn or l.v0, v do
-    if l.cuts[q] then
+    if q == l.last_branch and q == l.last and q == l.v1 then
+      -- Turn within the two already reserved tiles. Neither tile extends the bus.
+      local sd = l.cuts[q]
+      ents[#ents + 1] = b.F:ent("transport-belt", u, q, sd == 1 and 4 or 12)
+      ents[#ents + 1] = b.F:ent("transport-belt", u + sd, q, 8)
+    elseif l.cuts[q] then
       local sd = l.cuts[q]
       ents[#ents + 1] = b.F:ent("splitter", sd == 1 and u or u - 1, q, 8, 2, 1)
       -- rockets take their fuel first: what lies at the end of this lane only burns the rest, and would take half of it

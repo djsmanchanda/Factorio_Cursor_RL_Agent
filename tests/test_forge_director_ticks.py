@@ -4,6 +4,6 @@ import pytest
 from tests.support.forge_ops import run_lua
 
 
-@pytest.mark.parametrize("case", ["probe", "study", "purple", "harbour", "discovery", "reports", "milestones"])
+@pytest.mark.parametrize("case", ["lanes", "probe", "study", "purple", "harbour", "discovery", "reports", "milestones"])
 def test_director_ticks(case):
     run_lua("forge_director_ticks.lua", case, timeout=15)

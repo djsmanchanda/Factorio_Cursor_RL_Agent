@@ -149,11 +149,12 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
 
 1. Rates run backwards from the science target to every lane and row.
 2. A clear site for the bus is picked near the ore. On Nauvis, the survey counts trees in four-tile squares.
-   Bus, mall and block sites pay a clearing cost, so a forest remains usable when there is no better ground. Rows are placed down both sides. Inputs branch off through splitters and
-   cross other lanes underground.
-3. Independent solid assemblers share a central pole per pair. Three-machine patterns with a central feeder
-   put the direct inserters beside the two poles. Consecutive groups abut, with the outer arms shifted inward for wooden pole reach.
-   Labs, fluid rows, exports and rows needing extra arms retain their original spacing. Set `compact_rows` to false for comparison.
+   Bus, mall and block sites pay a clearing cost, so a forest remains usable when there is no better ground. At the first depth where a row fits, compare both allowed sides.
+   Count one per surface belt and four per underground endpoint across all connections. Keep the preferred side on ties.
+   A final outbound branch turns within the splitter footprint. Through branches, merges and mall taps keep splitters.
+3. Independent solid assemblers share a central pole per pair. Three- and five-machine groups put direct inserters beside
+   the poles between machines. A bank of three cable and two circuit assemblers uses four poles and keeps both transfer arms at each handoff. Consecutive groups abut, with the outer arms shifted inward for wooden pole reach.
+   Labs, fluid rows, exports and incompatible arm patterns retain their original spacing. Set `compact_rows` to false for comparison.
 4. Every ore line gets a straight strip of drills with a clear way out of the patch, a furnace column, and a run to its lane.
    Furnace columns grow from the ore end, so each chunk of four works as soon as it stands.
 5. Water and crude pipes go in before the long belts. Runs are searched twice: once quickly, then for the fewest bends in the
