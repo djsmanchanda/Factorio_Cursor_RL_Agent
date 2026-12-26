@@ -367,3 +367,8 @@ Lifecycle: nothing.
 - Factorio 2.1.28 scratch runs `merge-1c5e-1226` and `mergecheck-1c5e-1226` finished 7/7 with 360,006 continuous samples. All five reference maps delivered metallurgic science to labs (four by 2.4M ticks, plain-1716983420 at 2,569,200). Four reached Gleba, one delivered agricultural science, none reached Fulgora. Both resupply pickups succeeded. Extra plain-1 reproduced 18 disconnected poles. Export-first reached Gleba sooner on rich-1 but delayed metallurgic science at labs by 360,600 ticks.
 - Both rich-1 runs stopped advancing at Fulgora freight. The default replay matched all 42,501 samples through 2.55M. In 412/412 eligible first freight checks from 2,303,400 the absent liner's standing order reserved enough iron to prevent loading. Test releasing that reservation during staffed loading. Four reference maps produced fuel cells. Rich-3051748211 had no uranium in either search window.
 - Lua syntax, all 12 standalone suites and 42 non-slow Forge tests passed. Fast gate 939 passed, one skipped. Lifecycle: validation only, no save changes. Use new scratch worlds for the merged uranium handoff.
+
+## 2026-12-26 05:50 IST: Forge edge ship, first flights
+
+- With `edge` on, the Aquilo ship is refitted at home, makes shells and rockets on board, takes railguns over Aquilo and flies to the solar system edge. In fixture games it arrived with stores topped up on the way (98,340 ticks, no hit). On its own stores it was lost at about 95%: the magazines ran out. It now waits at Aquilo instead of leaving short. Chain, flights and gaps: `forge/belt/EDGE.md`.
+- Lifecycle: `edge` is off by default; needs new worlds and a mod update. No game from tick 0 has come near it.

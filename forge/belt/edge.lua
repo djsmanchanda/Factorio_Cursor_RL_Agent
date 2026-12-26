@@ -22,21 +22,27 @@ local function pair(put, x, from, y, k)
   put("inserter", x - 1, y, EA, 1, 1, {filter = M.SHELL}); put(M.GUN, x - 4, y - 2, N, 3, 5)
   put("inserter", x + 1, y, W, 1, 1, {filter = M.SHELL}); put(M.GUN, x + 2, y - 2, N, 3, 5)
 end
--- Adds the railguns to the hull `ents`. Shells share the belt of the rockets on the port side, a lane each: rockets come in from the right, so shells
+-- Each bay is twenty slots more and has to touch the hub or another bay (its middle on even coordinates, see ship.lua).
+M.BAYS = {{6, 0}, {10, 0}, {14, 0}, {14, 4}, {14, 8}, {14, 12}}
+-- Adds railguns and hold to the hull `ents`. The flight takes more shells and magazines than the hub has room for, so on the starboard side bays and a second machine for ammunition stand where
+-- the furnaces made magazines from ore, a fifth of what the guns use. Shells share the belt of the rockets on the port side, a lane each: rockets come in from the right, so shells
 -- have to come from the left, and only a belt that also runs straight on keeps the lanes apart.
 function M.arm(ents)
-  local F, at = frame(nil, 0, 0, 0), {}
+  local F, top = frame(nil, 0, 0, 0), 1e9
   local function put(n, x, y, d, w, h, extra) ents[#ents + 1] = F:ent(n, x, y, d, w, h, extra) end
-  local top = 1e9
+  -- what goes: the ore line, the two guns beside the hub and the last one of the wing. The machine and the arm that takes magazines from it stay.
+  local gone = {{9, 1, 16, 13}, {8, 1, 9, 5}, {4, 1, 8, 2}, {4, -3, 7, 1}, {7, -2, 11, 1}}
   for i = #ents, 1, -1 do
     local e = ents[i]
-    if e.x == 4.5 and e.y == -0.5 or e.n == "gun-turret" and e.x == 6 and e.y == 0 then table.remove(ents, i)
-    elseif e.n == "transport-belt" and e.x == -13.5 and e.y < top then top = e.y end
+    if e.n == "transport-belt" and e.x == -13.5 and e.y < top then top = e.y end
+    for _, q in ipairs(gone) do if e.x >= q[1] and e.y >= q[2] and e.x < q[3] and e.y < q[4] then table.remove(ents, i); break end end
   end
-  put("fast-inserter", 4, -1, W, 1, 1, {filter = M.SHELL, stream = "right"})
-  put("transport-belt", 5, -1, EA)
-  put("fast-underground-belt", 6, -1, EA, 1, 1, {io = "input"}); put("fast-underground-belt", 11, -1, EA, 1, 1, {io = "output"})
-  pair(put, 12, -1, -12, "right")
+  put("fast-inserter", 4, 2, W, 1, 1, {filter = "iron-plate", gate = "iron-plate", above = 0})
+  for _, q in ipairs(M.BAYS) do put("cargo-bay", q[1] - 2, q[2] - 2, N, 4, 4) end
+  put("fast-inserter", 4, -3, W, 1, 1, {filter = M.SHELL, stream = "right"})
+  put("transport-belt", 5, -3, EA)
+  put("fast-underground-belt", 6, -3, EA, 1, 1, {io = "input"}); put("fast-underground-belt", 11, -3, EA, 1, 1, {io = "output"})
+  pair(put, 12, -3, -12, "right")
   put("fast-inserter", -5, 0, EA, 1, 1, {filter = M.SHELL, stream = "left"})
   put("transport-belt", -6, 0, W)
   put("fast-underground-belt", -7, 0, W, 1, 1, {io = "input"}); put("fast-underground-belt", -14, 0, W, 1, 1, {io = "output"})
@@ -44,14 +50,21 @@ function M.arm(ents)
   put("transport-belt", -14, -1, N); put("transport-belt", -14, -2, N)
   pair(put, -14, math.floor(top) - 1, math.floor(top) - 4, "left")
   -- every shot takes ten megajoules out of the net at once
-  for y = -8, -2, 2 do put("accumulator", 13, y, N, 2, 2) end
+  for x = 13, 15, 2 do for y = -9, -5, 2 do put("accumulator", x, y, N, 2, 2) end end
   return ents
 end
 function M.plan()
   local ents, why = Polar.plan(true)
   if not ents then return nil, why end
   M.arm(ents)
-  return ents, S.solid(Ship.deck(ents))
+  local tiles = Ship.deck(ents)
+  -- what runs underground needs deck above it: under empty space the two ends do not find each other, and nothing says so
+  for _, a in ipairs(ents) do if a.io == "input" then for _, b in ipairs(ents) do
+    if b.io == "output" and b.n == a.n and b.d == a.d and b.y == a.y then
+      for x = math.floor(math.min(a.x, b.x)) + 1, math.floor(math.max(a.x, b.x)) - 1 do local y = math.floor(a.y); if x < -5 or x > 4 then tiles[x .. "," .. y] = {x, y} end end
+    end
+  end end end
+  return ents, S.solid(tiles)
 end
 
 -- Settings that no blueprint carries: what the railguns shoot at, and arms that stop while enough shells are under way.
@@ -79,8 +92,11 @@ function M.tend(p, ents)
   end
   return open, roles
 end
-M.stores = {[M.SHELL] = 60, rocket = 400, [Ship.AMMO] = 1000, ["uranium-fuel-cell"] = 12, ["repair-pack"] = 50}
--- It may leave when it is whole, every gun is loaded, nine tenths of its stores are aboard and the reactor runs with cells for the way.
+M.stores = {[M.SHELL] = 800, rocket = 1300, [Ship.AMMO] = 5600, ["uranium-fuel-cell"] = 18, ["repair-pack"] = 50}
+-- The way to Aquilo and the wait there take about 400 rockets and 1,000 magazines of it. This much the last leg uses, with a tenth over: with less it stays.
+-- Measured in flight; more magazines than the hold takes besides the rest, so for now it does not leave (EDGE.md, "The ship").
+M.need = {[M.SHELL] = 760, rocket = 800, [Ship.AMMO] = 5200, ["uranium-fuel-cell"] = 5, ["repair-pack"] = 20}
+-- It may leave when it is whole, every gun is loaded, what the last leg uses is aboard and the reactor runs with cells for the way.
 function M.ready(p, ents, roles)
   local hub = p.hub.get_inventory(defines.inventory.hub_main)
   for _, e in ipairs(ents) do
@@ -88,7 +104,7 @@ function M.ready(p, ents, roles)
     local shot = e.n == M.GUN and M.SHELL or e.n == "rocket-turret" and "rocket" or e.n == "gun-turret" and Ship.AMMO
     if shot and e.e.get_inventory(defines.inventory.turret_ammo).get_item_count(shot) < 5 then return false, "load " .. e.n end
   end
-  for n, q in pairs(M.stores) do if hub.get_item_count(n) < 0.9 * q then return false, n end end
+  for n, q in pairs(M.need) do if hub.get_item_count(n) < q then return false, n end end
   if Ship.reach(p) < Ship.REACH then return false, "fuel" end
   if roles.boiler.temperature < 500 or roles.turbine0.get_fluid_count("steam") <= 0 or roles.water.get_fluid_count("water") < 150 or roles.reactor.burner.remaining_burning_fuel <= 0 then return false, "steam" end
   return true
@@ -97,12 +113,17 @@ end
 ---------------------------------------------------------------- ammunition made on board
 -- A rocket lifts five finished shells or 25 rockets, but what fifty shells or 250 rockets are made of. The machine beside the hub that makes magazines from plates makes
 -- them too, one kind after the other, whichever the hold is shortest of.
-local function maker(ents)
-  local m
-  for _, e in ipairs(ents) do if e.recipe == Ship.AMMO and (not m or e.x < m.x) then m = e end end
-  local feed, out
-  for _, e in ipairs(ents) do if m and math.abs(e.x - m.x) <= 1 and e.y == m.y - 2 then if e.above then feed = e else out = e end end end
-  return m, feed, out
+local function makers(ents)
+  local list = {}
+  for _, m in ipairs(ents) do if m.recipe == Ship.AMMO then
+    local feed, out
+    for _, e in ipairs(ents) do
+      local dx, dy = math.abs(e.x - m.x), math.abs(e.y - m.y)
+      if e.n:find("inserter") and dx <= 2 and dy <= 2 and dx + dy < 4 and e.gate then if e.above then feed = e else out = e end end
+    end
+    if feed and out then list[#list + 1] = {m, feed, out} end
+  end end
+  return list
 end
 function M.recipe(item)
   local r = prototypes.recipe[item]
@@ -125,11 +146,9 @@ function M.materials(want, holds)
   end
   return list
 end
--- Sets the machine to what is lacking most. Returns what it works on, or nil when all of it lies there and it is back at its magazines.
-function M.brew(p, ents, want)
-  local m, feed, out = maker(ents)
-  if not (m and feed and out and m.e and m.e.valid and feed.e and feed.e.valid and out.e and out.e.valid) then return end
-  local hub = p.hub.get_inventory(defines.inventory.hub_main)
+local function up(e) return e.e and e.e.valid end
+local function brew(hub, m, feed, out, want)
+  if not (up(m) and up(feed) and up(out)) then return end
   local x, now, to, least = m.e, m.e.get_recipe(), nil, 1
   now = now and now.name
   for _, n in ipairs(M.made) do
@@ -153,6 +172,12 @@ function M.brew(p, ents, want)
     for _, arm in ipairs{feed, out} do arm.e.get_or_create_control_behavior().circuit_enable_disable = to == nil end
     E.log{event = "edge", step = "makes", item = goal}
   end
+  return to
+end
+-- Sets every machine beside the hub to what is lacking most. Returns what one of them works on, or nil when all of it lies there and they are back at their magazines.
+function M.brew(p, ents, want)
+  local hub, to = p.hub.get_inventory(defines.inventory.hub_main), nil
+  for _, q in ipairs(makers(ents)) do to = brew(hub, q[1], q[2], q[3], want) or to end
   return to
 end
 
@@ -186,34 +211,47 @@ end
 -- `X` lends what an expedition has: where the ship is, `fly`, `orders` for the hub, and what it `holds`. Returns true as long as the ship is taken.
 local step = {}
 local function lack(st, X, want) local l; for n, q in pairs(want) do local k = q - X.holds(st, n); if k > 0 then l = l or {}; l[n] = q end end return l end
-function step.stock(st, X, o)
+local function at_home(st, X)
   local home = storage.world or "nauvis"
-  if X.where(st) ~= home then if X.where(st) and st.ship.to ~= home then X.fly(st, home) end return end
-  if not o.kit then
-    o.kit = M.kit(st.ship)
-    o.guns, o.kit[M.GUN] = o.kit[M.GUN], nil
-  end
-  local want = {}
-  for n, q in pairs(o.kit) do want[n] = q end
-  for n, q in pairs(M.stores) do want[n] = (want[n] or 0) + q end
-  local busy = M.brew(st.ship.p, st.ship.ents, M.stores)
-  local list = lack(st, X, M.materials(want, function(n) return X.holds(st, n) end)) or (busy or lack(st, X, M.stores)) and {}
-  if list then if game.tick >= (o.ask or 0) then o.ask = game.tick + 3600; X.orders(st, st.ship, list, home) end return end
-  X.orders(st, st.ship, {}, home)
+  if X.where(st) == home then return true end
+  if X.where(st) and st.ship.to ~= home then X.fly(st, home) end
+end
+local function order(st, X, o, list, from) if game.tick >= (o.ask or 0) then o.ask = game.tick + 3600; X.orders(st, st.ship, list, from) end end
+-- The parts first, and the refit over home: only then is there room for the stores.
+function step.kit(st, X, o)
+  if not at_home(st, X) then return end
+  if not o.kit then o.kit = M.kit(st.ship); o.kit[M.GUN] = nil end
+  local list = lack(st, X, o.kit)
+  if list then return order(st, X, o, list, storage.world or "nauvis") end
+  if not M.refit(st.ship) then return end
+  st.ship.p.hub.request_missing_construction_materials = false
+  o.ask = nil
+  return "stock"
+end
+function step.stock(st, X, o)
+  local s, home = st.ship, storage.world or "nauvis"
+  S.lay(s.p, s.ents, s.tiles)
+  local open = M.tend(s.p, s.ents)
+  local miss = S.missing(s.p)
+  local guns = miss[M.GUN] or 0
+  miss[M.GUN] = nil
+  if next(miss) then return order(st, X, o, miss, home) end
+  if open > guns then return end
+  local busy = M.brew(s.p, s.ents, M.stores)
+  local list = lack(st, X, M.materials(M.stores, function(n) return X.holds(st, n) end)) or (busy or lack(st, X, M.stores)) and {}
+  if list then return order(st, X, o, list, home) end
+  X.orders(st, s, {}, home)
+  o.ask = nil
   X.fly(st, "aquilo")
   return "arm"
 end
 function step.arm(st, X, o)
   local s = st.ship
+  local open, roles = M.tend(s.p, s.ents)
+  M.brew(s.p, s.ents, M.stores)
+  if game.tick % 300 < 60 then S.lay(s.p, s.ents, s.tiles) end
   if X.where(st) ~= "aquilo" then return end
   s.to = nil
-  if not s.edge then
-    if not M.refit(s) then return end
-    s.p.hub.request_missing_construction_materials = false
-    E.log{event = "edge", step = "refit"}
-  end
-  S.lay(s.p, s.ents, s.tiles)
-  local _, roles = M.tend(s.p, s.ents)
   local ok, why = M.ready(s.p, s.ents, roles)
   o.why = why
   if ok then
@@ -224,11 +262,12 @@ function step.arm(st, X, o)
     return "fly"
   end
   local miss = S.missing(s.p)
-  if next(miss) and game.tick >= (o.ask or 0) then o.ask = game.tick + 3600; X.orders(st, s, miss, "aquilo") end
+  if next(miss) then order(st, X, o, miss, "aquilo") end
 end
 function step.fly(st, X, o)
   local s = st.ship
   M.tend(s.p, s.ents)
+  M.brew(s.p, s.ents, M.stores)
   if game.tick % 300 < 60 then S.lay(s.p, s.ents, s.tiles) end
   if X.where(st) ~= M.PLACE then return end
   s.to = nil
@@ -243,7 +282,7 @@ function M.tick(st, X)
   if not st.edge then
     for _, t in ipairs(st.trips or {}) do if t.step ~= "run" then return false end end
     if not X.where(st) or st.ship.to then return false end
-    st.edge = {step = "stock"}
+    st.edge = {step = "kit"}
   end
   local o = st.edge
   local f = step[o.step]

@@ -72,6 +72,18 @@ local function killed(st)
   for n, q in pairs(E.force().get_kill_count_statistics(st.p.surface).input_counts) do if n:find("asteroid") then out[n] = q end end
   return out
 end
+-- Where shells lie and what the arms that handle them are at.
+local function shells(st)
+  local out, names = {}, {}
+  for k, v in pairs(defines.entity_status) do names[v] = k end
+  for _, e in ipairs(st.ents) do local x = e.e
+    if x and x.valid and x.type:find("belt") then
+      if x.type == "underground-belt" then out[#out + 1] = {e.x, e.y, x.belt_to_ground_type, x.direction, e.d, (x.underground_belt_neighbour or {position = "alone"}).position} end
+      for i = 1, 2 do local n = x.get_transport_line(i).get_item_count(M.SHELL); if n > 0 then out[#out + 1] = {e.x, e.y, i, n} end end
+    elseif x and x.valid and e.filter == M.SHELL then out[#out + 1] = {e.x, e.y, names[x.status], x.held_stack.valid_for_read and x.held_stack.count or 0, x.drop_target and x.drop_target.name, x.pickup_target and x.pickup_target.name} end
+  end
+  E.log{event = "shells", at = out}
+end
 local function state(st, event)
   local p, shots, charge, left = st.p, {}, 0, 0
   for _, e in ipairs(st.ents) do local x = e.e
@@ -121,9 +133,29 @@ script.on_event(defines.events.on_tick, function()
     end
     M.tick(st, X)
     ground(st)
+    local leg = st.edge and st.edge.step
+    if leg ~= st.leg then st.leg, st.used = leg, {}; state(st, "leg " .. tostring(leg)) end
+    -- (`full`: no waiting until the ship has made its ammunition)
+    if cfg.full and leg == "stock" and st.ship.edge and not st.filled then
+      local miss = S.missing(p)
+      miss[M.GUN] = nil
+      if not next(miss) and #p.hub.get_inventory(HUB) > 150 then
+        st.filled = true
+        for n, q in pairs(M.stores) do
+          local k = q - X.holds(st, n)
+          if k > 0 then local got = p.hub.insert{name = n, count = k}; if got < k then E.log{event = "full", name = n, took = got, of = k} end end
+        end
+      end
+    end
+    if cfg.inf and (leg == "arm" or leg == "fly") then for n, q in pairs(M.stores) do
+      local k = q - X.holds(st, n)
+      if k > 0 then k = p.hub.insert{name = n, count = k}; st.used[n] = (st.used[n] or 0) + k end
+    end end
     st.ents = st.ship.ents
     st.roles = select(2, (st.ship.edge and M or Polar).tend(p, st.ents))
     st.wait = st.edge and st.edge.why
+    if st.ship.edge and not st.seen and t > (st.armed or t) + 6000 then st.seen = true; shells(st) end
+    if st.ship.edge and not st.armed then st.armed = t end
     if t % 3000 == 0 then state(st, "way") end
     if st.miles then E.log{event = "sent", items = storage.sent}; state(st, "edge"); script.finish_test(true); return end
     if t + 60 > cfg.max_ticks then state(st, "late"); script.finish_test(false) end
@@ -145,6 +177,7 @@ script.on_event(defines.events.on_tick, function()
       E.log{event = "weights", kg = w, slots = #inv}
     end
   elseif not st.gone then
+    S.lay(p, st.ents, st.tiles)
     local ok, why = M.ready(p, st.ents, r)
     st.wait = why
     if ok then

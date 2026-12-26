@@ -365,6 +365,9 @@ what only that ground can make; the pad also hands the parts for the next rocket
 
 [Aquilo](AQUILO.md) adds a uranium mine, a freighter refit with rocket turrets and optional solar comparison, and a heated cryogenic colony. Include it after the inner planets.
 
+[The solar system edge](EDGE.md) is where the game is won. With `edge = true` the labs study on to it after Aquilo, and the ship that went there gets railguns for the last journey
+([edge.lua](edge.lua)). The document lists what is still missing.
+
 **Into the labs.** Metallurgic packs share the belt of the white ones, agricultural packs join the belt of the military or utility ones. Each kind keeps a lane to
 itself, so one that no technology asks for cannot hold up the other. Research that has waited three minutes for a pack from another planet steps aside for ten.
 
@@ -549,6 +552,7 @@ which takes about four minutes.
 | `tests/test_forge_scratch.py` | a new game starts with the game's own items and gets to drills, assemblers and steam power by hand |
 | `tests/test_forge_refill.py` | mines whose ore runs out are replaced before the line dries up |
 | `tests/test_forge_planets.py` | both colonies make their packs and ready a rocket; both buses fit two maps nobody tuned them for |
+| `tests/test_forge_edge.py` | the edge ship's deck, belts and cones, its research, and the journey from home by Aquilo to the edge |
 
 Whatever goes into `storage` must be plain data: frames keep their methods in a registered metatable for that reason.
 
