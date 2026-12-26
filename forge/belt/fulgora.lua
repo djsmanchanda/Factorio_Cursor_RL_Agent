@@ -2,6 +2,7 @@
 local C = require("colony")
 local D = require("design")
 local E = require("engine")
+local K = require("tech")
 local R = require("router")
 local T = require("terrain")
 local frame = require("frame")
@@ -472,8 +473,24 @@ local function refill(col)
   E.log{event = "scrap_refill", why = "no local strip"}
 end
 
+-- Productivity modules where they give most for the current they draw: the plant that makes the solution, the one that casts it into plates and the one that makes the packs. A pack takes 103
+-- scrap instead of 128. (With them in all six machines the colony used twice as much, and stood dark for a fifth of the time between the storms.) Asked for once there is a rocket in the
+-- making, so that neither the first cargo nor the engineer waits for them, and put in by robots.
+F.YIELD = {["holmium-solution"] = true, [PLATE] = true, [PACK] = true}
+local function modules(col)
+  if col.yield or K.locked("productivity-module") or not (col.silo and col.silo.valid and col.silo.rocket_parts > 0) then return end
+  local list = {}
+  for _, e in ipairs(col.process) do if F.YIELD[e.process] then
+    if not (e.e and e.e.valid) then return end
+    list[#list + 1] = e
+  end end
+  col.yield = true
+  E.modules(col, "yield", list, "productivity-module")
+end
+
 function F.tend(col)
   refill(col)
+  modules(col)
   if col.clear and col.units[col.root].done then
     for _, e in pairs(col.clear) do if e.valid then e.order_deconstruction(E.force()) end end
     col.clear = nil

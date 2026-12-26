@@ -105,4 +105,22 @@ assert(not C.needs_room(pad, {drill = 8, brick = 100}) and C.needs_room(pad, {dr
 -- Before the first robots fly, nothing is thrown out: the roboports themselves would be lost in the pad's trash.
 local function net(bots, chests) return {valid = true, all_logistic_robots = bots, storages = chests} end
 assert(not C.can_clear(nil) and not C.can_clear(net(0, {1})) and not C.can_clear(net(5, {})) and C.can_clear(net(5, {1})))
+-- Modules are asked for once, when a rocket is in the making and all three machines stand.
+do
+  local E, asked = package.loaded.engine, nil
+  E.modules = function(_, _, list, item) asked = {n = #list, item = item} end
+  E.force = function() return {technologies = {recycling = {researched = true}}, recipes = setmetatable({}, {__index = function() return {enabled = true} end})} end
+  local lock = true
+  package.loaded.tech.locked = function() return lock end
+  local function m(p, there) return {process = p, e = there and {valid = true, get_recipe = function() return p end} or nil} end
+  local col = {role = {}, sinks = 0, silo = {valid = true, rocket_parts = 1},
+    process = {m("holmium-solution", true), m("holmium-plate", true), m("electromagnetic-science-pack"), m("electrolyte", true)}}
+  local function tend() asked = nil; F.tend(col); return asked end
+  assert(not tend(), "nobody knows them yet"); lock = false
+  assert(not tend(), "the plant for packs does not stand yet")
+  col.process[3] = m("electromagnetic-science-pack", true); col.silo.rocket_parts = 0
+  assert(not tend(), "the rocket comes first"); col.silo.rocket_parts = 1
+  local q = tend(); assert(q and q.n == 3 and q.item == "productivity-module")
+  assert(not tend(), "once")
+end
 print("ok")
