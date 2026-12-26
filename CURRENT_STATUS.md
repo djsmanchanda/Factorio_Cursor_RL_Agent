@@ -370,3 +370,6 @@ Lifecycle: nothing.
 
 ## 2026-12-26 05:58 IST — Forge resumes pre-cargo saves
 Rebuild the cached materials forecast if a save predates the cargo field. The unmodified rich control crashed at ahead.lua:131 on the 1.2M save. The regression test reproduced it, the fast gate passed (939 passed, one skipped), and dry26brichctrl-1 advanced past 1.21M. Update the mod on older saves, no new world required.
+
+## 2026-12-26 06:54 IST — Keep intermediate research from repeating
+Only the final goal repeats, including after a reload while an older game is studying another level. The Aquilo check and fast gate passed (939 passed, one skipped). From lnseedrich1 at 2.15M after damage 7 finished, the control selected more damage levels. late26-goals-rich instead began advanced asteroid processing by 3,075,540. First electromagnetic packs reached labs at 2,976,600 vs 3,203,400, agricultural packs later at 2,517,600 vs 2,228,400. One replay pair, no general speed claim. Update the mod on existing games.
