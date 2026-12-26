@@ -1,6 +1,8 @@
 <!-- Path: forge/README.md | Purpose: What Forge is, how to run it, how it plans, and what has been measured. -->
 # Forge
 
+Start new work from `codex/forge-session-1226`. The [shared base and evidence](BASELINE.md) identify the merged fixes, the frozen comparison build and the experiments still on separate branches.
+
 Forge is a Factorio 2.1.28 mod that builds a factory by itself. The goal is to reach space and other planets in as
 little game time as possible. All planning runs **inside the game**. There is no Python
 controller, server, RCON or port. One world is one single-threaded process.
