@@ -60,7 +60,7 @@ local function river(F)
   for x = -8, 5 do put(L, "transport-belt", x, 6, EA) end
   for x = 6, -2, -1 do put(L, "transport-belt", x, -6, W) end           -- bioflux back to the head, for nutrients
   for x = 8, 15 do put(L, "transport-belt", x, -6, EA) end              -- and on to science
-  local function chamber(key, x, y, d, recipe) o.C[key] = F:ent("biochamber", x, y, d, 3, 3, {recipe = recipe, role = key, takes = key == "food" or nil}) end
+  local function chamber(key, x, y, d, recipe) o.C[key] = F:ent("biochamber", x, y, d, 3, 3, {recipe = recipe, role = key, takes = key == "food" or key == "egg1" or nil}) end
   -- a spoonful of nutrients from spoilage, all the time: whatever happens, the river can start again
   put(S, "assembling-machine-2", -7, -4, N, 3, 3, {recipe = "nutrients-from-spoilage"}); put(S, "inserter", -6, -1, N); put(S, "inserter", -6, -5, N, 1, 1, {filter = "spoilage"})
   put(S, "requester-chest", -6, -6, nil, 1, 1, {role = "rot", ask = {spoilage = 100}})
@@ -86,7 +86,7 @@ local function river(F)
   for _, x in ipairs{6, 8} do put(S, "inserter", x, -5, SO, 1, 1, {filter = "bioflux"}) end
   put(S, "inserter", 5, -3, EA, 1, 1, {filter = "spoilage"}); put(S, "passive-provider-chest", 4, -3, nil, 1, 1)
   -- eggs: each chamber takes one back for two and a half; what science leaves is burnt
-  chamber("egg1", 9, 2, SO, "pentapod-egg"); put(S, "inserter", 9, 1, SO); put(S, "inserter", 10, 1, N, 1, 1, {filter = "pentapod-egg"}); put(S, "fast-inserter", 11, 1, N, 1, 1, EAT)
+  chamber("egg1", 9, 2, SO, "pentapod-egg"); put(S, "inserter", 9, 1, SO, 1, 1, {role = "lay"}); put(S, "inserter", 10, 1, N, 1, 1, {filter = "pentapod-egg"}); put(S, "fast-inserter", 11, 1, N, 1, 1, EAT)
   chamber("egg2", 13, 2, SO, "pentapod-egg"); put(S, "inserter", 13, 1, SO); put(S, "inserter", 14, 1, N, 1, 1, {filter = "pentapod-egg"}); put(S, "fast-inserter", 15, 1, N, 1, 1, EAT)
   chamber("science", 15, -4, N, G.PACK)
   put(S, "inserter", 15, -1, N, 1, 1, {filter = "spoilage"}); put(S, "inserter", 16, -1, SO, 1, 1, {filter = "pentapod-egg"}); put(S, "inserter", 17, -1, SO, 1, 1, EAT); put(S, "inserter", 15, -5, N, 1, 1, {filter = "bioflux"})
@@ -152,8 +152,9 @@ function G.light(col, fruit)
   l[2] = {n = "jellynut", q = fruit, at = a.hamper2.n, x = a.hamper2.x, y = a.hamper2.y}
   for k, q in pairs{food = 7, mash = 7} do l[#l + 1] = {n = "nutrients", q = q, at = a[k].n, x = a[k].x, y = a[k].y} end
   table.sort(l, function(p, q) if p.n ~= q.n then return p.n > q.n end return p.x * 4096 + p.y < q.x * 4096 + q.y end)
-  for id, k in pairs(col.up) do if not k:find("egg") and k ~= "science" then deps[id] = true end end
-  E.add(col, {kind = "light", ents = {}, extra = {yumako = fruit, jellynut = fruit, nutrients = 14}, loads = l, deps = deps})
+  -- (these two keep each other going on yumako alone; the others may come later)
+  for id, k in pairs(col.up) do if k == "food" or k == "mash" then deps[id] = true end end
+  return E.add(col, {kind = "light", ents = {}, extra = {yumako = fruit, jellynut = fruit, nutrients = 14}, loads = l, deps = deps})
 end
 -- The engineer looks after the garden: fruit from the wild while its own trees are few, nuts for boilers that went out, a cold river lit again, an egg
 -- for a chamber that has lost its own.
@@ -202,9 +203,25 @@ local function drain_branches(col)
   end end
 end
 
+-- Does the first egg chamber lay, or has it an egg to begin with? Then nobody goes to a nest. (It waits for nutrients at first, and between two eggs it is empty for a moment;
+-- one engineer went for more meanwhile and was killed.)
+function G.lays(col)
+  local m = col.role.egg1
+  if not (m and m.valid) then col.lay_t = nil
+  elseif m.is_crafting() or m.get_output_inventory().get_item_count("pentapod-egg") > 0 or m.get_inventory(defines.inventory.crafter_input).get_item_count("pentapod-egg") > 0 then col.lay_t = game.tick end
+  col.breeds = col.lay_t and game.tick - col.lay_t < 3600 or nil
+  -- While other chambers wait for an egg its arm lays none on the river, or they are gone before the engineer comes: one chamber laid two hundred and sixty and not one became a
+  -- chamber. The engineer puts one back into it when it takes the others (`brood`, hand.lua).
+  local arm = col.role.lay
+  if not (arm and arm.valid) then return end
+  local wait = false
+  if col.breeds and col.hand and not col.hand.away then for _, id in ipairs(col.queue) do wait = wait or col.units[id].late or false end end
+  arm.use_filters = wait   -- (with a filter and nothing on it, it takes nothing)
+end
 function G.tend(col)
+  G.lays(col)
   if game.tick % 3600 < col.cfg.plan_every then drain_branches(col) end
-  for _, l in ipairs{col.queue, col.active} do for _, id in ipairs(l) do local k = col.units[id].kind; if k == "light" or k == "feed" or k == "chamber" then col.cold_t = nil; return end end end
+  for _, l in ipairs{col.queue, col.active} do for _, id in ipairs(l) do local u = col.units[id]; if u.kind == "light" or u.kind == "feed" or u.kind == "chamber" and not u.late then col.cold_t = nil; return end end end
   local out = {}
   -- enough seeds in the chest: the rest goes down the river and is burnt, before the chamber chokes on it
   for i = 1, 2 do
@@ -384,19 +401,26 @@ function G.draw(col, a, b)
   end
   for _, t in ipairs(o.towers) do E.add(col, {kind = "river", ents = {t}, frame = "p0"}) end
   col.at, col.up = {}, {}
-  for _, k in ipairs{"food", "mash", "jelly", "flux", "rich", "egg1", "egg2", "science"} do
+  -- Every chamber is made with an egg. Three of them can do without the others, and the third one lays: four eggs from nests are enough, and the rest are our own. (Ten were asked for:
+  -- one colony laid two hundred and forty while its last chamber waited forty thousand ticks for one from a nest, another found no more nests and never delivered a pack.)
+  local late = {}
+  for i, k in ipairs{"food", "mash", "egg1", "jelly", "flux", "rich", "egg2", "science"} do
     local c = o.C[k]
     col.at[k] = {n = c.n, x = c.x, y = c.y}
-    col.up[E.add(col, {kind = "chamber", ents = {c}, frame = "p0", deps = {[first.id] = true}}).id] = k
+    local u = E.add(col, {kind = "chamber", ents = {c}, frame = "p0", deps = {[first.id] = true}, late = i > 3 or nil})
+    if u.late then late[#late + 1] = u end
+    col.up[u.id] = k
   end
   for _, e in ipairs(o.small) do if e.role and e.role:find("^hamper") then col.at[e.role] = {n = e.n, x = e.x, y = e.y} end end
   -- the rest of the sack goes where the spoonful is made
   local rot; for _, e in ipairs(o.small) do if e.role == "rot" then rot = e end end
   if rot then E.add(col, {kind = "larder", ents = {}, extra = {spoilage = 300}, loads = {{n = "spoilage", q = 300, at = rot.n, x = rot.x, y = rot.y}}, deps = {[first.id] = true}}) end
-  G.light(col, 250)
-  local eggs = {}
-  for id, k in pairs(col.up) do eggs[id] = k:find("^egg") and true or nil end
-  E.add(col, {kind = "feed", ents = {}, extra = {["pentapod-egg"] = 2}, loads = {{n = "pentapod-egg", q = 1, at = o.C.egg1.n, x = o.C.egg1.x, y = o.C.egg1.y}, {n = "pentapod-egg", q = 1, at = o.C.egg2.n, x = o.C.egg2.x, y = o.C.egg2.y}}, deps = eggs})
+  local lit = G.light(col, 250)
+  -- (the second egg chamber picks its first egg from the river)
+  local deps = {[lit.id] = true}
+  for id, k in pairs(col.up) do if k == "egg1" then deps[id] = true end end
+  local laid = E.add(col, {kind = "feed", ents = {}, extra = {["pentapod-egg"] = 1}, loads = {{n = "pentapod-egg", q = 1, at = o.C.egg1.n, x = o.C.egg1.x, y = o.C.egg1.y}}, deps = deps})
+  for _, u in ipairs(late) do u.deps[laid.id] = true end
   C.silo(col)
   return true
 end

@@ -235,7 +235,7 @@ local function finish(col, u)
     if e.ask then E.ask(x, e.ask) end
     if e.role == "pad" then col.pad = x end
     if e.role == "silo" then col.silo = x; x.use_transitional_requests = true end
-    if h and e.takes then h.out[#h.out + 1] = {ent = e, x = e.x, y = e.y, furnace = true} end
+    if h and e.takes then h.out[#h.out + 1] = {ent = e, x = e.x, y = e.y, furnace = true, brood = e.role == "egg1" or nil} end
     if h and e.role == "pad" then h.out[#h.out + 1] = {ent = e, x = e.x, y = e.y, store = true} end
   end
   if u.act then
@@ -251,13 +251,14 @@ end
 -- The engineer again, after being killed. What was in the pockets lies where the body fell.
 function C.respawn(col)
   local s, q = game.surfaces[col.world], col.hand
+  Hand.fell(q)
   for _, b in pairs(s.find_entities_filtered{type = "character-corpse", limit = 3}) do
-    if not b.get_inventory(defines.inventory.character_corpse).is_empty() then q.out[#q.out + 1] = {ent = {n = b.name, x = b.position.x, y = b.position.y, e = b}, x = b.position.x, y = b.position.y, store = true, corpse = true} end
+    if not Hand.guarded(b.position.x, b.position.y) and not b.get_inventory(defines.inventory.character_corpse).is_empty() then q.out[#q.out + 1] = {ent = {n = b.name, x = b.position.x, y = b.position.y, e = b}, x = b.position.x, y = b.position.y, store = true, corpse = true} end
   end
   q.c = s.create_entity{name = "character", position = s.find_non_colliding_position("character", {col.land.x, col.land.y}, 40, 0.5), force = E.force()}
   -- the turrets of the lost fight are still out there
   local left = {}
-  for _, g in pairs(s.find_entities_filtered{name = "gun-turret", force = "player"}) do left[#left + 1] = {n = g.name, x = g.position.x, y = g.position.y} end
+  for _, g in pairs(s.find_entities_filtered{name = "gun-turret", force = "player"}) do if not Hand.guarded(g.position.x, g.position.y) then left[#left + 1] = {n = g.name, x = g.position.x, y = g.position.y} end end
   if #left > 0 then E.add(col, {kind = "clear", ents = {}, remove = left}) end
   for _, k in ipairs{"goal", "final", "path", "dig", "dig_e", "flee", "asked", "lost", "idle", "slip"} do q[k] = nil end
   q.todo, q.sites, q.cool = {}, {}, 0
