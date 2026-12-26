@@ -4,6 +4,7 @@
 import argparse
 import fcntl
 import json
+import os
 import re
 import socket
 import subprocess
@@ -100,11 +101,31 @@ def admit(ticket, limit, memory):
             running.rename(ticket.with_suffix(".failed"))
 
 
-def work(limit, memory, gap):
+def service_deadline():
+    """Use the user service's actual monotonic clock, including any startup time."""
+    manager = "org.freedesktop.systemd1"
+
+    def query(*args):
+        raw = subprocess.check_output(["busctl", "--user", "--json=short", *args], timeout=5)
+        return json.loads(raw)["data"]
+
+    unit, = query("call", manager, "/org/freedesktop/systemd1", manager + ".Manager", "GetUnitByPID", "u", str(os.getpid()))
+    began = query("get-property", manager, unit, manager + ".Unit", "ActiveEnterTimestampMonotonic")
+    limit = query("get-property", manager, unit, manager + ".Service", "RuntimeMaxUSec")
+    if not began or limit == 2**64 - 1:
+        raise SystemExit("--drain needs a running user service with a finite RuntimeMaxSec")
+    return (began + limit) / 1_000_000
+
+
+def work(limit, memory, gap, drain=False):
     jobs = forge.LAB / "fifo"
     jobs.mkdir(exist_ok=True)
     active = []
     next_start = 0
+    deadline = service_deadline() if drain else None
+    # A timed-out replay may take up to 15 seconds to reap. Workers reap serially.
+    cleanup = 15 * limit + 10
+    draining = False
     with (jobs / ".worker").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         while True:
@@ -127,8 +148,21 @@ def work(limit, memory, gap):
                 print(time.ctime(), status, d.name, "exit", p.returncode, "last tick", latest(d), flush=True)
                 ticket.rename(ticket.with_suffix("." + status))
                 active.remove(row)
+            if draining:
+                if not active:
+                    return
+                time.sleep(2)
+                continue
             ticket = min(jobs.glob("*.waiting"), default=None)
             if ticket and time.monotonic() >= next_start:
+                if deadline is not None:
+                    seconds = json.loads(ticket.read_text())["seconds"]
+                    remaining = deadline - time.monotonic()
+                    if remaining < seconds + cleanup:
+                        print(time.ctime(), "draining before", ticket.name, int(remaining), "seconds left,",
+                              seconds + cleanup, "needed including cleanup", flush=True)
+                        draining = True
+                        continue
                 row = admit(ticket, limit, memory)
                 if row:
                     active.append(row)
@@ -151,6 +185,7 @@ if __name__ == "__main__":
     worker.add_argument("--limit", type=int, default=7)
     worker.add_argument("--memory", type=float, default=7, help="minimum available GiB")
     worker.add_argument("--gap", type=int, default=90, help="seconds between starts")
+    worker.add_argument("--drain", action="store_true", help="leave jobs queued if their timeout would exceed this service's RuntimeMaxSec")
     commands.add_parser("status")
     args = vars(parser.parse_args())
     action = args.pop("action")
