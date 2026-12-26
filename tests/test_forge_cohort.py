@@ -1,4 +1,5 @@
 # Path: tests/test_forge_cohort.py | Purpose: Exercise cohort collection with complete, interrupted and missing game logs.
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -8,8 +9,18 @@ import sys
 
 import pytest
 
-from forge import cohort
-from forge import forge as runner
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_script(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "forge" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+cohort = load_script("cohort")
+runner = load_script("forge")
 
 
 def test_stream_complete_records_only(tmp_path):
@@ -29,7 +40,7 @@ def test_stream_complete_records_only(tmp_path):
 
 
 def test_frozen_worker_auto_sizes_and_keeps_failed_arms(tmp_path):
-    source = Path(__file__).resolve().parents[1] / "forge"
+    source = ROOT / "forge"
     code = tmp_path / "forge"
     (code / "belt").mkdir(parents=True)
     for name in ("cohort.py", "forge.py"):
