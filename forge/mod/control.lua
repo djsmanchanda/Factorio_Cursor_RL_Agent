@@ -184,7 +184,6 @@ local function finish(st, u)
   if u.kind == "silo" then
     st.silo = u.ents[1].e
     st.silo.set_recipe("rocket-part")
-    local want = {{"low-density-structure", 10}, {"rocket-fuel", 10}, {"processing-unit", 10}}
     st.tended[#st.tended + 1] = {req = u.ents[2].e, fill = {}, slots = {}, item = "low-density-structure", full = 10}
     MRP.set_requests(u.ents[4].e, {["rocket-fuel"] = 10, ["processing-unit"] = 10}, {})
   end
@@ -247,9 +246,6 @@ local function queue_frame(st, i, j, extra)
   add_unit(st, {kind = "frame", key = fkey(i, j), ents = ents})
 end
 
-local function base_port(st)
-  return st.base_port
-end
 -- Substations joining the nearest planned or existing one to any substation in `targets`.
 local function bridge(st, targets)
   local best
@@ -617,18 +613,6 @@ local function lay_pipes(st, pipes, kind)
   end
   flush()
   return key
-end
-
-local function cover(st, x, y)
-  -- the superblock holding (x, y), or its nearest neighbour that can hold a roboport within reach
-  local i, j = frame_at(st, x, y)
-  local best
-  for a = i - 1, i + 1 do for b = j - 1, j + 1 do
-    local ox, oy = L.origin(st, a, b)
-    local d = max(abs(ox + 21 - x), abs(oy + 27 - y))
-    if d < 50 and L.frame(st, a, b) and (not best or d < best.d) then best = {d = d, i = a, j = b} end
-  end end
-  return best
 end
 
 local function wells(st)
@@ -1685,8 +1669,6 @@ script.on_event(defines.events.on_tick, function(e)
         coal[#coal + 1] = {e.position.x, e.position.y, e.logistic_network and e.logistic_network.network_id or -1, table.concat(fs, " "), table.concat(have, " ")}
       end
     end
-    local near = {}
-    for _, e in pairs(nauvis().find_entities_filtered{area = {{-31, -66}, {-24, -60}}, force = "player"}) do near[#near + 1] = {e.name == "entity-ghost" and "ghost " .. e.ghost_name or e.name, e.position.x, e.position.y, e.direction} end
     local head = {}
     for n = 1, min(6, #st.queue) do local u = st.units[st.queue[n]]; head[n] = {u.kind, u.frame, u.frame and (st.frames[u.frame] or st.posts[u.frame]).active or false, u.bom} end
     log_line{event = "queue", q = head}

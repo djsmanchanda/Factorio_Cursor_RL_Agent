@@ -5,7 +5,6 @@ KEY=['structure','processing','military','orbit ordered','space','ship hub','shi
 def read(a):
     n,d=a.split('=',1);m={};c={'pitched':0,'up':0,'given up':0,'packed':0};low=idle=N=last=0;silo=None;ports={};eng=0
     for l in open(d+'/script-output/forge.jsonl'):
-        e=l[:0]
         try:r=json.loads(l)
         except ValueError:continue
         e,t=r['event'],r['tick'];last=max(last,t);k=None

@@ -1,15 +1,12 @@
 # Path: tests/test_forge_tech.py | Purpose: A start without any research must earn its first technologies itself.
 """Everything is forgotten at tick 0; the mall makes the packs and four robot-fed labs study what the build waits for. Needs the engine under
 FORGE_LAB and is skipped where that is missing. Takes about half a minute."""
-import importlib.util
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).parents[1]
-spec = importlib.util.spec_from_file_location("forge_runner", ROOT / "forge/forge.py")
-forge = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(forge)
+from tests.support.forge_ops import ROOT, load
+
+forge = load("forge")
 
 pytestmark = [pytest.mark.slow, pytest.mark.skipif(not (forge.LAB / "runtime/bin/x64/factorio").exists(), reason="no private Factorio runtime")]
 

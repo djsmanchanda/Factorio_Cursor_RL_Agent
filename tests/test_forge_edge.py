@@ -2,34 +2,26 @@
 import os
 from pathlib import Path
 import shutil
-import subprocess
 
 import pytest
 
+from tests.support.forge_ops import run_lua
 from tests.test_forge_fulgora import capacity
 from tests.test_forge_save_reload import ROOT, forge
 
 engine = pytest.mark.skipif(not (forge.LAB / "runtime/bin/x64/factorio").exists(), reason="no private Factorio runtime")
 
 
-def lua(script):
-    exe = shutil.which("luajit") or shutil.which("lua")
-    if not exe:
-        pytest.skip("needs Lua")
-    run = subprocess.run([exe, str(ROOT / "tests" / script)], cwd=ROOT / "forge/belt", text=True, capture_output=True)
-    assert run.returncode == 0, run.stderr
-
-
 def test_edge_deck():
-    lua("forge_edge.lua")
+    run_lua("forge_edge.lua", preferred="luajit")
 
 
 def test_edge_research():
-    lua("forge_edge_goals.lua")
+    run_lua("forge_edge_goals.lua", preferred="luajit")
 
 
 def test_edge_journey():
-    lua("forge_edge_journey.lua")
+    run_lua("forge_edge_journey.lua", preferred="luajit")
 
 
 def fly(tmp_path, name, cfg):

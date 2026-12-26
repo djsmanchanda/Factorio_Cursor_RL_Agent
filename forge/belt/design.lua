@@ -351,11 +351,10 @@ local function across(st, b, tmp, u0, u1, v)
     if ok_u[u] then
       if cost[u + s] then cost[u] = cost[u + s] + 1; how[u] = 0 end
       if (u ~= u0 or not tmp.turn) and not ug_u[u] then
-        local buried = false
         for h = 1, 5 do
           local e = u + s * h
           if (u1 - e) * s < 0 then break end
-          if ug_u[e] then buried = true; break end
+          if ug_u[e] then break end
           if h >= 2 and ok_u[e] and cost[e + s] then
             local c = cost[e + s] + 6 + 0.1 * h
             if c < (cost[u] or huge) then cost[u] = c; how[u] = h end
@@ -480,7 +479,6 @@ local function step_over(st, b, tmp, sd, m, v, goal, out)
     if out then
       local q = list[i - 1]
       if not q or q[2] == s[2] then d = 16 - away else d = q[2] > s[2] and 8 or 0 end
-      if d == 16 then d = 0 end
     end
     e[i] = b.F:ent("transport-belt", tile(s[1]), s[2], d)
   end
@@ -750,11 +748,6 @@ local function place_oil(st, b, row)
 end
 
 ---------------------------------------------------------------- ore, smelters, blocks beside the bus
-local function drill_ok(ore, x, y, least)
-  -- (x, y): lowest tile of the 3x3 body; the drill works 5x5
-  local n = T.ore(ore, x - 1, y - 1, 5, 5)
-  return n >= 12 and T.any_ore(x - 1, y - 1, 5, 5) == n and T.amount(ore, x - 1, y - 1, 5, 5) >= least and T.clear(x, y, 3, 3)
-end
 -- Tiles from a strip's exit straight on until the belt has left the ore, or nil when something stands in the way.
 local function corridor(st, x, y, dir)
   local out = {}
@@ -911,7 +904,6 @@ function find_strip(st, ore, n, tx, ty, tag, reach)
   end
   if not best then return reach == 230 and find_strip(st, ore, n, tx, ty, tag, T.R + 200) or nil end
   local F = frame(nil, 0, 0, best.rot)
-  -- shift the frame so that module 0 is the one furthest from the exit
   local G = frame(F, best.a, best.phase)
   best.F, best.ore = G, ore
   best.dir = best.rot == 0 and 3 or best.rot == 1 and 4 or best.rot == 2 and 1 or 2   -- router heading of +b
@@ -1838,10 +1830,8 @@ local function attempt(st, site, P)
       else
         local at = -1 - 4 * (j - 2) - 1
         -- steel is the outermost lane, so its extra supplies come in from the open side
-        L.goal = {b.F:tile(u + out, at - 1)}; L.goal[3] = b.head
         L.merge = {b.F:ent("splitter", min(u, u + out), at, 8, 2, 1)}
         for y = at + 1, at + 3 do if y <= -1 then L.merge[#L.merge + 1] = b.F:ent("transport-belt", u, y, 8) end end
-        if at + 1 > -1 then L.merge[#L.merge + 1] = nil end
         L.merge[#L.merge + 1] = b.F:ent("transport-belt", u, at - 1, 8)
         L.merge[#L.merge + 1] = b.F:ent("transport-belt", u, at - 2, 8)
         L.stop = {b.F:tile(u + out, at + 1)}
@@ -1862,7 +1852,6 @@ local function attempt(st, site, P)
   for _, L in ipairs(plan) do
     L.strip = find_strip(st, L.ore, L.n, hx, hy, (not L.lane.mall or L.key:find("%.[2-9]")) and "late " .. L.ore or nil)
     if not L.strip then
-      if L.merge and d.lead_kept then end
       if not L.merge then return nil, "strip " .. L.key end
       L.dead = true; d.dropped = (d.dropped or "") .. L.key .. " "
     else d.short = (d.short or 0) + max(0, L.n - L.strip.count) end
@@ -2311,7 +2300,6 @@ function D.plan(st)
   local spots = clusters()
   st.start_occ = {}
   for k in pairs(st.occ) do st.start_occ[k] = true end
-  st.hub = {x = 0, y = 0}
   local best, hx, hy
   for x = -200, 200, 16 do for y = -200, 200, 16 do
     local c = ore_cost(spots, x, y) + 0.3 * (abs(x) + abs(y))

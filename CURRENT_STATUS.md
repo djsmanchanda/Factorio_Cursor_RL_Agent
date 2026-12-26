@@ -451,3 +451,6 @@ Protected active runs and frozen cohorts, corrected research and placement retri
 
 ## 2026-12-26 20:19 IST — Archived deterministic, RL and Laya
 Preserved 1,302 original files in [old-workflows](old-workflows/README.md). Forge keeps both mods, the playground and all 150 test IDs. The independent belt pilot generated identical fixtures. Offline checks passed (138 active, 938 historical with two skips). No worker, queue or save changes.
+
+## 2026-12-26 20:21 IST — Forge cleanup
+Removed dead branches and unused calculations, and shared script loading and Lua fixture execution. All 138 offline checks passed with and without the archive and planner modules. All 150 Forge test IDs and the retained 19,227-belt plan report matched the baseline. No live games or rollout. Use the new revision for future validation.

@@ -1,16 +1,10 @@
 # Path: tests/test_forge_admission.py | Purpose: Protect RAM reservations and cooperation between direct and queued games.
-import importlib.util
 from pathlib import Path
 import sys
 
 import pytest
 
-
-def load(name):
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).parents[1] / "forge" / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from tests.support.forge_ops import load
 
 
 @pytest.fixture

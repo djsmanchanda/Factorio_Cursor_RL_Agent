@@ -7,14 +7,12 @@ import sys
 
 import pytest
 
+from tests.support.forge_ops import run_lua
 from tests.test_forge_save_reload import ROOT, forge, reports, serve
 
 
 def test_scrap_line_rotations():
-    lua = shutil.which("lua")
-    if not lua:
-        pytest.skip("needs Lua")
-    subprocess.run([lua, ROOT / "tests/forge_fulgora.lua"], cwd=ROOT / "forge/belt", check=True)
+    run_lua("forge_fulgora.lua", preferred="lua")
 
 
 def capacity():

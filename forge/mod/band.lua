@@ -197,8 +197,7 @@ function B.site(st, count)
         -- the last mine half must touch an aisle on its downstream side
         local ms = dir == 1 and 0 or 1
         local halves, a, s = {}, i, ms
-        local pi, ps = i, ms
-        if dir == 1 then pi, ps = i - 1, 1 else pi, ps = i + 1, 0 end
+        local pi, ps = i - dir, 1 - ms
         halves[1], halves[2] = {pi, ps}, {i, ms}
         for _ = 1, 1 + count do a, s = step(a, s, dir); halves[#halves + 1] = {a, s} end
         local _, oy = L.origin(st, i, j)

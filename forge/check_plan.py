@@ -165,8 +165,6 @@ def pipes(ents):
             key = e["recipe"] if e["n"] in ("chemical-plant", "assembling-machine-2", "oil-refinery", "electromagnetic-plant", "cryogenic-plant") else e["n"]
             for a, b, name in PORTS.get(key, []):
                 a, b = turn(a, b, e["d"])
-                if e["n"] == "boiler":
-                    a, b = (a, 0) if a else (0, b)
                 pos = math.floor(e["x"] + a), math.floor(e["y"] + b)
                 g, q = group.get(pos), tile.get(pos)
                 # (an underground pipe joins only what it faces)
@@ -302,8 +300,6 @@ def main(path):
             src[big[p]["kind"] + ":" + str(big[p]["recipe"])].add(q)
         elif p in belt:
             drains.append((p, big.get(q, {}).get("kind", e["kind"]), big.get(q, {}).get("recipe")))
-        elif p not in big and not any(True for _ in ()):
-            pass
     for name, s in src.items():
         s = {t for t in s if t in belt}
         for t in reach(feeds, s):

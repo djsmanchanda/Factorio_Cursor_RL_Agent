@@ -7,6 +7,7 @@ import sys
 
 import pytest
 
+from tests.support.forge_ops import run_lua
 from tests.test_forge_fulgora import capacity
 from tests.test_forge_save_reload import ROOT, forge, reports, serve
 
@@ -14,10 +15,7 @@ engine = pytest.mark.skipif(not (forge.LAB / "runtime/bin/x64/factorio").exists(
 
 
 def test_polar_layout():
-    lua = shutil.which("lua")
-    if not lua:
-        pytest.skip("needs Lua")
-    subprocess.run([lua, ROOT / "tests/forge_aquilo.lua"], cwd=ROOT / "forge/belt", check=True)
+    run_lua("forge_aquilo.lua", preferred="lua")
 
 
 def stage(tmp_path, planet):

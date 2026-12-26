@@ -1,7 +1,6 @@
 # Path: forge/probes/robots/why.py | Purpose: Read-only analysis for the robot experiments; see README.md here.
 # Why old open pieces wait although their part is in the network and robots rest: why.py NAME=RUN ... (uses the nets field; first robots to 1.2M)
 import json,sys,collections as C
-from concurrent.futures import ThreadPoolExecutor
 def read(a):
     n,d=a.split('=',1);w=C.Counter();k=C.Counter();hit=C.Counter();ex=[]
     for l in open(d+'/script-output/forge.jsonl'):

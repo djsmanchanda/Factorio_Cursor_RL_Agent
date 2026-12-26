@@ -2,7 +2,6 @@
 """The engineer lands with empty pockets and an endless freighter overhead; the rest is the real colony code. Needs the engine under FORGE_LAB and is
 skipped where that is missing. The worlds run side by side: about a minute and a half in all."""
 import concurrent.futures
-import importlib.util
 import json
 import shutil
 import subprocess
@@ -11,10 +10,9 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).parents[1]
-spec = importlib.util.spec_from_file_location("forge_runner", ROOT / "forge/forge.py")
-forge = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(forge)
+from tests.support.forge_ops import ROOT, load
+
+forge = load("forge")
 
 pytestmark = [pytest.mark.slow, pytest.mark.skipif(not (forge.LAB / "runtime/bin/x64/factorio").exists(), reason="no private Factorio runtime")]
 COLONIES = {"vulcanus": ("metallurgic-science-pack", 135000), "gleba": ("agricultural-science-pack", 300000)}

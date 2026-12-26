@@ -77,8 +77,7 @@ function T.survey(surface)
     surface.request_to_generate_chunks({0, 0}, floor(R / 32) + 1)
     surface.force_generate_chunk_requests()
   end
-  local blocked, amount, slim = {}, {}, {}
-  local count = {}
+  local blocked, slim = {}, {}
   T.water, T.hot = {}, {}
   T.wet = here == "gleba" and {} or nil
   for _, t in pairs(surface.find_tiles_filtered{area = area, collision_mask = "lava_tile"}) do T.hot[t.position.x * 4096 + t.position.y] = true end

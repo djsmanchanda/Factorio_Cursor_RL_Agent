@@ -1,17 +1,36 @@
 # Path: tests/support/forge_ops.py | Purpose: Isolate the Forge scripts and simulate host load without a live engine or systemd.
 import importlib.util
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 from types import SimpleNamespace
 
 import pytest
 
+ROOT = Path(__file__).resolve().parents[2]
+
 
 def load(name):
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).parents[2] / "forge" / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(name, ROOT / "forge" / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def run_lua(script, *args, preferred="lua5.2", timeout=None, required=False):
+    # Some fixtures use table lengths that LuaJIT handles differently from Lua 5.2.
+    lua = shutil.which(preferred) or shutil.which("lua")
+    if not lua:
+        if required:
+            pytest.fail(f"{preferred} or lua required")
+        pytest.skip("requires Lua")
+    result = subprocess.run(
+        [lua, ROOT / "tests" / script, *args], cwd=ROOT / "forge/belt",
+        text=True, capture_output=True, timeout=timeout,
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    return result.stdout
 
 
 @pytest.fixture

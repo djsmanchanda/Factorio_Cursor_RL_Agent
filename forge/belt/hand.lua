@@ -308,8 +308,7 @@ local function carry_cap(st, h, n)
   if SPACE_ITEM[n] then return 0 end
   local early = not (st.tapped and st.tapped["iron-plate"])
   if n == "coal" then local lc = h.low_cnt or 0; return early and 200 or lc > 0 and min(200, max(30, lc * 6)) or 0 end
-  if n == "wood" then return K.locked("medium-electric-pole") and 50 or 0 end
-  if n == "small-electric-pole" then return K.locked("medium-electric-pole") and 50 or 0 end
+  if n == "wood" or n == "small-electric-pole" then return K.locked("medium-electric-pole") and 50 or 0 end
   if n == "assembling-machine-1" then return K.locked("assembling-machine-2") and 15 or 0 end
   if n == "stone" then return early and 100 or h.melt and 50 or 0 end
   if n == "iron-ore" or n == "copper-ore" then return (h.melt or early) and 50 or 0 end
@@ -321,7 +320,6 @@ local function carry_cap(st, h, n)
   if BUILD_KIT[n] then return (st.ring and st.ring.on) and not K.locked(n) and BUILD_KIT[n] or 0 end
   return CARRY[n] or 0
 end
-local function carry(n) return CARRY[n] or BUILD_KIT[n] or prototypes.item[n].stack_size end
 -- What is worth taking along in passing. Phase-aware and excludes all space items. What store chests hold counts too.
 local function spare(st, h, n, mine)
   local cap = carry_cap(st, h, n)

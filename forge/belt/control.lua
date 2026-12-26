@@ -123,7 +123,7 @@ local function site_mall(st)
     -- by hand first: the roboport and its pole come with the robots
     st.ports[1] = {x = m.x + m.port[1], y = m.y + m.port[2], k = "p0"}
     for _, s in ipairs(st.mall) do s.port = "p0" end
-    return true
+    return
   end
   local port = {n = "roboport", x = m.x + 21, y = m.y + 13}
   local pole = {n = "big-electric-pole", x = m.x + 21, y = m.y + 16}
@@ -135,7 +135,6 @@ local function site_mall(st)
   st.ports[#st.ports + 1] = {x = port.x, y = port.y, k = k}
   E.add(st, {kind = "port", key = k, ents = ents, frame = prev})
   for _, s in ipairs(st.mall) do s.port = k end
-  return true
 end
 
 ---------------------------------------------------------------- opening: plates before the first belt exists
@@ -492,7 +491,6 @@ local function fork(st)
   if not (s and s.run) then return end
   if not T.ready() then T.survey(E.surface()) end
   st.fire.runs, st.fire.ends = {{ents = s.run, boilers = true}}, {}
-  return true
 end
 local function fires(st, far)
   local d, f = st.D, st.fire
@@ -550,7 +548,6 @@ local function fires(st, far)
       st.tag = "run " .. bk .. " coal"
       E.claim(st, run)
     end
-    if src and not run and not src.tail then st.occ[(src.x - src.dx) * 4096 + src.y - src.dy] = nil end
     R.FAST_COST, st.cfg.red_hops = red, hops
     open(-2)
     if run then
@@ -1499,7 +1496,6 @@ local function expand(st)
       if rest > 60 and not low_later then return end
     end
   end
-  if rest > 60 and not low_later then return end
   T.survey(E.surface())   -- the survey is not part of a save
   open_campus(st)
 end
@@ -2506,7 +2502,7 @@ local function start()
   for _, e in pairs(s.find_entities_filtered{name = "substation", force = "player"}) do st.grid[#st.grid + 1] = {x = e.position.x, y = e.position.y, r = 18} end
   st.ports[1] = {x = st.base_port.x, y = st.base_port.y, k = "p0"}
   st.posts.p0 = {active = true}
-  if not site_mall(st) then E.log{event = "design_failed", why = "mall"}; st.dead = true; if script.test_arg then script.finish_test(false) end return end
+  site_mall(st)
   st.designs = {st.D}
   -- a second bus is drawn while the ground is still free, and built later
   if st.cfg.campus and not D.campus(st) then E.log{event = "campus_failed"} end

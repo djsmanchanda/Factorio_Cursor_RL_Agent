@@ -25,8 +25,7 @@ local function key(x, y) return (y + R) * W + (x + R) end
 function T.survey(surface)
   local area = {{-R, -R}, {R, R}}
   local floor = math.floor
-  local blocked, amount = {}, {}
-  local count = {}
+  local blocked = {}
   for _, t in pairs(surface.find_tiles_filtered{area = area, collision_mask = "water_tile"}) do
     blocked[key(t.position.x, t.position.y)] = 1
   end

@@ -1,15 +1,13 @@
 # Path: tests/test_forge_check_plan.py | Purpose: The plan checker must catch the breaks that once stopped a belt factory.
-import importlib.util
 import shutil
 import subprocess
 from collections import Counter
-from pathlib import Path
 
 import pytest
 
-spec = importlib.util.spec_from_file_location("check_plan", Path(__file__).parents[1] / "forge/check_plan.py")
-cp = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(cp)
+from tests.support.forge_ops import ROOT, load
+
+cp = load("check_plan")
 pytestmark = pytest.mark.contracts
 
 
@@ -82,7 +80,7 @@ def test_workshop_balances_oil(rotation, deep):
     """Draw the actual workshop off the start grid, with one pipe at each inlet."""
     if not shutil.which("lua"):
         pytest.skip("requires Lua")
-    drawing = subprocess.check_output(["lua", "-"], cwd=Path(__file__).parents[1] / "forge/belt", text=True, input="""
+    drawing = subprocess.check_output(["lua", "-"], cwd=ROOT / "forge/belt", text=True, input="""
 script = {register_metatable = function() end}
 local shop = require("workshop")
 local F = require("frame")(nil, 100, 100, %d)
@@ -136,7 +134,7 @@ end end
 def test_workshop_exports_only_into_the_basic_gas_line(right):
     if not shutil.which("lua"):
         pytest.skip("requires Lua")
-    drawing = subprocess.check_output(["lua", "-"], cwd=Path(__file__).parents[1] / "forge/belt", text=True, input="""
+    drawing = subprocess.check_output(["lua", "-"], cwd=ROOT / "forge/belt", text=True, input="""
 script = {register_metatable = function() end}
 local E, D, T, B = require("engine"), require("design"), require("terrain"), require("blocks")
 local shop, frame = require("workshop"), require("frame")
@@ -194,7 +192,7 @@ emit(link); emit{pump}
 def test_workshop_frames_stand_apart_and_have_power(rotation, piece, expected):
     if not shutil.which("lua"):
         pytest.skip("requires Lua")
-    drawing = subprocess.check_output(["lua", "-"], cwd=Path(__file__).parents[1] / "forge/belt", text=True, input="""
+    drawing = subprocess.check_output(["lua", "-"], cwd=ROOT / "forge/belt", text=True, input="""
 script = {register_metatable = function() end}
 local shop = require("workshop")
 local F = require("frame")(nil, 100, 100, %d)

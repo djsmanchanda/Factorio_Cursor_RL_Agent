@@ -339,7 +339,6 @@ function E.cover(st, x, y, reach)
     if not port then E.log{event = "port_gap", x = x, y = y, from = {q.x, q.y}}; st.fail = (st.fail or 0) + 1; return q.k end
     local ents = {port}
     E.claim(st, {port})
-    -- a substation both powers the port and joins either pole type
     local pole = E.spot(st, port.x - 3, port.y, "big-electric-pole", 0) or E.spot(st, port.x + 3, port.y, "big-electric-pole", 0)
       or E.spot(st, port.x, port.y - 3, "big-electric-pole", 0) or E.spot(st, port.x, port.y + 3, "big-electric-pole", 0)
       or E.spot(st, port.x - 3, port.y, "medium-electric-pole", 3)
