@@ -14,7 +14,7 @@ local surface = {
   find_entities_filtered = function(q)
     if q.type == "unit-spawner" then return within(world.nests, q.position, q.radius) end
     local set = {}; for _, t in ipairs(q.type) do set[t] = true end
-    assert(set.unit and set["spider-unit"], "stompers are spider units")
+    assert(set.unit and set["spider-unit"], "wrigglers and what walks on legs")
     return within(world.legs, q.position, q.radius)
   end,
 }

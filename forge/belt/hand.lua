@@ -1135,8 +1135,7 @@ local ROTS                               -- trees that give spoilage (a boompuff
 -- What was out of reach, behind lava or a lake, is not tried for ever.
 local function tough(h, x) return h.tough and h.tough[floor(x.position.x) .. "," .. floor(x.position.y)] end
 local function spare_it(h, x, y) h.tough = h.tough or {}; h.tough[floor(x) .. "," .. floor(y)] = true end
--- What defends a nest. (`find_enemy_units` knows only wrigglers: stompers and strafers walk on legs, which is another type. It called a nest with a stomper beside it quiet, and the
--- engineer walked in and died.)
+-- What defends a nest: wrigglers, and on legs (another type) stompers and strafers, which take five turrets apart.
 local FOES = {"unit", "spider-unit"}
 local function foes(x, y, r) return E.surface().find_entities_filtered{type = FOES, force = "enemy", position = {x, y}, radius = r} end
 -- Turrets stand on dry ground only, and nests lie in the marsh. The best place for them beside the nest at (x, y): within gun range (18 tiles), with room for several. Nil: there is none.
