@@ -1,4 +1,4 @@
--- Path: tests/forge_liner.lua | Purpose: The freighter with the fixed schedule: what it loads, when it leaves, and that the hauler's load goes first (see test_forge_liner.py).
+-- Path: tests/forge_liner.lua | Purpose: Exercise liner construction, shared rockets and recurring service (see test_forge_liner.py).
 package.path = "./?.lua;" .. package.path
 storage, defines = {}, {rocket_silo_status = {rocket_ready = 7}, inventory = {rocket_silo_rocket = 3}}
 prototypes = {item = setmetatable({}, {__index = function() return {weight = 1000, stack_size = 100} end})}
@@ -10,9 +10,9 @@ package.loaded.space = {solid = function(t) return t end, lay = function() retur
 package.loaded.ship = {KEEP = 1000, AMMO = "firearm-magazine", SPARE = {pipe = 5}, plan = function() return {{n = "thruster"}}, {{9, 9}} end}
 package.loaded.colony = {PLANET = {vulcanus = {PACK = P}}}
 local L = require("liner")
-local asked, mags, aboard = {}, 0, {}
+local asked, mags, aboard, liner = {}, 0, {}, {}
 local open = {concrete = 1000}
-local X = {silo_open = function() return open end, OUT = 800, FULL = 700, BACK = 480, holds = function(v, n) if v.ship.hauler then return aboard[n] or 0 end return n == "firearm-magazine" and mags or 0 end, orders = function(_, memo, list, from) asked[from] = list; asked.n = (asked.n or 0) + 1 end}
+local X = {silo_open = function() return open end, OUT = 800, FULL = 700, BACK = 480, holds = function(v, n) if v.ship.hauler then return aboard[n] or 0 end return n == "firearm-magazine" and mags or liner[n] or 0 end, orders = function(_, memo, list, from) asked[from] = list; asked.n = (asked.n or 0) + 1 end}
 local function ship(where) return {step = "ready", hauler = true, p = {valid = true, space_location = where and {name = where}}} end
 local st = {silo = {rocket_silo_status = 7, get_inventory = function() return {is_empty = function() return true end} end}, ship = ship("vulcanus"), stock_seen = {}, trips = {{world = "vulcanus", step = "run", col = {landed = 1, stock_seen = {[P] = 640}, want = {concrete = 9000, inserter = 3, ["steel-plate"] = 500}}}}}
 -- its parts are ordered at once, the hub as soon as its pack is there and no rocket is needed for the hauler
@@ -79,7 +79,6 @@ assert(not H.reserve(s, gap, {plates=4}), "the last four parts pay for the ride"
 assert(not next(H.ride_gap(col, {STOCK={}})), "local rocket production")
 col.silo.rocket_silo_status = defines.rocket_silo_status.rocket_ready
 assert(not next(H.ride_gap(col, {STOCK=stock})), "a ready rocket needs no extra delivery")
-print("ok")
 
 -- what is set aside for its next stop: only while it is under way, and only as much as the load lacks
 st.liner.p.space_location = {name = "nauvis"}; assert(not L.lends(st), "at home its plates are its own")
@@ -103,3 +102,107 @@ assert(free.plate == 8 and share.plate == 2)
 free.plate = 0
 L.borrow(share, free, {plate = 8})
 assert(free.plate == 2 and share.plate == 0, "leave the liner's four plates alone")
+
+-- A saved single route comes home with science just as two more colonies open.
+local o = st.liner
+local G, F = "agricultural-science-pack", "electromagnetic-science-pack"
+prototypes.space_location = {nauvis = {solar_power_in_space = 100}, vulcanus = {solar_power_in_space = 200},
+  gleba = {solar_power_in_space = 80}, fulgora = {solar_power_in_space = 50}}
+local function colony(world, pack)
+  package.loaded.colony.PLANET[world] = {PACK = pack}
+  return {world = world, step = "run", col = {landed = 1, pad = {valid = true}, silo = {valid = true},
+    stock_seen = {[pack] = 600}, want = {}}}
+end
+local v, g, f = colony("vulcanus", P), colony("gleba", G), colony("fulgora", F)
+st.trips = {v, g, f, colony("aquilo", "cryogenic-science-pack")}
+st.trips[4].step = "commission"
+st.ship = ship("nauvis")
+local function visit(world, elapsed)
+  game.tick = game.tick + (elapsed or 600)
+  o.p.space_location = world and {name = world}
+  L.tick(st, X)
+end
+local function roundtrip(t)
+  visit(nil)
+  assert(L.serves(st, t), "keep the route in flight")
+  visit(t.world)
+  visit(nil)
+  assert(not L.serves(st, t), "release the silo to industrial pickups on the return leg")
+  visit("nauvis")
+end
+st.cfg = {recurring_liner = false}
+visit("nauvis")
+assert(L.serves(st, v) and not o.multi and o.p.schedule.records[2].station == "vulcanus", "fixed schedule opt-out")
+st.cfg.recurring_liner = nil
+o.route, o.at, o.had = nil, nil, 400
+visit("nauvis")
+assert(v.first == game.tick and not g.first, "credit the previous destination before rotating")
+assert(o.big and o.step == "build" and o.p.paused, "grow before the first dim route")
+assert(not L.serves(st, g) and not next(asked.nauvis), "keep other shipping available during growth")
+gone = {["solar-panel"] = 1}
+visit("nauvis")
+assert(o.step == "build" and ground("solar-panel") == 1)
+gone = {}
+visit("nauvis")
+visit("nauvis")
+assert(L.serves(st, g) and not L.serves(st, v) and o.p.schedule.records[2].station == "gleba")
+assert(asked.gleba[G] == 600 and not o.p.paused)
+local schedule = o.p.schedule
+visit("nauvis")
+assert(o.p.schedule == schedule, "do not restart the dwell timer")
+roundtrip(g)
+assert(L.serves(st, f) and asked.fulgora[F] == 600)
+roundtrip(f)
+assert(L.serves(st, v), "two other busy colonies cannot starve Vulcanus")
+
+-- A passenger or a hauler collecting industrial cargo preempts the local silo.
+st.ship.route, st.ship.pick = 2, 3
+roundtrip(v)
+assert(L.serves(st, v) and not next(asked.nauvis), "the hauler has priority at both ends")
+st.ship.route, st.ship.pick = nil, nil
+roundtrip(v)
+visit(nil)
+visit("gleba")
+st.ship.pick = 2
+visit("gleba", 60)
+assert(not next(asked.gleba), "cancel an existing request promptly at the second colony")
+visit(nil, 540)
+visit("nauvis")
+assert(L.serves(st, f))
+
+-- During commissioning only supply demand remains. A different ship's cargo cannot cover it.
+st.ship.pick, st.ship.route = nil, nil
+v.col.stock_seen, g.col.stock_seen, f.col.stock_seen = {}, {}, {}
+v.col.want, f.col.want, aboard = {concrete = 2000}, {drill = 6}, {drill = 6}
+roundtrip(f)
+assert(o.p.paused and asked.nauvis.concrete == 2000, "wait for useful cargo")
+v.col.want.belt = 500
+visit("nauvis")
+assert(not asked.nauvis.belt, "late changes still fit the same twenty stacks")
+visit("nauvis", 60000)
+assert(L.serves(st, f) and asked.nauvis.drill == 6, "rotate after one unfilled load")
+liner.drill = 6
+visit("nauvis")
+assert(not o.p.paused, "a replacement load alone is a useful flight")
+v.col.want, f.col.want = {}, {}
+st.trips[4].step = "run"
+roundtrip(f)
+assert(o.p.paused and not L.serves(st, f) and not L.serves(st, st.trips[4]) and not st.standing_more, "idle instead of flying to Aquilo")
+liner[P], g.col.stock_seen[G] = 900, 500
+visit("nauvis")
+assert(o.p.paused, "science remaining from other routes counts against the hold")
+liner[P] = 0
+st.cfg, st.pad = {export_kit = true}, store{[G] = 400}
+visit("nauvis")
+assert(o.p.paused, "the pad already has enough")
+st.pad = store{[G] = 100}
+visit("nauvis")
+assert(L.serves(st, g) and asked.gleba[G] == 300 and not o.p.paused, "fresh science restarts the line")
+st.silo.use_transitional_requests = false
+visit("nauvis")
+assert(not next(asked.nauvis) and not next(st.standing_more), "a manual load can use home stock")
+st.silo.use_transitional_requests = true
+st.ship = nil
+visit("nauvis")
+assert(asked.nauvis.pipe and L.serves(st, g), "keep running while the hauler is unavailable")
+print("ok")

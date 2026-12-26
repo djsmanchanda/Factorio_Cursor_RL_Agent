@@ -4,6 +4,7 @@
 local Config = require("config")
 local Scout = require("scout")
 local Trace = require("tick_trace")
+local Biolabs = require("biolabs")
 local T = require("terrain")
 local E = require("engine")
 local B = require("blocks")
@@ -1256,6 +1257,7 @@ local function study(st)
     return stats.get_input_count(name) > st.base[name]
   end
   local function open(n, packs)
+    if not Biolabs.allowed(st, n) then return false end
     local t = f.technologies[n]
     if not t or not t.enabled or t.researched or t.prototype.research_trigger or Config.past_goal(t, goals) or (st.stalled[n] or 0) > game.tick or parched(t) then return false end
     for _, p in pairs(t.prerequisites) do if not p.researched then return false end end
@@ -1325,6 +1327,10 @@ local function study(st)
   -- the way to mining productivity 4 comes before anything that only helps, even when that is half done
   if st.cfg.known and not st.hand and not st.miles.mp4 and st.study_i == 0 and open(goals[#goals], true) and take(goals[#goals], #goals) then return end
   if st.cfg.known and st.lab_up and (not f.current_research or st.study_i == #goals) and (#st.queue > 0 or st.hand) and (st.miles.mp4 or not open(goals[#goals], true)) then
+    local optional = st.biolabs and st.biolabs.goal
+    if optional then
+      for _, n in ipairs(K.road({}, {optional})) do if open(n, true) and take(n, 0) then return end end
+    end
     for _, n in ipairs(st.cfg.extras) do if open(n, true) and take(n, 0) then return end end
     -- nothing better to do: a start on what later goals need, given up as soon as something of the above can go on
     for i = 2, #goals - 1 do for _, n in ipairs(K.road({}, {goals[i]})) do if open(n, true) and take(n, 0) then return end end end
@@ -2138,6 +2144,7 @@ local function plan(st)
   if tiles then needs[#needs + 1] = tiles end
   -- (and what flies next, from machines nobody else needs)
   if st.hand and st.cargo and #st.cargo > 0 then needs[#needs + 1] = st.cargo end
+  if st.hand and st.cfg.biolabs and game.tick % 300 < st.cfg.plan_every then Biolabs.plan(st, needs, left, pressed) end
   st.held = held
   if clear and not st.units[clear].placed and game.tick - (st.cleared or -1e9) > 1800 then st.cleared = game.tick; promote(st, {clear}) end
   st.wall = wall and {wall, ahead}
@@ -2355,7 +2362,7 @@ local function report(st)
   -- what waits in the chests of the taps; -1: no chest yet
   local taps = {}
   for item, c in pairs(st.tap_chest) do taps[item] = c.valid and c.get_inventory(defines.inventory.chest).get_item_count(item) or -1 end
-  E.log{event = "report", ring = st.ring and st.ring.on and {n = st.ring.n, live = st.ring.live, owed = st.ring.owed} or nil, ahead = st.ahead and {want = st.ahead.want, tiles = st.ahead.tiles, open = st.ahead.open, far = st.ahead.far} or nil, taps = taps, rows = rows, used = used, chests = chests, hand = st.hand and st.hand.c.valid and {doing = st.hand.doing, at = {floor(st.hand.c.position.x), floor(st.hand.c.position.y)}, stats = st.hand.stats, time = st.hand.time, need = st.hand.need, pocket = st.hand.pocket, craft = st.hand.c.crafting_queue_size, burn = #st.hand.burn, todo = #st.hand.todo, dig = st.hand.dig and st.hand.dig.n} or nil, orbit = st.orbit and {step = st.orbit.step, want = st.orbit.want, lack = st.orbit_lack, parts = st.silo and st.silo.valid and st.silo.rocket_parts} or nil, far = X.report(st), pulls = st.pulls, lack = st.lack, mall = busy, late = late, flow = flow, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock, short = st.short, waiting = st.why,
+  E.log{event = "report", biolabs = st.biolabs, ring = st.ring and st.ring.on and {n = st.ring.n, live = st.ring.live, owed = st.ring.owed} or nil, ahead = st.ahead and {want = st.ahead.want, tiles = st.ahead.tiles, open = st.ahead.open, far = st.ahead.far} or nil, taps = taps, rows = rows, used = used, chests = chests, hand = st.hand and st.hand.c.valid and {doing = st.hand.doing, at = {floor(st.hand.c.position.x), floor(st.hand.c.position.y)}, stats = st.hand.stats, time = st.hand.time, need = st.hand.need, pocket = st.hand.pocket, craft = st.hand.c.crafting_queue_size, burn = #st.hand.burn, todo = #st.hand.todo, dig = st.hand.dig and st.hand.dig.n} or nil, orbit = st.orbit and {step = st.orbit.step, want = st.orbit.want, lack = st.orbit_lack, parts = st.silo and st.silo.valid and st.silo.rocket_parts} or nil, far = X.report(st), pulls = st.pulls, lack = st.lack, mall = busy, late = late, flow = flow, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock, short = st.short, waiting = st.why,
     head = head, front = st.front and {st.front, st.labs_for} or nil, by_hand = st.hand and st.by_hand or nil, held = st.held and true or false, fleet = net and {net.all_construction_robots, net.all_logistic_robots}, room = E.room(), solar = st.solar_planned, cut_off = #st.dark, load = st.live_mw, supply = generation(st), stuck = st.stuck, ghosted = st.ghosted, power = st.eei and st.eei.valid and st.eei.energy / 5e8,
     target = {G.target(st)}, research = {tech.level, E.force().research_progress}, study = E.force().current_research and E.force().current_research.name, wall = st.wall, locked = st.cfg.known and K.needs(st) or nil, bots = net and {net.available_construction_robots, net.available_logistic_robots}}
 end

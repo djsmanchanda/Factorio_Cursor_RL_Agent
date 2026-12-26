@@ -1,0 +1,75 @@
+-- Path: forge/belt/exports.lua | Purpose: Collect off-world supplies before the Aquilo refit monopolises the hauler.
+local M = {}
+local fiber, turret = "carbon-fiber", "rocket-turret"
+-- One pickup per stop. The Fulgora items stay aboard for the landing kit.
+local goods = {
+  gleba = {{fiber, 80}},
+  fulgora = {{"superconductor", 60}, {"holmium-plate", 100}},
+}
+function M.enabled(st)
+  if not st.cfg or not st.cfg.industrial_exports then return false end
+  for _,t in ipairs(st.trips or {}) do if t.world == "aquilo" then return true end end
+  return false
+end
+
+-- A landing pad is a provider to robots. Register it for the home engineer
+-- too, since the hand planner counts only the inventories it can visit.
+function M.receive(st)
+  if not M.enabled(st) or not st.pad_outer or not st.pad or not st.pad.valid or st.export_pad == st.pad then return end
+  local point = st.pad.get_requester_point()
+  local sec = point.sections[1] or point.add_section()
+  sec.set_slot(6, {value={type="item",name=fiber,quality="normal"}, min=80, import_from=storage.world or "nauvis"})
+  if st.hand then
+    local found = false
+    for _,q in ipairs(st.hand.out) do if q.ent.e == st.pad then found = true end end
+    if not found then
+      local x,y = st.pad.position.x,st.pad.position.y
+      st.hand.out[#st.hand.out+1] = {ent={n=st.pad.name,e=st.pad,x=x,y=y},x=x,y=y}
+    end
+  end
+  st.export_pad = st.pad
+end
+
+local function home(st,n)
+  local stock = (st.stock_seen or {})[n] or 0
+  if st.pad and st.pad.valid then
+    stock = math.max(stock,st.pad.get_inventory(defines.inventory.cargo_landing_pad_main).get_item_count(n))
+  end
+  return stock
+end
+local function required(st,n,amount,holds)
+  if n ~= fiber then return amount end
+  return math.max(0,amount - 20 * (home(st,turret) + holds(st,turret)) - home(st,fiber))
+end
+
+-- Run this check before any platform deconstruction or manual freight order.
+-- The home mall can build the turrets only after the fiber has landed.
+function M.gap(st,holds)
+  if not M.enabled(st) or st.ship.polar then return end
+  for _,world in ipairs{"gleba","fulgora"} do
+    for _,v in ipairs(goods[world]) do
+      local n = v[1]
+      local gap = required(st,n,v[2],holds) - (n == fiber and 0 or holds(st,n))
+      if gap > 0 then return world,n,gap end
+    end
+  end
+end
+
+function M.pick(st,t,holds,now)
+  if not M.enabled(st) or st.ship.polar or not t.first or not goods[t.world] then return end
+  if now < (t.export_retry or 0) or not (t.col.silo and t.col.silo.valid) then return end
+  if st.ship.pick and st.trips[st.ship.pick] == t then return end
+  if t.world == "fulgora" then
+    local m = t.col.role["electromagnetic-science-pack"]
+    if not m or not m.valid or m.products_finished == 0 then return end
+  end
+  for _,v in ipairs(goods[t.world]) do
+    local n = v[1]
+    local target = required(st,n,v[2],holds)
+    local delta = target - holds(st,n)
+    if delta > 0 and (t.col.stock_seen[n] or 0) >= delta then
+      return {name=n, target=target, amount=delta}
+    end
+  end
+end
+return M

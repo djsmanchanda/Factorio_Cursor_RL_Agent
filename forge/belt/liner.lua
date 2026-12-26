@@ -1,8 +1,8 @@
--- Path: forge/belt/liner.lua | Purpose: The freighter that flies between home and the first colony by the game's own schedule, for good.
+-- Path: forge/belt/liner.lua | Purpose: Recurring supplies and science for the inner colonies, independent of the passenger ship.
 --
 -- The hauler takes the engineer and everything the colony begins with. While it is away the silo at home has a rocket standing ready and nothing to send, so that is when this ship is
 -- built, as soon as the material of the colony's own silo is on its way (both take processing units, and at home those are the shortest): a blueprint round a new hub, and the game itself asks for the missing building material and packs it, mixed, into rockets. Whatever the hauler loads goes first.
--- Then it gets one schedule, home and colony in turn, and requests for either end. Nobody tells it when to leave: it does as soon as all that the planet below should give is aboard, with
+-- Each round trip gets a two-stop schedule, chosen only at home. The game leaves as soon as all that the planet below should give is aboard, with
 -- magazines and fuel for the way. What asteroids knocked off counts as a request too, so it does not leave with a hole in it. (Two conditions of the game that look right are not: `fuel_full` never comes
 -- true with chemical plants that pump straight into the thruster, and `damage_taken` makes a ship leave because it was hit.)
 local E = require("engine")
@@ -16,9 +16,15 @@ local PACKS, FEW, HOLD, TILE, STARTER = 1000, 200, 20, "space-platform-foundatio
 local function home() return storage.world or "nauvis" end
 local function at(o) return o.p.space_location and o.p.space_location.name end
 -- The hauler hangs over home and loads: its rockets go first.
-local function busy(st) local s = st.ship; local p = s and s.p; return p and p.valid and p.space_location and p.space_location.name == home() and s.route and true or false end
+local function busy(st)
+  local s = st.ship
+  return st.silo.use_transitional_requests == false or s and s.p and s.p.valid and at(s) == home() and s.route and s.to ~= home() or false
+end
 -- What the mall has ready for it on the ground.
 local function ground(st, want)
+  -- A paused liner cannot spend its reservation while a manual load owns
+  -- the silo. Keep that stock available to the engineer until it reopens.
+  if st.liner.multi and busy(st) then st.standing_more = {}; return end
   local l = {}
   for n, q in pairs(want) do if q > 0 then l[#l + 1] = {n, q} end end
   table.sort(l, function(a, b) return a[1] < b[1] end)
@@ -50,8 +56,24 @@ function L.borrow(lent, left, bom)
     if k > 0 then left[n], lent[n] = (left[n] or 0) + k, lent[n] - k end
   end
 end
--- Does it look after this colony?
-function L.serves(st, t) return st.liner and st.liner.step == "run" and st.trips and st.trips[1] == t or false end
+-- Release a shared stop on departure, so the hauler can collect industrial
+-- exports while this load is still on its way home. Old saves used route one.
+function L.serves(st, t)
+  local o = st.liner
+  return o and o.step == "run" and not o.inbound and o.p and o.p.valid and st.trips and st.trips[o.route or 1] == t or false
+end
+
+local function running(t)
+  return t and t.world ~= "aquilo" and t.step == "run" and t.col and t.col.landed and t.col.want
+end
+local function taken(st, i)
+  local s = st.ship
+  return s and (s.pick == i or s.to == st.trips[i].world or s.route == i and s.to ~= home())
+end
+local function dim(world)
+  local loc = prototypes.space_location
+  return loc and loc[world].solar_power_in_space < loc[home()].solar_power_in_space
+end
 
 local function has(n, q, how) return {type = "item_count", compare_type = how or "and", condition = {first_signal = {type = "item", name = n}, comparator = ">=", constant = q}} end
 local function after(ticks) return {type = "time", ticks = ticks, compare_type = "or"} end
@@ -65,17 +87,22 @@ function L.schedule(world, X)
   }
 end
 -- What the colony lacks, the lightest orders first, as far as the hold goes; what the hauler is bringing is not ordered twice.
-function L.load(st, col, X)
-  local s, names, list, room, coming = st.ship, {}, {}, HOLD, {}
+function L.load(st, col, X, prior)
+  local s, names, list, room, coming = st.ship, {}, prior or {}, HOLD, {}
+  for n, q in pairs(list) do room = room - ceil(q / prototypes.item[n].stack_size) end
   -- (what it is loading, or still has aboard. By its last order alone the parts of a rocket counted as on their way for a hundred thousand ticks, while the packs lay beside an empty silo)
-  if busy(st) then coming = s.load or {} else for n in pairs(col.want or {}) do coming[n] = X.holds(st, n) end end
+  local trip = s and st.trips[s.route or 0]
+  if trip and trip.col == col and s.to ~= home() then
+    if busy(st) then coming = s.load or {} else for n in pairs(col.want or {}) do coming[n] = X.holds(st, n) end end
+  end
   for n, q in pairs(col.want or {}) do if q > (coming[n] or 0) then names[#names + 1] = n end end
   local function stacks(n) return ceil((col.want[n] - (coming[n] or 0)) / prototypes.item[n].stack_size) end
   table.sort(names, function(a, b) local p, q = stacks(a), stacks(b); if p ~= q then return p < q end return a < b end)
   for _, n in ipairs(names) do
     local size = prototypes.item[n].stack_size
-    local k = min(col.want[n] - (coming[n] or 0), room * size)
-    if k > 0 then list[n] = k; room = room - ceil(k / size) end
+    local old = list[n] or 0
+    local k = min(col.want[n] - (coming[n] or 0), (room + ceil(old / size)) * size)
+    if k > old then list[n] = k; room = room + ceil(old / size) - ceil(k / size) end
   end
   return list
 end
@@ -87,39 +114,130 @@ local function order(st, view, memo, list, from, least, X)
   for n in pairs(list) do names[#names + 1] = n end
   table.sort(names)
   for i, n in ipairs(names) do key[i] = n .. list[n]; sum = sum + X.holds(view, n) end
-  key = table.concat(key, " ")
+  key = #key > 0 and from .. " " .. table.concat(key, " ") or ""
   local s = st.silo
   if sum ~= memo.sum or from == home() and (s.rocket_silo_status ~= defines.rocket_silo_status.rocket_ready or not s.get_inventory(defines.inventory.rocket_silo_rocket).is_empty()) then memo.sum, memo.t = sum, game.tick end
   if key == memo.key and (from ~= home() or key == "" or game.tick - memo.t < 6000) then return end
   memo.key, memo.t = key, game.tick
   X.orders(view, memo, list, from, least)
 end
-local function serve(st, o, t, X)
-  local here, view = at(o), {ship = o, silo = st.silo, cfg = st.cfg}
+-- A full Nauvis pad can leave several different sciences aboard between stops.
+-- Keep a single shared allowance for them and never displace the next supply load.
+local function science(st, view, t, X)
+  if view.ship.multi and not (t.col.silo and t.col.silo.valid) then return 0 end
   local pack = C.PLANET[t.world].PACK
+  local room = PACKS
+  for _, q in ipairs(st.trips) do
+    if q.col then room = room - X.holds(view, C.PLANET[q.world].PACK) end
+  end
+  if (view.ship.multi or st.cfg and st.cfg.export_kit) and st.pad and st.pad.valid then
+    local pad = st.pad.get_inventory(defines.inventory.cargo_landing_pad_main)
+    room = min(room, 400 - pad.get_item_count(pack) - X.holds(view, pack))
+  end
+  return min(room, (t.col.stock_seen or {})[pack] or 0)
+end
+
+-- Round robin over colonies with work. A failed load takes a turn too.
+-- Neither a continuously hungry colony nor an empty silo can pin the route.
+local function available(st, i)
+  local t = st.trips[i]
+  return running(t) and t.col.pad and t.col.pad.valid and not taken(st, i)
+end
+local function next_stop(st, o, view, X)
+  for k = 1, #st.trips do
+    local i = ((o.last or 0) + k - 1) % #st.trips + 1
+    local t = st.trips[i]
+    if available(st, i) and (o.retry ~= i or game.tick >= o.retry_t) then
+      if next(t.col.want) or science(st, view, t, X) >= FEW then return i end
+    end
+  end
+  return 0
+end
+
+local function schedule(o, t, X)
+  o.out_n = X.OUT
+  o.p.schedule = {current = 1, records = L.schedule(t.world, X)}
+  o.p.paused = false
+end
+
+local function dispatch(st, o, view, X)
+  local i = o.route
+  if o.multi and i ~= 0 then
+    if o.p.paused and game.tick - o.came >= 60000 then
+      o.retry, o.retry_t = i, game.tick + 3600
+      o.last, i = i, 0
+    elseif not available(st, i) then
+      o.last, i = i, 0
+    end
+  end
+  if i == 0 then i = next_stop(st, o, view, X) end
+  local t = st.trips[i]
+  if i ~= o.route or i == 0 then
+    o.route, o.list, o.came = i, nil, game.tick
+    if not t then
+      o.p.paused, st.standing_more = true, nil
+      S.spare(o.ents, "iron-plate", 0)
+      order(st, view, o.out, {}, home(), nil, X)
+      order(st, view, o.back, {}, home(), nil, X)
+      return
+    end
+    schedule(o, t, X)
+  end
+  if not o.big and dim(t.world) then
+    -- The wider guns and extra panels must be built before visiting a dimmer planet.
+    -- Reuse the same hub and request sections, including on a resumed small ship.
+    o.p.paused, o.big, o.step = true, true, "build"
+    order(st, view, o.out, {}, home(), nil, X)
+    order(st, view, o.back, {}, home(), nil, X)
+    o.ents, o.tiles = Ship.plan(true)
+    S.solid(o.tiles)
+    S.lay(o.p, o.ents, o.tiles)
+    E.log{event = "liner", step = "grows", to = t.world}
+    return
+  end
+  return t
+end
+
+local function serve(st, o, X)
+  local here, view = at(o), {ship = o, silo = st.silo, cfg = st.cfg}
+  local t = st.trips[o.route]
+  o.out, o.back = o.out or {}, o.back or {}
   -- (the pad takes four hundred the moment it arrives: what it brought is what it had in flight)
-  if not here then o.had = X.holds(view, pack) end
+  if not here and t then o.had = X.holds(view, C.PLANET[t.world].PACK) end
+  if here == home() and not o.multi and not (st.cfg and st.cfg.recurring_liner == false) then
+    for i = 2, #st.trips do
+      if running(st.trips[i]) then o.multi = true; break end
+    end
+  end
   if here ~= o.at then
+    if o.multi and t and o.at == t.world and not here then o.inbound = true end
     o.at = here
     if here then E.log{event = "liner", step = "at", at = here, magazines = X.holds(view, Ship.AMMO), packs = o.had or 0} end
     if here == home() then
-      if (o.had or 0) > 0 then t.first = t.first or game.tick end
-      o.list, o.came = nil, game.tick
+      if t and (o.had or 0) > 0 then t.first = t.first or game.tick end
+      o.list, o.came, o.had, o.inbound = nil, game.tick, nil, nil
+      if o.multi then o.last, o.route = o.route, 0 end
     end
   end
   -- (missing pieces are asked for at home only: over the colony that request would never be met)
   o.p.hub.request_missing_construction_materials = here == home() and not busy(st)
-  local pickup = st.ship.pick == 1
-  if here == t.world then
-    if pickup and o.back and o.back.key ~= "" then order(st, view, o.back, {}, t.world, nil, X) end
+  if here == home() then
+    t = dispatch(st, o, view, X)
+    if t and o.out_n ~= X.OUT then schedule(o, t, X) end
+  end
+  if not t then return end
+  local pack = C.PLANET[t.world].PACK
+  local pickup = st.ship and st.ship.pick == o.route or o.multi and taken(st, o.route)
+  if here == t.world or o.inbound then
+    if pickup or o.inbound then order(st, view, o.back, {}, t.world, nil, X) end
     return
   end
   -- plates for magazines, spare parts, and what the colony lacks. What comes up in the first minutes of a stop is still taken: a colony
   -- that finds something new to ask for all the time would keep it here
   if here == home() and (not o.list or game.tick - (o.came or 0) < 20000) then
-    local new = L.load(st, t.col, X)
-    if o.list then for n, q in pairs(new) do o.list[n] = max(o.list[n] or 0, q) end
-    else o.list = new; E.log{event = "liner", step = "loads", list = new} end
+    local new = L.load(st, t.col, X, o.list)
+    if not o.list then E.log{event = "liner", step = "loads", to = t.world, list = new} end
+    o.list = new
   end
   -- (plates as long as magazines are missing: with a thousand of those aboard it once waited sixty thousand ticks for plates, and the silo looked at nothing else)
   local few, own = Ship.KEEP - X.holds(view, Ship.AMMO), o.list and o.list["iron-plate"] or 0
@@ -133,24 +251,29 @@ local function serve(st, o, t, X)
     for n, q in pairs(list) do want[n] = (want[n] or 0) + max(0, q - X.holds(view, n)) end
     ground(st, want)
   end
-  o.out, o.back = o.out or {}, o.back or {}
   -- (a thousand plates before anything else: the magazines take longest, and the silo picks as it likes among what stands on one list)
   if here == home() and X.holds(view, Ship.AMMO) + (X.holds(view, "iron-plate") - own) / 4 < 250 then list = {["iron-plate"] = list["iron-plate"]} end
   order(st, view, o.out, busy(st) and {} or list, home(), nil, X)
   -- (a hold that is all but full asks for no more: less than a rocket's smallest load never comes, and it waited its whole time for that)
-  local held, there = X.holds(view, pack), pickup and 0 or t.col.stock_seen[pack] or 0
-  order(st, view, o.back, there >= FEW and PACKS - held >= FEW and {[pack] = min(PACKS, held + there)} or {}, t.world, FEW, X)
+  local held, there = X.holds(view, pack), pickup and 0 or science(st, view, t, X)
+  order(st, view, o.back, there >= FEW and {[pack] = held + there} or {}, t.world, FEW, X)
+  if here == home() and o.multi then
+    local useful = there >= FEW
+    for n in pairs(o.list) do if t.col.want[n] and X.holds(view, n) > 0 then useful = true end end
+    if o.p.paused ~= (not useful) then o.p.paused = not useful end
+  end
 end
 
 function L.tick(st, X)
   local o, t = st.liner, st.trips and st.trips[1]
   if not o then
-    if not (st.ship and st.ship.hauler and t and t.step == "run" and t.col and t.col.landed and t.col.want) or busy(st) then return end
+    if not (st.ship and st.ship.hauler and running(t)) or busy(st) then return end
     for n, q in pairs(X.silo_open(t)) do if X.holds(st, n) < q then return end end
-    o = {step = "pack"}; st.liner = o
-    o.ents, o.tiles = Ship.plan(); S.solid(o.tiles)
+    o = {step = "pack", big = dim(t.world)}; st.liner = o
+    o.ents, o.tiles = Ship.plan(o.big); S.solid(o.tiles)
     E.log{event = "liner", step = "drawn"}
   end
+  o.route = o.route or 1
   if o.p and not o.p.valid then E.log{event = "liner", step = "lost"}; st.liner, st.standing_more = nil, nil; return end
   if o.step == "pack" then
     -- its parts are made meanwhile, and lie ready when the hub is up
@@ -167,22 +290,23 @@ function L.tick(st, X)
     E.log{event = "liner", step = "hub"}
   elseif o.step == "build" then
     local open, want = S.tend(o.p, o.ents), S.missing(o.p)
+    if open > 0 and game.tick % 300 < 60 then S.lay(o.p, o.ents, o.tiles) end
     ground(st, want)
     o.p.hub.request_missing_construction_materials = not busy(st)
     if open > 0 or next(want) then return end
-    o.step, o.out_n = "run", X.OUT
-    o.p.schedule = {current = 1, records = L.schedule(t.world, X)}
-    o.p.paused = false
+    o.step, o.came = "run", game.tick
+    schedule(o, st.trips[o.route], X)
     E.log{event = "liner", step = "built"}
   elseif o.p.hub then
-    if o.out_n ~= X.OUT and at(o) == home() then o.out_n = X.OUT; o.p.schedule = {current = 1, records = L.schedule(t.world, X)} end
     if game.tick % 300 < 60 and S.tend(o.p, o.ents) > 0 then S.lay(o.p, o.ents, o.tiles) end
-    if game.tick % 600 < 60 or at(o) ~= o.at then serve(st, o, t, X) end
+    local pickup = st.ship and st.ship.pick == o.route and o.back and o.back.key ~= ""
+    if game.tick % 600 < 60 or at(o) ~= o.at or pickup then serve(st, o, X) end
   end
 end
 function L.report(st)
   local o = st.liner
   if not o then return nil end
-  return {step = o.step, at = o.p and o.p.valid and (at(o) or "flight") or nil, mags = o.p and o.p.valid and o.p.hub and o.p.hub.get_item_count(Ship.AMMO) or nil}
+  local t = st.trips and st.trips[o.route or 1]
+  return {step = o.step, route = t and t.world, at = o.p and o.p.valid and (at(o) or "flight") or nil, mags = o.p and o.p.valid and o.p.hub and o.p.hub.get_item_count(Ship.AMMO) or nil}
 end
 return L
