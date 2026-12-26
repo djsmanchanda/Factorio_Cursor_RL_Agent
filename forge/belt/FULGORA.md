@@ -39,7 +39,7 @@ A full filtered tap simply misses the next item. Barred providers reserve silo s
 
 ## Bootstrap and export
 
-When a landing pad lacks space for outstanding deliveries, its logistics point temporarily moves unrequested stacks to the colony storage chests. Existing partial stacks count toward available space. A colony still needs storage and working logistic robots.
+When a landing pad lacks space for outstanding deliveries, its logistics point temporarily moves unrequested stacks to the colony storage chests. Existing partial stacks count toward available space. This starts only once the colony has a storage chest and logistic robots: trashed goods sit in separate slots that the engineer and the stock count do not see.
 
 The engineer mines a vault for recycling, crafts rods and recyclers from the kit, and builds with robots. A first recovered ore unlocks solution. Melt one ice to 20 water. Two ore, one stone and 10 water make 100 solution. A plate costs 20 solution. After 50 plates the workshop can assemble plants, each costing 150 plates, 50 steel, 50 blue circuits and 50 imported refined concrete. Release the plate belt when all four stand.
 
