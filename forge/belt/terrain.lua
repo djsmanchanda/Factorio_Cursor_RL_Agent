@@ -28,16 +28,23 @@ function T.use(name)
 end
 -- One table per row: a flat one has more than 2^20 entries on a wide map, and from there on Lua takes minutes to fill it.
 local function prefix(cells)
+  -- An empty source row leaves every prefix unchanged. The survey and router
+  -- only read completed rows, so the previous row can stand for the whole gap.
+  local used = {}
+  for k in pairs(cells) do used[math.floor(k / W) + 1] = true end
   local top = {[0] = 0}
   for x = 1, W - 1 do top[x] = 0 end
   local p = {[0] = top}
   for y = 1, W - 1 do
-    local sum, line, from = 0, {[0] = 0}, (y - 1) * W - 1
-    for x = 1, W - 1 do
-      sum = sum + (cells[from + x] or 0)
-      line[x] = top[x] + sum
+    if used[y] then
+      local sum, line, from = 0, {[0] = 0}, (y - 1) * W - 1
+      for x = 1, W - 1 do
+        sum = sum + (cells[from + x] or 0)
+        line[x] = top[x] + sum
+      end
+      top = line
     end
-    p[y], top = line, line
+    p[y] = top
   end
   return p
 end
