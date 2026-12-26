@@ -69,6 +69,24 @@ requires 7 GiB available and counts all Factorio processes against the lower of 
 Older forge.run jobs share the launch lock but have no ticket. Submit all new Starship games through the FIFO for ordering.
 After an interrupted worker, inspect any .running tickets and their logs before resubmitting unfinished work under new names.
 
+### Tracing a belt run
+
+Set `"trace_ticks":true` on a disposable game to record the state after every simulation tick. The recorder writes
+`script-output/ticks.tsv` on changes and every 600 ticks. Each row covers its tick through the tick before the next row.
+The last observation alone says nothing about subsequent ticks. The tab-separated columns are
+
+    tick  world  engineer  technology  lab_state  construction_total  available  silo_parts  silo_status  ship_location  queued  active  power_hold  research_wall  plan_tick
+
+The walking flag means commanded movement. Lab progress means an increase since the previous tick on the same research.
+Robot counts cover the home network. The last three flags mark a power constraint, a research constraint and a planner invocation.
+A resource can be busy in parallel with another. This optional trace adds I/O and does not measure CPU time.
+
+For campaign archives with the older 60-tick `script-output/trace.jsonl` and 600-tick `forge.jsonl` reports, use
+`python3 forge/critical.py OUTPUT RUN_DIR ...`. Open OUTPUT/index.html to select a run and target.
+Each stack follows the latest observed prerequisite back from that target. Its width is elapsed game time and its top
+frame is the resource state sampled during that interval. This is a partial dependency graph for the default itinerary.
+Missing dependencies, activity within a sample and alternative schedules cannot be recovered. Verify savings with paired games.
+
 ## Rules it keeps
 
 - Everything is a blueprint ghost, paid for with real items and built by robots. Nothing is spawned.
