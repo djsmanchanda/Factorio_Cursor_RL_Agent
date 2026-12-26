@@ -50,6 +50,8 @@ very large bases. (`max-threads` in the game's settings is about drawing the pic
 | `single` | 2 | about 90% of its speed alone | 4,400 ticks a second |
 | `many` (default) | as many as fit into memory (2.5 GB each), 12 at most | half of it | 12,000 to 14,000 |
 
+The cohort worker [streams completed game logs](result-collection.md) and retains one summary per arm.
+
 All games get large memory pages from Linux (`forge.env`): 13% faster, same results.
 
 **A limit for one machine.** A file `at_once` in the lab folder with a number in it, such as `2`, holds back every game started with `forge.run` until fewer than that many run there (`forge.turn`),
