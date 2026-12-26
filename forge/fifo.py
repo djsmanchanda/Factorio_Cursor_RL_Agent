@@ -67,6 +67,16 @@ def spawn(d, args, fixture=False, output="stdout.txt"):
                                 stdout=out, stderr=subprocess.STDOUT)
 
 
+def cpu_root():
+    """Only touch the delegated subtree belonging to this transient service."""
+    path = Path("/sys/fs/cgroup" + Path("/proc/self/cgroup").read_text().strip().split("::")[-1])
+    if path.name != "manager" or path.parent.name != "forge-operations.service":
+        raise RuntimeError("expected a delegated Forge worker")
+    root = path.parent
+    (root / "cgroup.subtree_control").write_text("+cpu")
+    return root
+
+
 class Game:
     def __init__(self, ticket, job, mode, worker):
         self.ticket = ticket
@@ -76,8 +86,36 @@ class Game:
         self.meta = dict(name=self.d.name, dir=str(self.d), started=time.time(), mode=mode,
                          origin=job["origin"], worker=worker, ticket=job["ticket"])
         self.p = None
+        self.group = None
+        self.percent = self.cpu_error = None
         self.generating = False
         self.tick = self.first_tick = self.first_sample = None
+
+    def start_engine(self, args, **options):
+        self.p = spawn(self.d, args, **options)
+        if self.group:
+            try:
+                self.group.mkdir(exist_ok=True)
+                # The worker has not reaped this child, so its PID cannot be reused.
+                (self.group / "cgroup.procs").write_text(str(self.p.pid))
+                self.cpu_error = None
+            except OSError as exc:
+                self.cpu_error = str(exc)
+                self.group = None  # Keep playing even if CPU delegation fails.
+
+    def set_speed(self, percent):
+        if not self.group or (percent == self.percent and not self.cpu_error):
+            return False
+        try:
+            quota = "max" if percent is None else str(percent * 1000)
+            (self.group / "cpu.max").write_text(f"{quota} 100000")
+        except OSError as exc:
+            self.cpu_error = str(exc)
+            return False
+        self.cpu_error = None
+        self.percent = percent
+        self.meta.setdefault("cpu_changes", []).append(dict(time=time.time(), tick=self.tick, percent=percent))
+        return True
 
     def launch(self):
         d, job = self.d, self.job
@@ -92,14 +130,14 @@ class Game:
             cached = forge.LAB / "maps" / (seed + ".zip")
             if not cached.exists():
                 self.generating = True
-                self.p = spawn(d, map_command(d, seed), output="generation.log")
+                self.start_engine(map_command(d, seed), output="generation.log")
                 return
             shutil.copyfile(cached, save)
         self.meta["save_sha256"] = forge.digest(save)
         if job["save_sha256"] and self.meta["save_sha256"] != job["save_sha256"]:
             raise ValueError("frozen save changed")
         forge.atomic(d / "launch.json", self.meta)
-        self.p = spawn(d, command(d, job), bool(job.get("command")))
+        self.start_engine(command(d, job), fixture=bool(job.get("command")))
         if job.get("command"):
             self.p.stdin.write(("/" + job["command"] + " " + json.dumps(job["cfg"]) + "\n").encode())
             self.p.stdin.flush()
@@ -112,6 +150,9 @@ class Game:
             except subprocess.TimeoutExpired:
                 self.p.kill()
                 self.p.wait()
+        if self.group:
+            with contextlib.suppress(OSError):
+                self.group.rmdir()
         code = self.p.returncode if self.p is not None else None
         if state == "failed" and not error:
             output = self.d / ("generation.log" if self.generating else "stdout.txt")
@@ -228,11 +269,17 @@ def work(limit, memory, gap, refill=False, mode="many", desktop=False, once=Fals
         worker = dict(managed=True, host=socket.gethostname(), pid=os.getpid(), mode=mode,
                       limit=limit, memory=memory, gap=gap, desktop=desktop or balance.desktop_host(),
                       revision=load(forge.ROOT / "worker.json"), unit=unit)
+        try:
+            root = cpu_root()
+        except OSError as exc:
+            root = None
+            print("CPU delegation unavailable, slot limits only:", exc, flush=True)
+        worker["live_cpu"] = root is not None
         reconcile(jobs)
         lock.truncate(0)
         json.dump(worker, lock)
         lock.flush()
-        manager = Manager(jobs, worker, deadline, refill, once)
+        manager = Manager(jobs, worker, deadline, refill, once, root)
         try:
             manager.loop()
         finally:
@@ -260,7 +307,8 @@ def read_ticket(ticket):
 
 
 class Manager:
-    def __init__(self, jobs, worker, deadline, refill, once):
+    def __init__(self, jobs, worker, deadline, refill, once, root=None):
+        self.root = root
         self.jobs, self.worker = jobs, worker
         self.deadline, self.refill, self.once = deadline, refill, once
         self.control = balance.Balance(worker["desktop"])
@@ -294,8 +342,15 @@ class Manager:
         mode, target = worker["mode"], 0
         try:
             override = active_controls(self.jobs)
+            limit = effective_limit(worker, override)
+            for game in self.active:
+                setting = override.get("slow:" + game.d.name, {})
+                percent = setting.get("percent") if setting.get("ticket") == game.job["ticket"] else None
+                if game.set_speed(percent):
+                    # Never score a slot trial across a manual speed change.
+                    self.control.snapshot = self.control.baseline = None
+                    self.next_record = 0
             mode = override.get("mode", mode)
-            limit = min(worker["limit"], override.get("limit", worker["limit"]))
             if mode not in ("many", "single") or not isinstance(limit, int) or limit < 0:
                 raise ValueError("invalid controls")
             if ticket and job["mode"] == "single":
@@ -304,7 +359,9 @@ class Manager:
                 mode = "single"
             target, reason = self.control.decide(now, ticks, bool(waiting), mode, limit, health)
             self.throttle()
-            if ticket and not self.draining:
+            if any(g.cpu_error for g in self.active):
+                reason = "CPU control unavailable, admissions paused"
+            elif ticket and not self.draining:
                 reason = self.admit(ticket, job, mode, target, now, reason)
         except (ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError) as exc:
             reason = f"blocked: {exc}"
@@ -314,7 +371,9 @@ class Manager:
             self.control.rates, self.control.total = {}, None
         state = dict(time=time.time(), worker=worker, mode=mode, target=target, reason=reason, health=health,
                      aggregate_tps=self.control.total, tps=self.control.rates, quota_cores=self.quota, available_seconds=round(self.deadline-now),
-                     active={g.d.name: dict(tick=g.tick, pid=g.p.pid, started=g.meta["started"]) for g in self.active},
+                     active={g.d.name: dict(tick=g.tick, pid=g.p.pid, started=g.meta["started"], ticket=g.job["ticket"],
+                                              cpu_percent=g.percent, cpu_error=g.cpu_error,
+                                              remaining_seconds=round(g.job["seconds"] - (now - g.started))) for g in self.active},
                      waiting=len(list(self.jobs.glob("*.waiting"))))
         forge.atomic(self.jobs / "status.json", state)
         if reason != self.reason or now >= self.next_record:
@@ -345,6 +404,9 @@ class Manager:
         if any(g.generating and g.job["cfg"]["map"] == job["cfg"].get("map") for g in self.active):
             return "creating shared map"
         with locked(forge.LAB / ".gate", True):
+            # The operator may have lowered the cap since the tick began.
+            if len(self.active) >= effective_limit(self.worker, active_controls(self.jobs)):
+                return "slot limit changed"
             # Wide late-game saves have exceeded 6 GiB. Keep reserving growth
             # while any long game is resident, including during short backfills.
             long_game = any(j["resume"] or j["ticks"] >= 1_000_000 for j in [job, *(g.job for g in self.active)])
@@ -355,6 +417,8 @@ class Manager:
                 return "queue changed"
             running = ticket.rename(ticket.with_suffix(".running"))
             game = Game(running, job, mode, self.worker)
+            if self.root:
+                game.group = self.root / ("run-" + uuid.uuid4().hex)
             try:
                 game.launch()
             except (OSError, ValueError, KeyError) as exc:
@@ -397,6 +461,7 @@ def service(args):
     unit = "forge-operations.service"
     desktop = balance.desktop_host() or args.desktop
     cmd = ["systemd-run", "--user", "--collect", "--unit", unit, "-p", f"RuntimeMaxSec={args.runtime}",
+           "-p", "Delegate=cpu", "-p", "DelegateSubgroup=manager",
            "-p", "KillMode=control-group", "-p", "Nice=10" if desktop else "Nice=5",
            "-p", "CPUWeight=15" if desktop else "CPUWeight=70", "-p", "IOWeight=20",
            "--setenv=FORGE_LAB=" + str(forge.LAB), sys.executable, "-u", str(code / "fifo.py"), "work",
@@ -405,14 +470,54 @@ def service(args):
     subprocess.run(cmd, check=True)
 
 
+def effective_limit(worker, settings):
+    cap = min(worker["limit"], settings.get("limit", worker["limit"]))
+    for key, value in settings.items():
+        if key.startswith("slow:"):
+            cap = min(cap, value["slots"])
+    return cap
+
+
 def active_controls(jobs):
     current = load(jobs / "controls.json", {})
     if not isinstance(current, dict):
         raise ValueError("invalid controls")
     for key, entry in current.items():
-        if key not in ("mode", "limit") or not isinstance(entry, dict) or "value" not in entry:
+        if not isinstance(entry, dict) or "value" not in entry:
+            raise ValueError("invalid controls")
+        if key.startswith("slow:"):
+            rule = entry["value"]
+            if (not isinstance(rule, dict) or not rule.get("ticket") or type(rule.get("slots")) is not int
+                    or rule["slots"] < 0 or type(rule.get("percent")) is not int or not 10 <= rule["percent"] <= 95):
+                raise ValueError("invalid slowdown")
+        elif key not in ("mode", "limit"):
             raise ValueError("invalid controls")
     return {key: entry["value"] for key, entry in current.items() if entry.get("until", float("inf")) > time.time()}
+
+
+def slow_runs(jobs, current, args):
+    report = load(jobs / "status.json", {})
+    if not forge.worker_ready() or time.time() - report.get("time", 0) > 15 or not report["worker"].get("live_cpu"):
+        raise ValueError("need a live worker with per-game CPU delegation")
+    active = report["active"]
+    settings = active_controls(jobs)
+    names = set(args.names)
+    for name in names:
+        run = active.get(forge.validate_name(name))
+        if (not run or run.get("cpu_error") or not (jobs / (run["ticket"] + ".running")).exists()):
+            raise ValueError(f"{name} is not a controllable active game")
+    # Existing pauses and explicit limits are independent. Each newly selected
+    # game reserves one fewer future slot, even after that game finishes.
+    prior = min([len(active)] + [v["slots"] for k, v in settings.items() if k.startswith("slow:")])
+    new = sum("slow:" + name not in settings for name in names)
+    slots = max(0, prior - new) if args.slots is None else args.slots
+    if not names or not 10 <= args.percent <= 95 or not 0 <= slots <= len(active):
+        raise ValueError("use 10–95 percent and a slot ceiling between zero and current occupancy")
+    for name in names:
+        entry = {"value": dict(ticket=active[name]["ticket"], percent=args.percent, slots=slots)}
+        if args.minutes:
+            entry["until"] = time.time() + args.minutes * 60
+        current["slow:" + name] = entry
 
 
 def controls(jobs, args):
@@ -420,15 +525,22 @@ def controls(jobs, args):
     with locked(forge.LAB / ".gate"):
         path = jobs / "controls.json"
         current = {} if args.action == "auto" else load(path, {})
-        if args.action != "auto":
+        if args.action == "slow":
+            slow_runs(jobs, current, args)
+        elif args.action == "restore":
+            for key in list(current):
+                if key.startswith("slow:") and (not args.names or key[5:] in args.names):
+                    del current[key]
+        elif args.action != "auto":
             key = "mode" if args.action == "mode" else "limit"
             value = 0 if args.action == "pause" else getattr(args, key)
             current[key] = {"value": value}
             if args.minutes:
                 current[key]["until"] = time.time() + args.minutes * 60
         forge.atomic(path, current)
+        owner = os.getenv("T3CODE_THREAD_ID") or os.getenv("FORGE_OWNER") or os.getenv("CODEX_THREAD_ID")
         with (jobs / "actions.jsonl").open("a") as log:
-            log.write(json.dumps(dict(time=time.time(), settings=current, owner=os.getenv("T3CODE_THREAD_ID"))) + "\n")
+            log.write(json.dumps(dict(time=time.time(), action=args.action, settings=current, owner=owner)) + "\n")
         return active_controls(jobs)
 
 
@@ -495,9 +607,14 @@ def status(jobs, args):
         return
     print("STALE" if report["stale"] else "LIVE", report.get("mode"), "target", report.get("target"),
           "aggregate TPS", report.get("aggregate_tps"), "decision", report.get("reason"), report.get("health", {}))
+    for key, rule in report["controls"].items():
+        if key.startswith("slow:"):
+            print("slow", key[5:], f'{rule["percent"]}% CPU', "drain to", rule["slots"], "slots")
     for row in report["jobs"]:
         name = row["name"]
-        print(row["state"], name, "tick", report.get("active", {}).get(name, {}).get("tick", row.get("tick")),
+        live = report.get("active", {}).get(name, {})
+        cpu = live.get("cpu_error") or (str(live["cpu_percent"]) + "%" if live.get("cpu_percent") else "auto")
+        print(row["state"], name, "CPU", cpu if live else "-", "tick", live.get("tick", row.get("tick")),
               "TPS", report.get("tps", {}).get(name, row.get("average_tps")), row.get("branch"), row.get("commit", "")[:12], row.get("owner"))
 
 
@@ -526,6 +643,12 @@ def main():
         worker.add_argument("--once", action="store_true", help="exit after draining the queue")
         if action == "start":
             worker.add_argument("--runtime", type=int, default=28800)
+    slow = commands.add_parser("slow", help="cap running games and drain slots without stopping them")
+    slow.add_argument("names", nargs="+")
+    slow.add_argument("--percent", type=int, default=50, help="CPU percent of one core per selected run")
+    slow.add_argument("--slots", type=int, help="ceiling after natural exits, default one fewer slot per selected run")
+    slow.add_argument("--minutes", type=int)
+    commands.add_parser("restore", help="remove named slowdowns, or all if no names").add_argument("names", nargs="*")
     for action in ("mode", "limit", "pause", "auto"):
         ctl = commands.add_parser(action)
         if action == "mode":
@@ -556,17 +679,20 @@ def main():
         if action == "start":
             service(args)
         else:
-            unit = "forge-operations.service" if Path("/proc/self/cgroup").read_text().strip().endswith("/forge-operations.service") else None
+            unit = "forge-operations.service" if Path("/proc/self/cgroup").read_text().strip().endswith("/forge-operations.service/manager") else None
             if not unit or not (forge.ROOT / "worker.json").exists():
                 parser.error("use fifo.py start to freeze and supervise the controller")
             work(args.limit, args.memory, args.gap, refill=args.refill, mode=args.mode, desktop=args.desktop, once=args.once, unit=unit)
     elif action in ("hold", "release", "cancel"):
         ticket_action(args.name, action)
-    elif action in ("mode", "limit", "pause", "auto"):
+    elif action in ("mode", "limit", "pause", "auto", "slow", "restore"):
         if getattr(args, "limit", 0) < 0 or (getattr(args, "minutes", None) is not None and args.minutes <= 0):
             parser.error("use a nonnegative limit and positive duration")
         args.minutes = getattr(args, "minutes", None)
-        print(json.dumps(controls(jobs, args)))
+        try:
+            print(json.dumps(controls(jobs, args)))
+        except ValueError as exc:
+            parser.error(str(exc))
     elif action in ("show", "wait"):
         d = forge.LAB / "runs" / forge.validate_name(args.name)
         if action == "wait":

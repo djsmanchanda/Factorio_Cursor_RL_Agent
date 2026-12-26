@@ -56,3 +56,24 @@ python3 forge/fifo.py status --json
 - **Console** shows measured TPS, host pressure, decisions, queue and history. Use Tab and arrow keys to inspect a run, 1 or m for mode, p for pause, c for a 30-minute one-slot cap, a for automatic control and q to exit. No web port is required. The lab keeps `fifo/history.jsonl` for decisions and `fifo/actions.jsonl` for settings.
 
 These functions replace Laya's occupancy, cooling, automatic targeting, history and operator controls for Forge. Laya's RCON logic, notification routes, machine-wide power changes and services remain separate. The queue enforces the repository workflow. It cannot prevent someone with shell access from invoking an engine binary or running an old checkout. Host-level isolation would require separate OS permissions.
+
+## Slow selected games while they keep running
+
+In the terminal dashboard, use the arrow keys to select an active game. Click **Slow 50%** or press **s**. The selected game gets half of one core and the queue loses one future slot. Repeat on another game to reduce capacity further. **r** restores the selected run. **R** clears all slowdowns, including those retained after a game finishes. Existing pauses, limits and desktop protections still apply.
+
+For example, with eight active games, slow two to 35% of one core each and let the queue drain to six slots:
+
+```sh
+python3 forge/fifo.py slow run-a run-b --percent 35 --slots 6
+python3 forge/fifo.py status
+python3 forge/fifo.py restore run-a run-b
+```
+
+The worker applies changes on its next poll, typically within two seconds. The next two exits free capacity for other applications. After a third exit, the worker may admit one replacement if host health and other limits permit. No run gets cancelled, paused or restarted by these controls. An explicit `limit 6` alone drains to six without slowing any game.
+
+- `--percent` accepts 10–95 and defaults to 50. This is a CPU budget for the entire game process, including its threads. Simulation speed varies with the map. Reducing CPU use does not immediately release the game's RAM.
+- Without `--slots`, the ceiling drops by one per newly selected game, down to zero. To slow games without draining, set it to the current occupancy. A ceiling stays in effect after a selected run ends. The lowest remaining ceiling wins. Use `--minutes 15` to expire the requested slowdown and ceiling together, or `restore` with no names to remove all slowdowns. `auto` also clears unrelated overrides.
+- **Deadlines stay fixed.** Check the selected game's remaining time before slowing a long run. A slow game may reach its existing timeout. Use temporary controls when time is tight.
+- This requires a worker frozen with these changes, systemd with DelegateSubgroup support and the cgroup v2 CPU controller. Only worker-owned games are eligible. The controller changes a per-game CPU quota within its own delegated service. It never accepts operator-supplied PIDs or cgroup paths. A failed quota write appears in status, pauses admissions and is retried while the game continues. The action log records requests and the run receipt records applied CPU changes with timestamps and observed ticks.
+
+In a Miniship CPU probe, lowering scheduling weight reduced CPU use only with direct competition on the same core. A CPU quota worked even on separate cores. In a disposable 360,000-tick game the same process used 98.98%, 34.94%, 49.99% and 99.02% of one core before, during two caps and after restoration. The samples lasted 10, 16, 6 and 8 seconds respectively. These measurements verify control of CPU time. They do not measure foreground app latency.
