@@ -2526,6 +2526,13 @@ local function start()
     for _, u in ipairs(st.units) do local k = u.stage or 0; steps[k + 1] = steps[k + 1] or {step = st.cfg.order[k], bill = {}}; for n, q in pairs(u.bom) do steps[k + 1].bill[n] = (steps[k + 1].bill[n] or 0) + q end end
     helpers.write_file("steps.json", helpers.table_to_json(steps))
   end
+  if st.cfg.scout then
+    local m = st.D.mall
+    local x, y = m.x + floor(m.w / 2), m.y + floor(m.h / 2)
+    E.log{event = "scout", trees = T.trees(x - 64, y - 64, 128, 128),
+      wood = s.count_entities_filtered{type = "tree", position = st.base_port, radius = 200, limit = 1},
+      rate = st.cfg.rate, campus = not st.cfg.campus or st.D2 ~= nil, fail = st.fail or 0}
+  end
   E.log{event = "start", mall = st.mall, units = #st.units, bill = total, fail = st.fail or 0, cfg = st.cfg}
 end
 

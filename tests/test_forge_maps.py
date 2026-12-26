@@ -20,3 +20,26 @@ def test_map_creation_uses_a_slot_and_retries_without_reusing_partial_map(ops):
     assert [g.d.name for g in m.active] == ["first", "second"]
     assert all((g.d / "start.zip").read_bytes() == b"complete" for g in m.active)
     assert all("--test-save" in args for _, args in ops.calls[2:])
+
+
+def test_scout_prefers_clear_ground_at_equal_rate_and_preserves_pins(monkeypatch):
+    import pytest
+    from tests.support.forge_ops import load
+
+    client = load("forge")
+    calls = []
+
+    def probe(name, cfg, **kwargs):
+        assert cfg["max_ticks"] == 1 and cfg["scout"]
+        calls.append(cfg["map"])
+        i = int(cfg["map"].split("-")[1])
+        row = dict(event="scout", trees=[70, 30, 2, 5, 10][i], rate=0.5 if i == 3 else 1,
+                   fail=0, campus=i != 4, wood=i != 2)
+        return dict(state="done", rows=[row])
+
+    monkeypatch.setattr(client, "run", probe)
+    maps = [f"rich-{i}" for i in range(5)]
+    assert client.choose_map("start", maps + maps, {}) == "rich-1"
+    with pytest.raises(ValueError):
+        client.choose_map("start", maps, {"map": "rich-4"})
+    assert calls == maps

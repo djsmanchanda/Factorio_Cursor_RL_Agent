@@ -482,3 +482,5 @@ Colony pad requests now use a separate count from roboport locations. Three of f
 In one replay pair per map from 1.5M saves, electromagnetic packs rose from 2,402 to 3,332 on rich-4 and 2,434 to 3,301 on rich-1 at tick 4,599,600, and from 2,684 to 4,294 on playground by 5.4M.
 Rich-4 completed Aquilo research at tick 4,414,810. Its control on `d58fcb45` peaked at 75.72%. The other controls also included the crash fix. Agricultural science supply still needs investigation.
 All 145 fast tests passed. Use a new belt mod freeze for continued saves and new games. These replays did not cover a start from tick zero or a flight to Aquilo.
+
+- 2026-12-27 03:21 IST — Steam banks compare routed coal and water feeds. Nauvis sites account for trees and the belt client can scout seeds with `--maps`. All 147 fast tests and the offline steam drawing check passed. Rich-4 in-game comparison pending. Use a fresh drawing with the updated mod.

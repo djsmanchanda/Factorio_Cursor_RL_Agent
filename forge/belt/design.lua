@@ -930,7 +930,7 @@ local function heading(rot) return rot == 0 and 3 or rot == 1 and 4 or rot == 2 
 local function heading_a(rot) return rot == 0 and 2 or rot == 1 and 3 or rot == 2 and 4 or 1 end -- +a
 
 -- Free rectangle for a block. `score(F)` gets the frame and returns a cost; the cheapest place that is really free wins.
-local function find_block(st, w, h, a0, b0, cx, cy, reach, score, keepout, margin)
+local function find_block(st, w, h, a0, b0, cx, cy, reach, score, keepout, margin, shortlist)
   local list, F = {}, frame(nil, 0, 0, 0)
   margin = margin or 1
   local function box() return F:rect(a0 - margin, b0 - margin, w + 2 * margin, h + 2 * margin) end
@@ -939,7 +939,8 @@ local function find_block(st, w, h, a0, b0, cx, cy, reach, score, keepout, margi
       F.ox, F.oy, F.rot = x, y, rot
       local rx, ry, rw, rh = box()
       if E.buildable(rx, ry, rw, rh) and not (keepout and rx < keepout[1] + keepout[3] and rx + rw > keepout[1] and ry < keepout[2] + keepout[4] and ry + rh > keepout[2]) then
-        list[#list + 1] = {score(F, rot), rx * 4096 + ry + rot * 0.1, x, y, rot}
+        local trees = T.trees(rx, ry, rw, rh)
+        list[#list + 1] = {score(F, rot) + trees, rx * 4096 + ry + rot * 0.1, x, y, rot}
       end
     end end
   end
@@ -947,21 +948,32 @@ local function find_block(st, w, h, a0, b0, cx, cy, reach, score, keepout, margi
   for _, c in ipairs(list) do
     F.ox, F.oy, F.rot = c[3], c[4], c[5]
     if E.rect_free(st, box()) then
-      local x, y, rw, rh = F:rect(a0, b0, w, h)
-      st.tag = "block"
-      E.claim_rect(st, x, y, rw, rh)
-      return F, c[5], c[1]
+      if not shortlist then
+        st.tag = "block"
+        E.claim_rect(st, F:rect(a0, b0, w, h))
+        return F, c[5], c[1]
+      end
+      -- Nearby translations usually face the same obstruction.
+      local distinct = true
+      for _, q in ipairs(shortlist) do
+        if q.rot == F.rot and abs(q.ox - F.ox) + abs(q.oy - F.oy) < 16 then distinct = false; break end
+      end
+      if distinct then
+        shortlist[#shortlist + 1] = frame(nil, F.ox, F.oy, F.rot)
+        if #shortlist == 5 then return end
+      end
     end
   end
 end
 
-local function run_belt(st, name, sx, sy, sd, gx, gy, gd)
+local function run_belt(st, name, sx, sy, sd, gx, gy, gd, probe)
   local e = R.belt(st, sx, sy, sd, gx, gy, gd)
   -- red undergrounds nobody can make yet: only where nothing else gets through
   if not e and st.cfg.red_hops == "last" and not name:find("mall") then
     R.FAST_COST = 12; e = R.belt(st, sx, sy, sd, gx, gy, gd); R.FAST_COST = nil
-    if e then local n = 0; for _, q in ipairs(e) do if q.n:find("^fast") then n = n + 1 end end; E.log{event = "red", what = name, n = n} end
+    if e and not probe then local n = 0; for _, q in ipairs(e) do if q.n:find("^fast") then n = n + 1 end end; E.log{event = "red", what = name, n = n} end
   end
+  if probe and not e then return nil end
   if not e then E.log{event = "route_failed", what = name, why = R.why, from = {sx, sy}, to = {gx, gy}, at = {tostring(st.occ[k2(sx, sy)]), tostring(st.occ[k2(gx, gy)])}}; return nil end
   if st.outpost then local n = 0; for _, q in ipairs(e) do if q.io == "input" then n = n + 1 end end; E.log{event = "belt", what = name, pieces = #e, dives = n, direct = math.abs(sx - gx) + math.abs(sy - gy)} end
   st.tag = "run " .. name
@@ -1336,14 +1348,19 @@ local function shore(st, gx, gy)
   end
   return best
 end
-local function water(st, what, gx, gy)
+local function water(st, what, gx, gy, probe)
   local s = shore(st, gx, gy)
+  if probe and not s then return nil end
   if not s then E.log{event = "no_shore", what = what}; return nil end
   E.claim(st, {s.e}); st.pumps[#st.pumps + 1] = {floor(s.e.x), floor(s.e.y)}
   local e = R.pipe(st, {{s.x, s.y, s.q}}, gx, gy)
+  if probe and not e then return nil end
   if not e then E.log{event = "route_failed", what = what .. " water", why = R.why, from = {s.x, s.y}, to = {gx, gy}, round = {tostring(st.occ[k2(gx, gy - 1)]), tostring(st.occ[k2(gx + 1, gy)]), tostring(st.occ[k2(gx, gy + 1)]), tostring(st.occ[k2(gx - 1, gy)])}}; return nil end
   E.claim(st, e)
-  if not relay(st, e, {}) then E.log{event = "route_failed", what = what .. " water", why = "too long"}; return nil end
+  if not relay(st, e, {}) then
+    if not probe then E.log{event = "route_failed", what = what .. " water", why = "too long"} end
+    return nil
+  end
   e[#e + 1] = s.e
   return e
 end
@@ -1383,7 +1400,7 @@ local function bus_sites(st, spots, P, near)
       local ax, ay, aw, ah = F:rect(-arm, 6, w + 2 * arm, len)
       if ax > -T.R + 4 and ay > -T.R + 4 and ax + aw < T.R - 4 and ay + ah < T.R - 4 then
         local hx, hy = F:at(w / 2, -40)
-        local bad = T.blocked(ax, ay, aw, ah) + T.any_ore(ax, ay, aw, ah)
+        local bad = T.blocked(ax, ay, aw, ah) + T.any_ore(ax, ay, aw, ah) + T.trees(ax, ay, aw, ah)
         local v = ore_cost(spots, hx, hy) + bad * 0.4 + 0.5 * (abs(hx) + abs(hy))
         if P.campus then
           local ex, ey = F:at(w / 2, len)
@@ -1697,6 +1714,59 @@ local function inlets(st, o, name, gx, gy, want, leave)
   why = crude(st, o, gx, gy, want, leave)
   return why or not wet() and name .. " water" or nil
 end
+-- Count the whole journey including underground spans. The route lists run
+-- backwards from the inlet and water ends with its offshore pump.
+local function travel(run)
+  local n = 0
+  for i = 2, #run do
+    local a, b = run[i - 1], run[i]
+    n = n + abs(a.x - b.x) + abs(a.y - b.y)
+  end
+  return n
+end
+
+local function steam_routes(st, block, sites, modules)
+  local s, best, winner = block.strip
+  -- Trial claims include underground spans. Pump spacing and the strip gate
+  -- live outside the grid journal, so restore them separately.
+  local outer, tag, shut, pumps = st.journal, st.tag, s.shut, #st.pumps
+  st.journal = outer or {}
+  local mark = #st.journal
+  local function draw(F, probe)
+    st.tag = "block"
+    E.claim_rect(st, F:rect(-2, B.STEAM_TOP, 7 * modules + 2, B.STEAM_H))
+    unshut(st, s)
+    local gx, gy = F:tile(-2, 0)
+    st.occ[k2(gx, gy)] = nil
+    local ways = {}
+    shut_way(st, ways, "steam water", F, -3, -2, -1, 0)
+    local belt = run_belt(st, "steam coal", s.exit[1], s.exit[2], s.dir, gx, gy, heading_a(F.rot), probe)
+    open_way(st, ways, "steam water")
+    if not belt then return end
+    E.claim(st, B.steam_head(F))
+    -- Reserve future steam connections before searching for water.
+    for m = 0, modules - 1 do E.claim(st, B.steam_module(F, m)) end
+    E.set(st, "occ", k2(F:tile(7 * modules, 0)), "stop")
+    local wx, wy = F:tile(-2, -2)
+    st.occ[k2(wx, wy)] = nil
+    return belt, water(st, "steam", wx, wy, probe)
+  end
+  for _, F in ipairs(sites) do
+    local belt, pipe = draw(F, true)
+    if pipe then
+      local cost = travel(belt) + travel(pipe) + #pipe + T.trees(F:rect(-2, B.STEAM_TOP, 7 * modules + 2, B.STEAM_H))
+      if not best or cost < best then best, winner = cost, F end
+    end
+    E.rollback(st, mark)
+    st.pumps[pumps + 1], st.tag, s.shut = nil, tag, shut
+  end
+  if winner then
+    block.run, block.water = draw(winner)
+    block.F, block.modules = winner, modules
+  end
+  st.journal = outer
+end
+
 local function attempt(st, site, P)
   lap("rows")
   st.why_not = nil
@@ -1815,7 +1885,7 @@ local function attempt(st, site, P)
     local cx, cy = st.base_port.x + (st.head.x - st.base_port.x) * at, st.base_port.y + (st.head.y - st.base_port.y) * at
     local best
     for x = floor(cx) - 60, floor(cx) + 60, 2 do for y = floor(cy) - 60, floor(cy) + 60, 2 do
-      local v = abs(x + floor(M.w / 2) - cx) + abs(y + floor(M.h / 2) - cy)
+      local v = abs(x + floor(M.w / 2) - cx) + abs(y + floor(M.h / 2) - cy) + T.trees(x, y, M.w, M.h)
       if (not best or v < best.v) and E.buildable(x, y, M.w, M.h) and E.rect_free(st, x - 2, y - 2, M.w + 4, M.h + 4) then best = {v = v, x = x, y = y} end
     end end
     if not best then return nil, "mall site" end
@@ -1949,27 +2019,15 @@ local function attempt(st, site, P)
     local s = s0.strip
     d.shore = shore(st, floor((s.exit[1] + hx) / 2), floor((s.exit[2] + hy) / 2))
     if not d.shore then return nil, "no water" end
-    local F, rot = find_block(st, 7 * M + 2, B.STEAM_H, -2, B.STEAM_TOP, floor((s.exit[1] + d.shore.x) / 2), floor((s.exit[2] + d.shore.y) / 2), 130, function(F)
-      local ix, iy = F:tile(-2, 0)
+    local sites = {}
+    find_block(st, 7 * M + 2, B.STEAM_H, -2, B.STEAM_TOP, floor((s.exit[1] + d.shore.x) / 2), floor((s.exit[2] + d.shore.y) / 2), 130, function(F)
+      -- Both feeds must approach from outside the head of the engine bank.
+      local ix, iy = F:tile(-3, 0)
+      local wx, wy = F:tile(-3, -2)
       local w = d.shore
-      return abs(ix - s.exit[1]) + abs(iy - s.exit[2]) + 1.5 * (abs(ix - w.x) + abs(iy - w.y))
-    end, b.keepout, 1)
-    if F then
-      unshut(st, s)
-      local function open_tile(a, bb) local x, y = F:tile(a, bb); st.occ[k2(x, y)] = nil; return x, y end
-      local gx, gy = open_tile(-2, 0)
-      local ways = {}
-      shut_way(st, ways, "steam water", F, -3, -2, -1, 0)
-      s0.run = run_belt(st, "steam coal", s.exit[1], s.exit[2], s.dir, gx, gy, heading_a(rot))
-      open_way(st, ways, "steam water")
-      E.claim(st, B.steam_head(F))
-      -- the engines come later, but a pipe that ends at one of them would fill with steam: their ground counts as pipework from now on
-      for m = 0, M - 1 do E.claim(st, B.steam_module(F, m)) end
-      st.occ[k2(F:tile(7 * M, 0))] = "stop"   -- nothing may run where the coal belt ends, or coal would spill onto it
-      local wx, wy = open_tile(-2, -2)
-      s0.water = s0.run and water(st, "steam", wx, wy)
-      s0.F, s0.modules = F, M
-    end
+      return abs(ix - s.exit[1]) + abs(iy - s.exit[2]) + 1.5 * (abs(wx - w.x) + abs(wy - w.y))
+    end, b.keepout, 1, sites)
+    steam_routes(st, s0, sites, M)
     if not s0.water then if q == 1 then return nil, "steam block" end; s0.bad = true; d.dropped = (d.dropped or "") .. "steam" .. q .. " " end
   end
   for q = #d.steam, 1, -1 do if d.steam[q].bad then table.remove(d.steam, q) end end
@@ -2325,6 +2383,11 @@ function D.plan(st)
     if st.cfg.site then table.insert(sites, 1, {x = st.cfg.site[1], y = st.cfg.site[2], rot = st.cfg.site[3], v = 0}) end
     st.D = settle(st, P, sites, 12)
     if not st.D then st.cfg.rate = full end
+    if st.D and st.cfg.dump then
+      for i, bank in ipairs(st.D.steam) do
+        E.log{event = "steam_route", bank = i, coal = travel(bank.run), water = travel(bank.water)}
+      end
+    end
     return st.D
   end)
 end

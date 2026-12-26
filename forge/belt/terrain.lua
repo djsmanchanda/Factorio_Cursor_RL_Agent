@@ -27,7 +27,8 @@ function T.use(name)
   here, grids, T.water, T.hot, R, T.R, W = name, q.grids, q.water, q.hot, q.r, q.r, 2 * q.r + 1
 end
 -- One table per row: a flat one has more than 2^20 entries on a wide map, and from there on Lua takes minutes to fill it.
-local function prefix(cells)
+local function prefix(cells, width)
+  local W = width or W
   -- An empty source row leaves every prefix unchanged. The survey and router
   -- only read completed rows, so the previous row can stand for the whole gap.
   local used = {}
@@ -166,6 +167,18 @@ function T.survey(surface)
     end end
   end
   grids = {blocked = prefix(blocked), ore = {}, amount = {}, any = nil}
+  -- Four-tile bins keep this soft placement cost small even on a wide survey.
+  if here == "nauvis" then
+    local trees, width = {}, math.ceil(2 * R / 4) + 1
+    for _, e in pairs(surface.find_entities_filtered{area = area, type = "tree"}) do
+      local x, y = e.position.x + R, e.position.y + R
+      if x >= 0 and y >= 0 and x < 2 * R and y < 2 * R then
+        local k = floor(y / 4) * width + floor(x / 4)
+        trees[k] = (trees[k] or 0) + 1
+      end
+    end
+    grids.trees = prefix(trees, width)
+  end
   local any = {}
   for _, name in pairs(here == "fulgora" and {"scrap"} or ORES) do
     local rich = {}
@@ -190,6 +203,15 @@ local function sum(p, x, y, w, h)
   return b[x1] - a[x1] - b[x0] + a[x0]
 end
 
+-- Count trees in bins touching the footprint, including its immediate fringe.
+function T.trees(x, y, w, h)
+  if not grids or not grids.trees then return 0 end
+  local x0, y0 = math.floor((x + R) / 4), math.floor((y + R) / 4)
+  local x1, y1 = math.ceil((x + w + R) / 4), math.ceil((y + h + R) / 4)
+  local a, b = grids.trees[y0], grids.trees[y1]
+  if not a or not b or not a[x0] or not b[x1] then return 0 end
+  return b[x1] - a[x1] - b[x0] + a[x0]
+end
 function T.ready() return grids ~= nil end
 function T.raw() if not grids then return nil, nil, R, W end return grids.blocked, grids.any, R, W end
 function T.grids() if not grids then return nil, nil, nil, nil, R, W end return grids.blocked, grids.any, grids.ore, grids.amount, R, W end

@@ -25,6 +25,7 @@ local surface = {
   end,
   find_entities_filtered = function(q)
     local found = {}
+    if q.type == "tree" then return {{position = {x = -4.5, y = -4.5}}, {position = {x = -3, y = -3}}} end
     if q.name == "scrap" then return {{position = {x = 383.5, y = -383.5}, amount = 37}} end
     if q.name == "iron-ore" then
       for _, v in ipairs(ore) do
@@ -37,6 +38,7 @@ local surface = {
 T.survey(surface)
 local blocked, any, counts, amounts, r = T.grids()
 assert(r == 5)
+assert(T.trees(-5, -5, 4, 4) == 2 and T.trees(-1, -1, 4, 4) == 0)
 local iron = counts["iron-ore"]
 assert(iron.columns == amounts["iron-ore"].columns)
 assert(iron.columns[1] == iron.columns[3] and iron.columns[10] == 4)

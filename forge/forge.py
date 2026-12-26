@@ -331,6 +331,27 @@ def sweep(jobs, at_once=None, mode="many", **kw):
             yield f.result()
 
 
+def choose_map(name, maps, cfg, **kwargs):
+    """Draw each fresh start through Operations, then start the winner from tick zero."""
+    if "map" in cfg or cfg.get("start", "scratch") != "scratch":
+        raise ValueError("--maps needs a fresh scratch start without a pinned map")
+    if not maps or any(not re.fullmatch(r"(plain|rich)-[0-9]+", seed) for seed in maps):
+        raise ValueError("expected plain-SEED or rich-SEED candidates")
+    choices = []
+    for i, seed in enumerate(dict.fromkeys(maps)):
+        probe = dict(cfg, map=seed, scout=True, max_ticks=1)
+        result = run(f"{name}-scout-{i}", probe, mod_dir=ROOT / "forge/belt", **kwargs)
+        row = next((r for r in result["rows"] if r["event"] == "scout"), None)
+        if result["state"] != "done" or not row or row["fail"] or not row["wood"] or not row["campus"]:
+            print(seed, "no viable opening", result["state"])
+            continue
+        print(seed, "rate", row["rate"], "nearby trees", row["trees"])
+        choices.append((-row["rate"], row["trees"], i, seed))
+    if not choices:
+        raise RuntimeError("no candidate produced a viable opening")
+    return min(choices)[-1]
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("name"); ap.add_argument("--cfg", default="{}"); ap.add_argument("--ticks", type=int, default=60000)
@@ -339,8 +360,14 @@ if __name__ == "__main__":
     ap.add_argument("--mod", default="mod", help="mod directory under forge/")
     ap.add_argument("--mode", choices=("many", "single"), default="many")
     ap.add_argument("--owner")
+    ap.add_argument("--maps", nargs="+", help="choose among fresh belt maps by design rate and nearby trees")
     a = ap.parse_args()
     cfg = {"max_ticks": a.ticks, **json.loads(a.cfg)}
+    if a.maps:
+        if a.mod != "belt":
+            ap.error("--maps requires --mod belt")
+        cfg["map"] = choose_map(a.name, a.maps, cfg, mode=a.mode, owner=a.owner)
+        print("Selected", cfg["map"])
     result = run(a.name, cfg, mod_dir=ROOT / "forge" / a.mod, mode=a.mode, owner=a.owner)
     show(result, a.every, a.q)
     if result["state"] == "timeout":

@@ -148,12 +148,16 @@ ask for: as much as the engineer brought, nothing while the bench is off, and on
 Everything is drawn before the first item is placed, on one occupancy grid ([design.lua](design.lua)):
 
 1. Rates run backwards from the science target to every lane and row.
-2. A clear site for the bus is picked near the ore. Rows are placed down both sides. Inputs branch off through splitters and
+2. A clear site for the bus is picked near the ore. On Nauvis, the survey counts trees in four-tile squares.
+   Bus, mall and block sites pay a clearing cost, so a forest remains usable when there is no better ground. Rows are placed down both sides. Inputs branch off through splitters and
    cross other lanes underground.
 3. Every ore line gets a straight strip of drills with a clear way out of the patch, a furnace column, and a run to its lane.
    Furnace columns grow from the ore end, so each chunk of four works as soon as it stands.
 4. Water and crude pipes go in before the long belts. Runs are searched twice: once quickly, then for the fewest bends in the
    corridor that was found. Red underground belts are used where their two extra tiles save a detour.
+5. For each coal-fired steam bank, up to five distinct placements compete on the routed length of both feeds,
+   including underground spans, plus water parts and nearby trees. Only the winner keeps its claims.
+   With `dump` enabled, `steam_route` records both lengths in tiles.
 
 | File | Holds |
 |---|---|
@@ -220,6 +224,13 @@ second. A new game starts at 0.65, stands near 0.85 at MP4 and passes 1.1 with w
 
 `"map": "rich-1"` or `"plain-1716983420"` plays on other ground; the number is the seed. `rich` has the playground's own settings, `plain` is what the game offers a new
 player. Biters are peaceful on both. The maps are made on first use.
+
+To choose a fresh map, pass candidates to the managed client, for example
+`python3 forge/forge.py open-start --mod belt --maps rich-1 rich-4 rich-3051748211 --ticks 600000`.
+Each distinct seed gets a one-tick design run. Reject failed drawings, missing requested campuses and starts without
+a tree within 200 tiles for wooden poles. Prefer the highest first-bus rate, then the fewest trees in the survey bins
+touching the 128×128 square around the mall. Input order breaks ties. The selected map starts again from tick zero.
+For matched experiments and replays, keep using an explicit `map`. It never changes automatically.
 
 What ordinary ground needs that the playground did not:
 
