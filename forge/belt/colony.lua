@@ -263,6 +263,15 @@ function C.respawn(col)
   q.todo, q.sites, q.cool = {}, {}, 0
   return q.c
 end
+-- Count only additional slots. A part stack in the pad can still take the rest of its load.
+function C.needs_room(inside, missing)
+  local slots = 0
+  for name, count in pairs(missing) do
+    local have, size = inside.get_item_count(name), prototypes.item[name].stack_size
+    slots = slots + ceil((have + count) / size) - ceil(have / size)
+  end
+  return slots > 0 and inside.count_empty_stacks() < slots
+end
 -- What the landing pad asks of the ships overhead: whatever is still missing, and what the colony keeps in stock. The silo alone takes ten rockets of
 -- concrete: `col.first` is what is missing without it, and is loaded before anything else.
 local function requests(col, have)
@@ -295,6 +304,9 @@ local function requests(col, have)
   for i, q in ipairs(ask) do sec.set_slot(i, {value = {type = "item", name = q[1], quality = "normal"}, min = q[2], import_from = col.world}) end
   for k = #ask + 1, col.slots or 0 do sec.clear_slot(k) end
   col.slots = #ask
+  -- A rocket cannot unload a new item into a full pad. While space is short,
+  -- let robots move only unrequested surplus into the colony's storage chests.
+  point.trash_not_requested = C.needs_room(inside, all)
 end
 -- The game lets demolishers doze while no player looks, wherever they happen to be. With somebody on the planet they are awake and walk their rounds.
 local function rouse(col)

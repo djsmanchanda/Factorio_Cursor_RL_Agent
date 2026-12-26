@@ -17,6 +17,8 @@ A day is 10,800 ticks. During storms the nominal rate is one strike per chunk pe
 Budget 8 MW average for 110 seconds without a strike. At 5 MJ and 300 kW each, 176 accumulators store 880 MJ and can discharge at 52.8 MW. Four simultaneously active plants alone draw 8 MW. The bank covers typical duty, with possible slowdown through a long lull. The 20% sun is unnecessary.
 
 ## Keep the scrap moving
+Once all live drills report no mineable resources and the build queue is empty, the colony surveys again. It searches for a replacement strip with a belt entering the side of an existing scrap line. An established colony can use shorter seams. The plan reuses existing lightning coverage and orders extra rods before new work. The scrap_refill event records the drill count and whether the layout passed the protection check. If there is no reachable local strip, a more distant mine remains future work.
+
 
 A normal electric drill mines one scrap per second before bonuses. Each of six recyclers does 0.5 / 0.2 = 2.5 rolls/s. The 2.1.28 recipe makes **one shared roll** per scrap.
 
@@ -35,6 +37,8 @@ A normal electric drill mines one scrap per second before bonuses. Each of six r
 A full filtered tap simply misses the next item. Barred providers reserve silo stock. Recycle gears, red circuits, cable and surplus blue circuits onto the other belt lane for iron, green circuits, plastic and copper. The chemical plants and assemblers take directly from the passing belt. Each overflow arm feeds a private steel chest. A red wire permits new intake only while every item count is below ten. An independent return belt always feeds that chest's recycler, which ejects back into the chest. Even a multi-product breakdown has many spare slots. Recycling base materials returns only 25% in expectation. A slow drain can throttle the mine. No drain depends on a consumer, rocket, robot or free storage elsewhere.
 
 ## Bootstrap and export
+
+When a landing pad lacks space for outstanding deliveries, its logistics point temporarily moves unrequested stacks to the colony storage chests. Existing partial stacks count toward available space. A colony still needs storage and working logistic robots.
 
 The engineer mines a vault for recycling, crafts rods and recyclers from the kit, and builds with robots. A first recovered ore unlocks solution. Melt one ice to 20 water. Two ore, one stone and 10 water make 100 solution. A plate costs 20 solution. After 50 plates the workshop can assemble plants, each costing 150 plates, 50 steel, 50 blue circuits and 50 imported refined concrete. Release the plate belt when all four stand.
 
