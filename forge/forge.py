@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Path: forge/forge.py | Purpose: Run Forge worlds headless at full speed, one or many at a time, and collect results.
 """Each run is one Factorio process in --test-save mode: no server, no RCON, no network ports."""
-import argparse, concurrent.futures as cf, contextlib, fcntl, json, os, shutil, subprocess, sys, time
+import argparse, concurrent.futures as cf, contextlib, fcntl, json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,15 +20,25 @@ KINDS = {
 
 def world(name):
     path = LAB / "maps" / f"{name}.zip"
-    if not path.exists():
+    if path.exists():
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # The thread pool and separate cohorts can request the same new seed together.
+    # Keep the lock inode in place, even after publication, for callers already waiting.
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if path.exists():
+            return path
         kind, seed = name.rsplit("-", 1)
-        d = LAB / "maps" / f"make-{name}-{os.getpid()}"
+        d = Path(tempfile.mkdtemp(prefix=f"make-{name}-", dir=path.parent))
         (d / "mods").mkdir(parents=True)
         (d / "mods/mod-list.json").write_text(json.dumps({"mods": [{"name": m, "enabled": True} for m in MODS[:-1]]}))
         (d / "config.ini").write_text(f"[path]\nread-data={LAB}/runtime/data\nwrite-data={d}\n[other]\ncheck-updates=false\n")
         (d / "gen.json").write_text(json.dumps({"peaceful_mode": True, **KINDS[kind]}))
-        r = subprocess.run([str(LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"), "--create", str(d / "map.zip"),
-                            "--map-gen-settings", str(d / "gen.json"), "--map-gen-seed", seed], capture_output=True, text=True, timeout=300)
+        cmd = [str(LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"),
+               "--create", str(d / "map.zip"), "--map-gen-settings", str(d / "gen.json"), "--map-gen-seed", seed]
+        with turn():
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
         if r.returncode:
             raise RuntimeError(r.stdout[-2000:])
         os.replace(d / "map.zip", path)

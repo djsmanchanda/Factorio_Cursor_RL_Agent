@@ -26,6 +26,7 @@ python3 forge/events.py demo milestone,step --last 10      # a few rows of it, c
 `FORGE_LAB` (default `data/forge-lab` in the main checkout) holds the private engine copy under `runtime/`, one
 directory per run and the evolution archives. `--cfg '{"px":18,"py":18}'` overrides any value in
 [config.lua](mod/config.lua).
+If several arms request the same new seed, one creates it under a per-map lock and the rest reuse the completed zip.
 
 To watch it, load `saves/mod_playground.zip` in a 2.1.28 client with this mod enabled and type `/forge` (or
 `/forge {"band_halves":2}`). Without that command, or a test argument, the mod does nothing.
