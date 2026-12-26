@@ -500,6 +500,12 @@ function F.tend(col)
   end
   for i = 1, col.sinks do
     local arm, box = col.role["in"..i], col.role["hamper"..i]
+    -- The accumulators stand last on the belt. Overflow arms above them (all but the first) leave what those need: they took the batteries and the iron, science waited for
+    -- accumulators, and three ore in five went into the recyclers meanwhile. (Set here, not in the drawing, so that a colony that stands already gets it too.)
+    if i > 1 and arm and arm.valid and arm.inserter_filter_mode ~= "blacklist" then
+      arm.inserter_filter_mode, arm.use_filters = "blacklist", true
+      for k, item in ipairs(prototypes.recipe.accumulator.ingredients) do arm.set_filter(k, item.name) end
+    end
     if arm and box and arm.valid and box.valid and not arm.get_control_behavior() then
       local red = defines.wire_connector_id.circuit_red
       arm.get_wire_connector(red, true).connect_to(box.get_wire_connector(red, true))

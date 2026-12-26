@@ -408,3 +408,9 @@ Four spoiled items blocked the science inserter while both egg chambers ran. The
 
 ## 2026-12-26 09:13 IST — Collect a partial shipment when no replacement seam is available
 A depleted colony uses the first-load minimum of 200 packs. From the 10.3M rich checkpoint lastload26-rich collected the remaining 231 electromagnetic packs at 10,357,860, bringing Aquilo research to 60.156% vs 51.84% in push26-rich. The local landmass had 62,626 scrap left in the survey. No campaign win. All 49 non-game Forge tests and the fast gate passed. Update the mod on existing colonies.
+
+## 2026-12-26 10:46 IST — Forge Fulgora: overflow drains leave what the accumulators need
+- A census of rich at 10.35M found 3,681 of 6,027 holmium ore destroyed in the overflow recyclers. Two drains stood above the accumulator machine and took its iron and batteries, and science waited for accumulators.
+- The two upper drains now leave those two items, also in a colony that stands already. Matched replays of `b6c1b8c2`: rich 2.6M to 3.1M makes 444 packs against 242 (167 scrap a pack against 314). Kit from 2.85M has 287 against 174 at 3.2M. Fast gate passed, and a new layout check guards the order on the belt.
+- Survey of rich-1, rich-4 and rich305: the way from the colony to an island of 10M to 21M scrap is 242 to 284 tiles over land and shallow oil, where rail supports can stand. None stand on deep oil.
+- Lifecycle: mod update, old worlds gain too. Open: Aquilo discovery on local scrap, and a round from tick zero.
