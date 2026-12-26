@@ -103,7 +103,29 @@ end
 B.ROW_H, B.CELL = 9, 4
 local SLOT = {A = {"long-handed-inserter", 1, 2, N, 0}, B = {"inserter", 0, 2, N, 1}, C = {"inserter", 0, 6, S, 7}, D = {"long-handed-inserter", 2, 6, S, 8}}
 B.SLOT_Q = {A = 0, B = 1, C = 7, D = 8, X = 3, Y = 4, Z = 5}
-function B.row_len(n) return 4 * n + 2 end          -- tiles p = 0 .. row_len - 1, the last one kept empty
+-- A pair shares its centre pole. For a three-machine pattern the two
+-- handoffs sit beside the poles. Adjacent groups need no separating gap.
+-- Store the geometry on the drawn spec so old saves finish their original rows.
+function B.compact(spec)
+  if not spec.product or spec.fluid or spec.export or spec.tail then return spec end
+  local n = #spec.pattern
+  if n ~= 1 and n ~= 3 then return spec end
+  for i, key in ipairs(spec.pattern) do
+    local c = spec.cells[key]
+    if c.inp2 or c.out2 or c.stock or c.machine or c.feeds and i ~= 2 then return spec end
+  end
+  local copy = {}
+  for k, v in pairs(spec) do copy[k] = v end
+  copy.group = n == 1 and 2 or 3
+  return copy
+end
+local function cell_start(spec, i)
+  return 2 + 4 * i - (spec.group and floor(i / spec.group) or 0)
+end
+function B.row_len(n, spec)
+  if not spec or not spec.group then return 4 * n + 2 end
+  return cell_start(spec, n - 1) + (n % spec.group == 0 and 3 or 4)
+end
 -- Two parts on one belt, a lane each: `joint` names the slots that share (A with B, D with C). Both supplies still arrive where they would alone, but at
 -- the head of the row they enter the nearer belt from either side, which gives each its own lane, and one short arm takes both. A row has five belts to
 -- a machine otherwise, and belts were four pieces in ten of a whole factory. (Seen in a factory that makes a hundred times as much.)
@@ -125,7 +147,7 @@ local function lanes(F, e, belts, from, last, joint, laid)
 end
 -- Belts beside cells i0 .. i1; they grow with the row, so a short start needs only short belts.
 function B.row_belts(F, spec, i0, i1, joint, laid)
-  local e, from, last = {}, i0 == 0 and 0 or 4 * i0 + 1, 4 * (i1 + 1)
+  local e, from, last = {}, i0 == 0 and 0 or cell_start(spec, i0 - 1) + 3, cell_start(spec, i1) + 2
   lanes(F, e, spec.belts, from, last, joint, laid)
   -- an exported product leaves at the far end instead of the bus
   if spec.product then for p = from, last do e[#e + 1] = F:ent("transport-belt", p, 7, spec.export and E or W) end end
@@ -135,35 +157,44 @@ end
 function B.row_cells(F, spec, seq, i0, i1, machine, joint)
   local e = {}
   for i = i0, i1 do
-    local c, p = spec.cells[seq[i + 1]], 2 + 4 * i
+    local c, p = spec.cells[seq[i + 1]], cell_start(spec, i)
+    local group = spec.group
+    local first = group and i % group == 0
+    local last = group and i % group == group - 1
+    -- Keep both outer inserters within two tiles of a wooden pole.
+    local shift = first and 1 or 0
     e[#e + 1] = F:ent(c.machine or machine, p, 3, N, 3, 3, {recipe = c.recipe})
     local armed = {}
     for slot in pairs(c.inp or {}) do
       local at = joint and joint[slot] and NEAR[slot] or slot
       local s = SLOT[at]
-      if not armed[at] then armed[at] = true; e[#e + 1] = F:ent(s[1], p + s[2], s[3], s[4]) end
+      if not armed[at] then armed[at] = true; e[#e + 1] = F:ent(s[1], p + s[2] + (at == "D" and (last and -1 or 0) or shift), s[3], s[4]) end
     end
     if c.inp2 then local s = SLOT[joint and joint[c.inp2] and NEAR[c.inp2] or c.inp2]; e[#e + 1] = F:ent(s[1], p + 2, s[3], s[4]) end
     local box = spec.chest and F:ent("passive-provider-chest", p, 7, nil, 1, 1, {bar = 6, part = spec.chest}) or c.stock and F:ent("passive-provider-chest", p, 7, nil, 1, 1, {part = c.recipe}) or nil
-    if c.out then e[#e + 1] = F:ent("inserter", p, 6, N, 1, 1, c.stock and {stock = {c.recipe, c.stock}, box = box} or nil) end
+    if c.out then e[#e + 1] = F:ent("inserter", p + shift, 6, N, 1, 1, c.stock and {stock = {c.recipe, c.stock}, box = box} or nil) end
     if c.out and c.out2 then e[#e + 1] = F:ent("inserter", p + 1, 6, N) end
     if box then e[#e + 1] = box end
     -- hand over to the neighbours that take this part
     if c.feeds then
       local right, left = seq[i + 2], seq[i]
       if right and spec.cells[right].takes and spec.cells[right].takes[c.recipe] then
-        e[#e + 1] = F:ent("inserter", p + 3, 4, W)
+        e[#e + 1] = F:ent("inserter", p + 3, group and 5 or 4, W)
         if c.feeds2 then e[#e + 1] = F:ent("inserter", p + 3, 3, W) end
       end
       if left and spec.cells[left].takes and spec.cells[left].takes[c.recipe] then
-        e[#e + 1] = F:ent("inserter", p - 1, 4, E)
+        e[#e + 1] = F:ent("inserter", p - 1, group and 5 or 4, E)
         if c.feeds2 then e[#e + 1] = F:ent("inserter", p - 1, 3, E) end
       end
     end
-    -- a lab row keeps the side of its last lab free for packs that come from elsewhere
-    e[#e + 1] = F:ent("medium-electric-pole", p + 3, c.machine == "lab" and i == #seq - 1 and 6 or 5)
-    e[#e + 1] = F:ent("small-electric-pole", p + 3, 2, nil, 1, 1, {wood = true})
-    if i == 0 then for _, q in ipairs{2, 5} do e[#e + 1] = F:ent("small-electric-pole", q == 2 and joint and joint.A and 3 or 1, q, nil, 1, 1, {wood = true}) end end
+    if group then
+      if not last then e[#e + 1] = F:ent("medium-electric-pole", p + 3, 4) end
+    else
+      -- a lab row keeps the side of its last lab free for packs that come from elsewhere
+      e[#e + 1] = F:ent("medium-electric-pole", p + 3, c.machine == "lab" and i == #seq - 1 and 6 or 5)
+      e[#e + 1] = F:ent("small-electric-pole", p + 3, 2, nil, 1, 1, {wood = true})
+      if i == 0 then for _, q in ipairs{2, 5} do e[#e + 1] = F:ent("small-electric-pole", q == 2 and joint and joint.A and 3 or 1, q, nil, 1, 1, {wood = true}) end end
+    end
   end
   return e
 end

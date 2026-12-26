@@ -151,11 +151,14 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
 2. A clear site for the bus is picked near the ore. On Nauvis, the survey counts trees in four-tile squares.
    Bus, mall and block sites pay a clearing cost, so a forest remains usable when there is no better ground. Rows are placed down both sides. Inputs branch off through splitters and
    cross other lanes underground.
-3. Every ore line gets a straight strip of drills with a clear way out of the patch, a furnace column, and a run to its lane.
+3. Independent solid assemblers share a central pole per pair. Three-machine patterns with a central feeder
+   put the direct inserters beside the two poles. Consecutive groups abut, with the outer arms shifted inward for wooden pole reach.
+   Labs, fluid rows, exports and rows needing extra arms retain their original spacing. Set `compact_rows` to false for comparison.
+4. Every ore line gets a straight strip of drills with a clear way out of the patch, a furnace column, and a run to its lane.
    Furnace columns grow from the ore end, so each chunk of four works as soon as it stands.
-4. Water and crude pipes go in before the long belts. Runs are searched twice: once quickly, then for the fewest bends in the
+5. Water and crude pipes go in before the long belts. Runs are searched twice: once quickly, then for the fewest bends in the
    corridor that was found. Red underground belts are used where their two extra tiles save a detour.
-5. For each coal-fired steam bank, up to five distinct placements compete on the routed length of both feeds,
+6. For each coal-fired steam bank, up to five distinct placements compete on the routed length of both feeds,
    including underground spans, plus water parts and nearby trees. Only the winner keeps its claims.
    With `dump` enabled, `steam_route` records both lengths in tiles.
 
@@ -225,12 +228,38 @@ second. A new game starts at 0.65, stands near 0.85 at MP4 and passes 1.1 with w
 `"map": "rich-1"` or `"plain-1716983420"` plays on other ground; the number is the seed. `rich` has the playground's own settings, `plain` is what the game offers a new
 player. Biters are peaceful on both. The maps are made on first use.
 
-To choose a fresh map, pass candidates to the managed client, for example
-`python3 forge/forge.py open-start --mod belt --maps rich-1 rich-4 rich-3051748211 --ticks 600000`.
-Each distinct seed gets a one-tick design run. Reject failed drawings, missing requested campuses and starts without
-a tree within 200 tiles for wooden poles. Prefer the highest first-bus rate, then the fewest trees in the survey bins
-touching the 128×128 square around the mall. Input order breaks ties. The selected map starts again from tick zero.
-For matched experiments and replays, keep using an explicit `map`. It never changes automatically.
+### Choosing a seed
+
+With a live Forge Operations worker, compare a list or inclusive ranges of fresh starts.
+This example ranks three default-resource seeds without launching a fourth game on the winner.
+
+```bash
+python3 forge/forge.py speed-seeds --mod belt --select-only \
+  --maps plain-3923243918 plain-3820122461 plain-3319576852 \
+  --plans 3 --plays 3 --trial-ticks 1800000
+```
+
+1. **Terrain.** Each distinct seed gets a disposable preview. Score the distance to iron, spacing of the four starting patches,
+   contiguous drill space, expansion ore, water near coal, oil, cliffs, water cover and trees. Keep wood within 200 tiles.
+   The search covers the starting square to 192 tiles in each direction. Missing resources cost distance, since a wider search may find them.
+2. **Design.** Draw the best 50 by default. Reject failed drawings, missing requested campuses, wiring failures and
+   [plan checker](../check_plan.py) errors. Prefer the highest primary science rate, then lower estimated construction cost.
+   Count trees intersecting occupied tiles, parts, poles, splitters and underground ends. Measure belt and pipe tiles including
+   buried spans. Estimate walking by visiting placements in drawing order with ten-tile reach. The actual engineer can visit them in another order.
+   Survey each requested planet in the disposable preview. Compare connected clear plots and access to ores, fluids, vaults,
+   fruit soils and egg sources. These are bounded estimates, not a demonstration that a colony works.
+3. **Play.** Start the best 10 checked designs from tick zero for 1.8M ticks apiece by default. Rank by first landing,
+   ride, space science, rocket launch, construction robot crew, blue, green, red and electricity, in that order.
+   Reaching a milestone beats missing it, then earlier wins. Drawing costs break ties. Failed and short games cannot win.
+
+The weights in [seed_selection.py](../seed_selection.py) are initial heuristics. The gameplay stage measures progress independently.
+Use `--cfg '{"planets":["vulcanus","gleba","fulgora","aquilo"]}'` for all four colony surveys.
+A range like `rich-1..1000` creates up to 1,000 cached maps and preview tickets, plus drawings and validation games.
+Use Miniship for these searches. Start small to check storage and worker time. Each stage goes through Operations.
+The client writes settings, run names, costs, failures and ranking to `$FORGE_LAB/scouts/NAME.jsonl`.
+Repeat an interrupted command with the same name and settings to reuse exact tickets. Repeated summaries append to the log.
+Use a fresh name when changing settings or mod files. Without `--select-only` the winner starts again with the normal `--ticks` limit.
+Explicit `map` settings remain pinned. Keep difficult seeds such as Rich-4 in matched regression rounds.
 
 What ordinary ground needs that the playground did not:
 

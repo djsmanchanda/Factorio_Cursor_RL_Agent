@@ -332,24 +332,9 @@ def sweep(jobs, at_once=None, mode="many", **kw):
 
 
 def choose_map(name, maps, cfg, **kwargs):
-    """Draw each fresh start through Operations, then start the winner from tick zero."""
-    if "map" in cfg or cfg.get("start", "scratch") != "scratch":
-        raise ValueError("--maps needs a fresh scratch start without a pinned map")
-    if not maps or any(not re.fullmatch(r"(plain|rich)-[0-9]+", seed) for seed in maps):
-        raise ValueError("expected plain-SEED or rich-SEED candidates")
-    choices = []
-    for i, seed in enumerate(dict.fromkeys(maps)):
-        probe = dict(cfg, map=seed, scout=True, max_ticks=1)
-        result = run(f"{name}-scout-{i}", probe, mod_dir=ROOT / "forge/belt", **kwargs)
-        row = next((r for r in result["rows"] if r["event"] == "scout"), None)
-        if result["state"] != "done" or not row or row["fail"] or not row["wood"] or not row["campus"]:
-            print(seed, "no viable opening", result["state"])
-            continue
-        print(seed, "rate", row["rate"], "nearby trees", row["trees"])
-        choices.append((-row["rate"], row["trees"], i, seed))
-    if not choices:
-        raise RuntimeError("no candidate produced a viable opening")
-    return min(choices)[-1]
+    """Use the same managed run client for every selection stage."""
+    import seed_selection
+    return seed_selection.choose(sys.modules[__name__], name, maps, cfg, **kwargs)
 
 
 if __name__ == "__main__":
@@ -360,14 +345,23 @@ if __name__ == "__main__":
     ap.add_argument("--mod", default="mod", help="mod directory under forge/")
     ap.add_argument("--mode", choices=("many", "single"), default="many")
     ap.add_argument("--owner")
-    ap.add_argument("--maps", nargs="+", help="choose among fresh belt maps by design rate and nearby trees")
+    ap.add_argument("--maps", nargs="+", help="fresh maps or ranges, e.g. plain-10..99 rich-4")
+    ap.add_argument("--plans", type=int, default=50, help="maximum checked drawings")
+    ap.add_argument("--plays", type=int, default=10, help="maximum validation games")
+    ap.add_argument("--trial-ticks", type=int, default=1800000)
+    ap.add_argument("--select-only", action="store_true", help="rank seeds without replaying the winner")
     a = ap.parse_args()
     cfg = {"max_ticks": a.ticks, **json.loads(a.cfg)}
+    if a.select_only and not a.maps:
+        ap.error("--select-only requires --maps")
     if a.maps:
         if a.mod != "belt":
             ap.error("--maps requires --mod belt")
-        cfg["map"] = choose_map(a.name, a.maps, cfg, mode=a.mode, owner=a.owner)
+        cfg["map"] = choose_map(a.name, a.maps, cfg, mode=a.mode, owner=a.owner,
+                                plans=a.plans, plays=a.plays, trial_ticks=a.trial_ticks)
         print("Selected", cfg["map"])
+        if a.select_only:
+            sys.exit(0)
     result = run(a.name, cfg, mod_dir=ROOT / "forge" / a.mod, mode=a.mode, owner=a.owner)
     show(result, a.every, a.q)
     if result["state"] == "timeout":

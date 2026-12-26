@@ -484,3 +484,5 @@ Rich-4 completed Aquilo research at tick 4,414,810. Its control on `d58fcb45` pe
 All 145 fast tests passed. Use a new belt mod freeze for continued saves and new games. These replays did not cover a start from tick zero or a flight to Aquilo.
 
 - 2026-12-27 03:21 IST — Steam banks compare routed coal and water feeds. Nauvis sites account for trees and the belt client can scout seeds with `--maps`. All 147 fast tests and the offline steam drawing check passed. Rich-4 in-game comparison pending. Use a fresh drawing with the updated mod.
+
+- 2026-12-27 04:19 IST — Added staged seed scouting and compact solid rows. Rich-4 drawings kept 170 engines and 28 labs, with 103 fewer surface belts and 51 fewer poles. Both passed the checker with 21 unmatched pipe runs. Starship smoke reached red at tick 96,060. 149 fast tests passed. Use the updated client and mod on fresh starts. No full seed sweep or sustained throughput result yet.

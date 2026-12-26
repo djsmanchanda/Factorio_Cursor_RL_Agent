@@ -591,7 +591,8 @@ end
 -- First place down the bus where the row and all its branches fit. Rows sharing an output lane alternate sides.
 local function place_row(st, b, r, row)
   local cells = row.take * #r.pattern + (r.tail and 1 or 0)
-  local len = B.row_len(cells)
+  if st.cfg.compact_rows ~= false then r = B.compact(r) end
+  local len = B.row_len(cells, r)
   -- room beyond the far end: for a pipe, for the way out of an exported pack, or for packs coming in from the second bus
   local wide = len + (r.fluid and 2 or r.export and 1 or r.key == "lab" and st.cfg.campus and B.FEED + 3 or 0)
   local sides = row.want and {row.want} or b.flip and {1, -1} or {-1, 1}

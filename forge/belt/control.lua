@@ -2,6 +2,7 @@
 --
 -- Robots build, and carry items only for the mall. Ore, plates, parts, science and coal all travel by belt.
 local Config = require("config")
+local Scout = require("scout")
 local Trace = require("tick_trace")
 local T = require("terrain")
 local E = require("engine")
@@ -392,6 +393,14 @@ local function row_unit(st, p)
   -- (three chests of three hundred belts are plenty: filling bigger ones takes the gears green science lives on)
   if st.hand and (p.key == "belt" or p.spec.key == "tile") then for _, e in ipairs(ents) do if e.part then e.bar = p.key == "belt" and 4 or 3 end end end
   if st.hand and QUICK[p.spec.key] then for _, e in ipairs(ents) do if e.n == "inserter" then e.n = "fast-inserter" end end end
+  -- The second assembler can be ordered later than the first.
+  if p.spec.group == 2 then
+    if p.drawn % 2 == 0 then p.shared_pole = ents[#ents]
+    else
+      for _, e in ipairs(ents) do e.dep = p.shared_pole end
+      p.shared_pole = nil
+    end
+  end
   E.emit(st, p.key, ents, {size = 80})
   p.drawn = last + 1
   st.chunk, st.gives = outer, giver
@@ -1131,7 +1140,11 @@ local function milestones(st)
       if stats.get_input_count(item) > st.base[item] then hit(name) end
     end
   end
-  -- from here on the mall makes every part itself, whatever the starting chest held
+  if st.cfg.scout == "play" and not st.miles.electricity then
+    local pole = E.anchor(st)
+    if pole and (pole.electric_network_statistics.get_output_count("steam-engine") or 0) > 0 then hit("electricity") end
+  end
+  -- From here on the mall makes every part itself, whatever the starting chest held.
   if st.tapped["advanced-circuit"] then hit("rolling") end
   if f.research_progress > 0 and f.current_research then hit("research") end
   if f.technologies[st.cfg.research].level > st.level0 then hit("mp4") end
@@ -2450,6 +2463,12 @@ local function start()
   storage.F = st
   for _, p in pairs(game.players) do if p.character then p.character.allow_dispatching_robots = false end end
   if st.cfg.speed then game.speed = st.cfg.speed end
+  if script.test_arg and st.cfg.scout == "terrain" then
+    E.log(Scout.terrain(s))
+    st.dead = true
+    script.finish_test(true)
+    return
+  end
   if st.cfg.start == "scratch" then scratch(st) end
   local port = s.find_entities_filtered{name = "roboport", force = "player"}[1]
   -- the starting chest: `kit` replaces what the save put there
@@ -2526,15 +2545,17 @@ local function start()
     for _, u in ipairs(st.units) do local k = u.stage or 0; steps[k + 1] = steps[k + 1] or {step = st.cfg.order[k], bill = {}}; for n, q in pairs(u.bom) do steps[k + 1].bill[n] = (steps[k + 1].bill[n] or 0) + q end end
     helpers.write_file("steps.json", helpers.table_to_json(steps))
   end
-  if st.cfg.scout then
-    local m = st.D.mall
-    local x, y = m.x + floor(m.w / 2), m.y + floor(m.h / 2)
-    E.log{event = "scout", trees = T.trees(x - 64, y - 64, 128, 128),
-      wood = s.count_entities_filtered{type = "tree", position = st.base_port, radius = 200, limit = 1},
-      rate = st.cfg.rate, campus = not st.cfg.campus or st.D2 ~= nil, fail = st.fail or 0}
-  end
+  if script.test_arg and st.cfg.scout == "plan" then E.log(Scout.plan(st, s)) end
   E.log{event = "start", mall = st.mall, units = #st.units, bill = total, fail = st.fail or 0, cfg = st.cfg}
 end
+
+script.on_event(defines.events.on_rocket_launched, function(e)
+  local st = storage.F
+  if st and st.cfg.scout == "play" and not st.miles.launch and e.rocket and e.rocket.valid and e.rocket.surface.name == "nauvis" then
+    st.miles.launch = game.tick - st.t0
+    E.log{event = "milestone", name = "launch"}
+  end
+end)
 
 script.on_event(defines.events.on_tick, function(e)
   local st = storage.F

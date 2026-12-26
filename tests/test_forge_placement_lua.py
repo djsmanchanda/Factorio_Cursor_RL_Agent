@@ -11,3 +11,7 @@ def test_placement(case):
 
 def test_steam_approach():
     run_lua("forge_steam.lua")
+
+
+def test_compact_rows():
+    run_lua("forge_compact.lua")
