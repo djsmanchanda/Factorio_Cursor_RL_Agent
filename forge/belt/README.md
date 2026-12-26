@@ -377,6 +377,9 @@ itself, so one that no technology asks for cannot hold up the other. Research th
 A filtered inserter drains spoiled agricultural packs from the last belt tile at each lab row. It empties into a steel chest with room for 9,600 spoiled items. The chest will need emptying in a longer game.
 
 `{"bench": "planets"}` starts with silo, pad, power and endless chests at home, for trying the journeys alone.
+Its initial space and MP4 grants at tick zero cannot end the test. Use an earned milestone for
+`stop_at` or let it run to `max_ticks`. Planet discoveries follow `learn_at` (default 600 ticks)
+independently of the 60-tick rocket refill.
 
 ## The starting chest
 
@@ -575,6 +578,8 @@ which takes about four minutes.
 | Test | Proves |
 |---|---|
 | `tests/test_forge_check_plan.py` | the checker catches those breaks |
+| `tests/test_forge_placement_lua.py` | rejected placements release their claims, crude joints avoid other fluids and heat routes cross tile zero |
+| `tests/test_forge_director_ticks.py` | repeated research scans agree with a reload, scratch probes tolerate missing networks and the planets fixture runs to an earned stop |
 | `tests/test_forge_mall_ring.py` | the mall's loop is closed, every arm reaches from something to something, wooden poles and wires reach everything |
 | `tests/test_forge_save_reload.py` | a world saved in the middle of its build carries on identically: with all research, with none, in a new game, and with the engineer on Vulcanus |
 | `tests/test_forge_space.py` | the platform builds itself from cargo, lands science and grows once |

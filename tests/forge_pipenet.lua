@@ -19,4 +19,9 @@ local run = {pipe(100, 0), pipe(100, 1), pipe(101, 1), pipe(102, 1), pipe(103, 1
 local i, dx, dy = P.straight(run, {pipe(0, 0)})
 assert(i == 3 and dx == -1 and dy == 0, "the first two with a straight neighbour on either side")
 assert(not P.straight(run, {pipe(-P.LIMIT + 99, 0)}), "not further out than the net may reach")
+-- A saved workshop may have legacy spans mixed with the router's integer keys.
+local R = require("router")
+local mixed = {true, x123 = true, ["y-7"] = true}
+R.norm_ug(mixed)
+assert(mixed[1] and mixed[246] and mixed[-13] and not mixed.x123 and not mixed["y-7"])
 print("ok")

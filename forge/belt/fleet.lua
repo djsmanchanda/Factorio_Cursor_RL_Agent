@@ -20,10 +20,13 @@ local function hangar(st)
       local ok = E.free(st, ents)
       for _, e in ipairs(ents) do ok = ok and T.clear(floor(e.x), floor(e.y), 1, 1) end
       if ok then
-        E.claim(st, ents)
+        local finish = E.provisional(st, ents)
         local pole = E.spot(st, ents[1].x, ents[1].y, "medium-electric-pole", 3)
-        if pole then E.claim(st, {pole}); ents[3] = pole; E.join(st, ents); return E.add(st, {kind = "hangar", ents = ents, frame = p.k}) end
-        return
+        finish(pole ~= nil)
+        if pole then
+          E.claim(st, {pole}); ents[3] = pole; E.join(st, ents)
+          return E.add(st, {kind = "hangar", ents = ents, frame = p.k})
+        end
       end
     end end
   end end

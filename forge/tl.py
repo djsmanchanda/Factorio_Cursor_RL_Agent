@@ -7,8 +7,10 @@ rows = [json.loads(l) for l in open(LAB / "runs" / sys.argv[1] / "script-output/
 step = int(sys.argv[2]) if len(sys.argv) > 2 else 10
 print("miles", {r["name"]: r["tick"] for r in rows if r["event"] == "milestone"})
 reps = [r for r in rows if r["event"] == "report"]
+if not reps:
+    print("No reports recorded.")
 prev = None
-for r in reps[::step] + [reps[-1]]:
+for r in reps[:-1:step] + reps[-1:]:
     m, d = r["made"], None
     dt = (r["tick"] - prev["tick"]) / 60 if prev else 0
     rt = {k: (m[k] - prev["made"][k]) / dt for k in m} if dt else {k: 0 for k in m}

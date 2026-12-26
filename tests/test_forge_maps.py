@@ -13,6 +13,7 @@ def test_cold_map_is_built_once_and_can_retry_after_failure(tmp_path, monkeypatc
     runner = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(runner)
     monkeypatch.setattr(runner, "LAB", tmp_path)
+    monkeypatch.setattr(runner, "capacity", lambda: (0, 10))
     attempts = []
 
     def create(cmd, **kwargs):
@@ -25,6 +26,8 @@ def test_cold_map_is_built_once_and_can_retry_after_failure(tmp_path, monkeypatc
     with pytest.raises(RuntimeError, match="map failed"):
         runner.world("rich-1")
     assert not (tmp_path / "maps/rich-1.zip").exists()
+    assert not attempts[0].parent.exists()
+    assert (tmp_path / "maps/rich-1.lock").exists()
 
     ready = Barrier(8)
 

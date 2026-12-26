@@ -21,12 +21,12 @@ def submit(name, ticks, mod, cfg, resume, seconds):
     save = resume or (lab / "maps" / (cfg["map"] + ".zip") if cfg.get("map") else forge.ROOT / "saves/mod_playground.zip")
     if not save.is_file() or not (mod / "control.lua").is_file():
         raise FileNotFoundError(f"check save {save} and mod {mod}")
-    d = forge.stage(name, mod, save, replace=False)
     jobs = lab / "fifo"
-    jobs.mkdir(exist_ok=True)
     job = dict(name=name, ticks=ticks, seconds=seconds, resume=bool(resume), source=str(save.resolve()),
                mod=str(mod.resolve()), cfg={**cfg, "max_ticks": ticks})
-    (d / "job.json").write_text(json.dumps(job, indent=2))
+    with forge.staged(name, mod, save, replace=False) as d:
+        (d / "job.json").write_text(json.dumps(job, indent=2))
+    jobs.mkdir(exist_ok=True)
     with (jobs / ".submit").open("a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         lock.seek(0)

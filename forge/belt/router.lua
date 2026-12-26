@@ -1,7 +1,7 @@
 -- Path: forge/belt/router.lua | Purpose: Shortest legal belt and pipe runs between blocks, crossing others underground.
 local T = require("terrain")
 local R = {}
-local floor, abs, min, max, tonumber, type, next, pairs, ipairs = math.floor, math.abs, math.min, math.max, tonumber, type, next, pairs, ipairs
+local floor, abs, min, max, tonumber, type, pairs, ipairs = math.floor, math.abs, math.min, math.max, tonumber, type, pairs, ipairs
 local DX, DY = {0, 1, 0, -1}, {-1, 0, 1, 0}
 local DIR = {0, 4, 8, 12}
 local OPP = {3, 4, 1, 2}
@@ -19,9 +19,10 @@ R.WET_COST = 6   -- a tile of marsh takes a landfill, and those are heavy
 R.BAD_COST = 12  -- and a demolisher's round is crossed by the shortest way
 
 -- Convert legacy string-keyed underground tables ("x123", "y123") from old saves into integer keys (k * 2 + axis_off).
+-- Old saves can mix both forms. All new writes use integers, so scan each grid once.
+local normalized = setmetatable({}, {__mode = "k"})
 local function norm_ug(t)
-  local k = next(t)
-  if type(k) ~= "string" then return end
+  if normalized[t] then return end
   local moved = {}
   for sk, v in pairs(t) do
     if type(sk) == "string" then
@@ -31,6 +32,7 @@ local function norm_ug(t)
     end
   end
   for ik, v in pairs(moved) do t[ik] = v end
+  normalized[t] = true
 end
 R.norm_ug = norm_ug
 

@@ -218,7 +218,7 @@ local function heat(col, layout, power, wet)
     local x, y, w, h = size(e)
     local queue, from, count = {}, {}, 0
     local function offer(k, via, d)
-      if from[k] or col.occ[k] then return end
+      if from[k] ~= nil or col.occ[k] then return end
       local score = d + (wet[k] and 6 or 1)
       local bucket = queue[score] or {}
       bucket[#bucket + 1] = k
@@ -227,7 +227,7 @@ local function heat(col, layout, power, wet)
     local function start(a, b)
       local k = key(a, b)
       if hot[k] then return true end
-      offer(k, 0, 0)
+      offer(k, false, 0)  -- every number, including zero, can be a predecessor
     end
     for i = x, x + w - 1 do if start(i, y - 1) or start(i, y + h) then return true end end
     for j = y, y + h - 1 do if start(x - 1, j) or start(x + w, j) then return true end end
@@ -242,7 +242,7 @@ local function heat(col, layout, power, wet)
         for _, step in ipairs(steps) do
           local a = k + step
           if hot[a] then
-            while k ~= 0 do
+            while k do
               local px, py = coords(k)
               pipes[#pipes + 1] = {n = HEAT, x = px + 0.5, y = py + 0.5}
               hot[k], col.occ[k], k = true, true, from[k]

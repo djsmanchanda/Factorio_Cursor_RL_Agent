@@ -2,6 +2,7 @@
 import importlib.util
 import shutil
 import subprocess
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -86,6 +87,9 @@ script = {register_metatable = function() end}
 local shop = require("workshop")
 local F = require("frame")(nil, 100, 100, %d)
 local o = shop.plan(F, %s)
+local x0, y0 = F:tile(-7, 8)
+local axis = F:dir(12) %% 8 == 0 and 1 or 0
+assert(o.ug[1] == (x0 * 4096 + y0) * 2 + axis)
 local x, y, w, h = F:rect(shop.X, shop.Y, shop.W, %s)
 for _, port in ipairs{o.water, o.crude} do table.insert(o.pipes, F:ent("pipe", port[1], port[2])) end
 local all = {o.pipes, o.works}
@@ -182,9 +186,12 @@ emit(link); emit{pump}
     assert gas[0]["sulfur:gas"] == 2
 
 
-@pytest.mark.parametrize("piece", ("frames", "tiles"))
+@pytest.mark.parametrize("piece, expected", [
+    ("frames", {"low-density-structure": 3}),
+    ("tiles", {"space-platform-foundation": 2, "copper-cable": 1}),
+])
 @pytest.mark.parametrize("rotation", range(4))
-def test_workshop_frames_stand_apart_and_have_power(rotation, piece):
+def test_workshop_frames_stand_apart_and_have_power(rotation, piece, expected):
     if not shutil.which("lua"):
         pytest.skip("requires Lua")
     drawing = subprocess.check_output(["lua", "-"], cwd=Path(__file__).parents[1] / "forge/belt", text=True, input="""
@@ -194,4 +201,5 @@ local F = require("frame")(nil, 100, 100, %d)
 for _, e in ipairs((shop.%s(F))) do print(e.n, e.x, e.y, e.d or 0, e.recipe or "-") end
 """ % (rotation, piece))
     ents = [ent(n, float(x), float(y), int(d), recipe=recipe) for n, x, y, d, recipe in (line.split() for line in drawing.splitlines())]
+    assert Counter(e["recipe"] for e in ents if e["n"] == "assembling-machine-2") == expected
     assert not cp.doubled(ents) and not cp.unpowered(ents)

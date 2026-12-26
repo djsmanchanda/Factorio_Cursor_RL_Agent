@@ -30,19 +30,19 @@ def world(name):
         if path.exists():
             return path
         kind, seed = name.rsplit("-", 1)
-        d = Path(tempfile.mkdtemp(prefix=f"make-{name}-", dir=path.parent))
-        (d / "mods").mkdir(parents=True)
-        (d / "mods/mod-list.json").write_text(json.dumps({"mods": [{"name": m, "enabled": True} for m in MODS[:-1]]}))
-        (d / "config.ini").write_text(f"[path]\nread-data={LAB}/runtime/data\nwrite-data={d}\n[other]\ncheck-updates=false\n")
-        (d / "gen.json").write_text(json.dumps({"peaceful_mode": True, **KINDS[kind]}))
-        cmd = [str(LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"),
-               "--create", str(d / "map.zip"), "--map-gen-settings", str(d / "gen.json"), "--map-gen-seed", seed]
-        with turn():
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-        if r.returncode:
-            raise RuntimeError(r.stdout[-2000:])
-        os.replace(d / "map.zip", path)
-        shutil.rmtree(d)
+        with tempfile.TemporaryDirectory(prefix=f"make-{name}-", dir=path.parent) as tmp:
+            d = Path(tmp)
+            (d / "mods").mkdir(parents=True)
+            (d / "mods/mod-list.json").write_text(json.dumps({"mods": [{"name": m, "enabled": True} for m in MODS[:-1]]}))
+            (d / "config.ini").write_text(f"[path]\nread-data={LAB}/runtime/data\nwrite-data={d}\n[other]\ncheck-updates=false\n")
+            (d / "gen.json").write_text(json.dumps({"peaceful_mode": True, **KINDS[kind]}))
+            cmd = [str(LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"),
+                   "--create", str(d / "map.zip"), "--map-gen-settings", str(d / "gen.json"), "--map-gen-seed", seed]
+            with turn():
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+            if r.returncode:
+                raise RuntimeError(r.stdout[-2000:])
+            os.replace(d / "map.zip", path)
     return path
 
 
@@ -54,15 +54,21 @@ def world(name):
 GAME_GB, KEEP_GB = 2.5, 3   # minimum per game and reserve for the rest of the host (GiB)
 
 
+def _limit(name, parse, default):
+    """Only a missing file means default. A partial rewrite pauses admission until the next poll."""
+    try:
+        return parse((LAB / name).read_text())
+    except FileNotFoundError:
+        return default
+    except (OSError, ValueError):
+        return None
+
+
 def game_budget():
     """A floor for each game's growth, not a prediction of its final size."""
-    path = LAB / "game_gib"
-    if not path.exists():
-        return GAME_GB
-    value = float(path.read_text())
-    if not 0 < value < float("inf"):
-        raise ValueError("game_gib must be a positive finite number")
-    return value
+    value = _limit("game_gib", float, GAME_GB)
+    if value is not None and 0 < value < float("inf"):
+        return value
 
 
 def available():
@@ -73,7 +79,19 @@ def available():
 def workers(mode="many"):
     if mode == "single":
         return 2
-    return max(1, min(int((available() - KEEP_GB) / game_budget()), (os.cpu_count() or 4) * 3 // 4))
+    budget = game_budget()
+    if budget is None:
+        return 1  # This thread will wait in turn() for a valid budget.
+    return int(max(1, min((available() - KEEP_GB) / budget, (os.cpu_count() or 4) * 3 // 4)))
+
+
+def _games():
+    for comm in Path("/proc").glob("[0-9]*/comm"):
+        try:
+            if comm.read_text(errors="replace").strip() == "factorio":
+                yield comm.parent
+        except OSError:
+            continue  # A process may have exited during the scan.
 
 
 def game_load(budget):
@@ -81,15 +99,13 @@ def game_load(budget):
     games = own = 0
     growth = 0
     exe = os.fsencode(LAB / "runtime/bin/x64/factorio")
-    for comm in Path("/proc").glob("[0-9]*/comm"):
+    for proc in _games():
+        games += 1
         try:
-            if comm.read_text(errors="replace").strip() != "factorio":
-                continue
-            games += 1
-            if (comm.parent / "cmdline").read_bytes().split(b"\0", 1)[0] != exe:
+            if (proc / "cmdline").read_bytes().split(b"\0", 1)[0] != exe:
                 continue
             own += 1
-            status = (comm.parent / "status").read_text().splitlines()
+            status = (proc / "status").read_text().splitlines()
             private = next((int(s.split()[1]) for s in status if s.startswith("RssAnon:")), 0) / 2**20
             growth += max(0, budget - private)
         except OSError:
@@ -104,9 +120,11 @@ def running():
 def capacity(limit=None, memory=0):
     """Called with .gate held. Leave space for this launch and existing small games."""
     budget = game_budget()
+    cap = _limit("at_once", int, float("inf"))
+    if budget is None or cap is None:
+        return
     games, own, growth = game_load(budget)
-    cap = LAB / "at_once"
-    if cap.exists() and (own if limit is None else games) >= int(cap.read_text()):
+    if (own if limit is None else games) >= cap:
         return
     free = available()
     if (limit is not None and games >= limit) or free < max(memory, KEEP_GB + budget + growth):
@@ -178,12 +196,47 @@ def env():
     return {**os.environ, "GLIBC_TUNABLES": (old + ":" if old else "") + "glibc.malloc.hugetlb=1"}
 
 
-def stage(name, mod_dir, save, threads=1, *, replace=True):
+def _check_replacement(d, replace):
+    if (d / "job.json").exists():
+        raise FileExistsError(f"FIFO job already owns {d}")
+    if not replace:
+        raise FileExistsError(f"Run already exists: {d}")
+    # Older frozen runners and standalone fixtures also launch Factorio with cwd=d.
+    for proc in _games():
+        try:
+            active = (proc / "cwd").samefile(d)
+        except OSError:
+            continue
+        if active:
+            raise FileExistsError(f"Run already active: {d}")
+
+
+@contextlib.contextmanager
+def staged(name, mod_dir, save, threads=1, *, replace=True, map_name=None):
+    """Keep the name locked through play or publication of the FIFO ownership record."""
+    if not name or name in (".", "..") or os.path.basename(name) != name:
+        raise ValueError("expected a single run name")
     d = LAB / "runs" / name
-    if replace and d.exists():
-        if (d / "job.json").exists():
-            raise FileExistsError(f"FIFO job already owns {d}")
-        shutil.rmtree(d)
+    locks = LAB / ".run-locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    with (locks / name).open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise FileExistsError(f"Run already active: {d}") from None
+        if map_name:
+            if d.exists():
+                _check_replacement(d, replace)
+            save = world(map_name)
+        # A cold map can take minutes. Recheck before removing any files.
+        if d.exists():
+            _check_replacement(d, replace)
+            shutil.rmtree(d)
+        _stage(d, mod_dir, save, threads)
+        yield d
+
+
+def _stage(d, mod_dir, save, threads):
     d.mkdir(parents=True)
     (d / "mods").mkdir()
     shutil.copytree(mod_dir, d / "mods" / "factorio_forge")
@@ -191,11 +244,19 @@ def stage(name, mod_dir, save, threads=1, *, replace=True):
     (d / "config.ini").write_text(f"[path]\nread-data={LAB}/runtime/data\nwrite-data={d}\n[other]\ncheck-updates=false\n"
                                   f"update-runner-threads-count={threads}\n")
     shutil.copy(save, d / "start.zip")
-    return d
+
+
+def stage(name, mod_dir, save, threads=1, *, replace=True):
+    with staged(name, mod_dir, save, threads, replace=replace) as d:
+        return d
 
 
 def run(name, cfg, mod_dir=ROOT / "forge/mod", save=ROOT / "saves/mod_playground.zip", timeout=3600, threads=1, *, load_rows=True):
-    d = stage(name, mod_dir, world(cfg["map"]) if cfg.get("map") else save, threads)
+    with staged(name, mod_dir, save, threads, map_name=cfg.get("map")) as d:
+        return _play(d, cfg, timeout, load_rows)
+
+
+def _play(d, cfg, timeout, load_rows):
     t = time.time()
     cmd = [str(LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"),
            "--test-save", str(d / "start.zip"), "--test-ticks", str(cfg.get("max_ticks", 400000) + 10), "--test-arg", json.dumps(cfg)]
@@ -211,7 +272,7 @@ def run(name, cfg, mod_dir=ROOT / "forge/mod", save=ROOT / "saves/mod_playground
             code = "timeout"
     log = (d / "stdout.txt").read_text()
     err = log[log.find("non-recoverable") - 60:][:1500] if "non-recoverable" in log else ""
-    result = {"name": name, "code": code, "wall": round(time.time() - t, 1), "dir": str(d), "error": err}
+    result = {"name": d.name, "code": code, "wall": round(time.time() - t, 1), "dir": str(d), "error": err}
     if load_rows:
         result["rows"] = rows(d)
     return result
@@ -268,4 +329,9 @@ if __name__ == "__main__":
     ap.add_argument("--mod", default="mod", help="mod directory under forge/")
     a = ap.parse_args()
     cfg = {"max_ticks": a.ticks, **json.loads(a.cfg)}
-    show(run(a.name, cfg, mod_dir=ROOT / "forge" / a.mod), a.every, a.q)
+    result = run(a.name, cfg, mod_dir=ROOT / "forge" / a.mod)
+    show(result, a.every, a.q)
+    code = result["code"]
+    if code == "timeout":
+        sys.exit(124)
+    sys.exit(code if code >= 0 else 128 - code)

@@ -1,7 +1,11 @@
 # Path: tests/test_forge_admission.py | Purpose: Protect RAM reservations and cooperation between direct and queued games.
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import importlib.util
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -95,3 +99,132 @@ def test_direct_job_cannot_replace_a_frozen_ticket(runner, tmp_path):
     with pytest.raises(FileExistsError):
         runner.stage("claimed", tmp_path / "mod", tmp_path / "save")
     assert job.read_text() == "{}"
+
+
+def test_run_rechecks_legacy_ownership_after_map_creation(runner, tmp_path, monkeypatch):
+    d = tmp_path / "runs/demo"
+
+    def world(name):
+        d.mkdir(parents=True)
+        (d / "job.json").write_text("{}")
+        return tmp_path / "save"
+
+    monkeypatch.setattr(runner, "world", world)
+    with pytest.raises(FileExistsError, match="FIFO"):
+        runner.run("demo", {"map": "rich-1"})
+    assert (d / "job.json").read_text() == "{}"
+
+
+def test_run_owns_name_until_exit_then_allows_reuse(runner, tmp_path, monkeypatch):
+    mod = tmp_path / "mod"
+    mod.mkdir()
+    save = tmp_path / "save"
+    save.write_text("first")
+    monkeypatch.setattr(runner, "capacity", lambda: (0, 10))
+    monkeypatch.setattr(runner, "world", lambda _: pytest.fail("duplicate launch reached map creation"))
+
+    def wait(timeout):
+        save.write_text("second")
+        with ThreadPoolExecutor(1) as pool:
+            duplicate = pool.submit(runner.run, "demo", {"map": "rich-1"}, mod, save)
+            with pytest.raises(FileExistsError):
+                duplicate.result(timeout=5)
+        with pytest.raises(FileExistsError):
+            runner.stage("demo", mod, save)
+        assert (tmp_path / "runs/demo/start.zip").read_text() == "first"
+        return 0
+
+    monkeypatch.setattr(runner.subprocess, "Popen", lambda *a, **kw: SimpleNamespace(wait=wait))
+    assert runner.run("demo", {}, mod, save)["code"] == 0
+    assert (runner.stage("demo", mod, save) / "start.zip").read_text() == "second"
+
+
+def test_stage_protects_game_started_without_a_runner_lock(runner, tmp_path, monkeypatch):
+    d = tmp_path / "runs/demo"
+    d.mkdir(parents=True)
+    (d / "stdout.txt").touch()
+    proc = tmp_path / "proc"
+    game = proc / "1"
+    game.mkdir(parents=True)
+    (game / "comm").write_text("factorio\n")
+    (game / "cwd").symlink_to(d)
+    monkeypatch.setattr(runner, "Path", lambda name: proc if name == "/proc" else Path(name))
+    with pytest.raises(FileExistsError):
+        runner.stage("demo", tmp_path / "mod", tmp_path / "save")
+    assert (d / "stdout.txt").exists()
+
+
+def test_fifo_owns_name_before_publishing_job(runner, tmp_path, monkeypatch):
+    queue = load("fifo")
+    mod = tmp_path / "mod"
+    mod.mkdir()
+    (mod / "control.lua").touch()
+    save = tmp_path / "save"
+    save.touch()
+    write = Path.write_text
+
+    def publish(path, *args, **kwargs):
+        if path.name == "job.json":
+            with pytest.raises(FileExistsError):
+                runner.stage("demo", mod, save)
+        return write(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", publish)
+    d = queue.submit("demo", 10, mod, {}, save, 30)
+    assert (d / "job.json").samefile(next((tmp_path / "fifo").glob("*.waiting")))
+
+
+@pytest.mark.parametrize("setting,invalid", [("at_once", ""), ("at_once", "1.5"), ("game_gib", "bad"),
+                                             ("game_gib", "nan"), ("game_gib", "0")])
+def test_invalid_limits_pause_admission_but_worker_reaps_and_recovers(runner, tmp_path, monkeypatch, setting, invalid):
+    queue = load("fifo")
+    jobs = tmp_path / "fifo"
+    for name, seconds in [("a", 20), ("b", 20), ("c", 1000)]:
+        (jobs / f"{name}.waiting").write_text(json.dumps(dict(name=name, resume=False, seconds=seconds)))
+    monkeypatch.setattr(runner, "game_load", lambda budget: (0, 0, 0))
+    monkeypatch.setattr(runner, "available", lambda: 10)
+    monkeypatch.setattr(queue.subprocess, "run", lambda *a, **kw: None)
+    monkeypatch.setattr(queue, "service_deadline", lambda: 120)
+    now = 0
+    starts = []
+
+    def start(d, job):
+        starts.append((d.name, now))
+        return SimpleNamespace(poll=lambda: 0 if now >= 4 else None, returncode=0)
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+        if now == 2:
+            (tmp_path / setting).write_text(invalid)
+        if now == 6:
+            assert runner.capacity() is None
+            assert runner.workers() >= 1
+            assert (jobs / "a.done").exists() and (jobs / "b.waiting").exists()
+            (tmp_path / setting).write_text("3")
+        assert now < 20
+
+    clock = SimpleNamespace(monotonic=lambda: now, sleep=advance, ctime=lambda: "now")
+    monkeypatch.setattr(queue, "time", clock)
+    monkeypatch.setattr(runner, "time", clock)
+    monkeypatch.setattr(queue, "start", start)
+    queue.work(limit=2, memory=8, gap=0, drain=True)
+    assert starts == [("a", 0), ("b", 6)]
+    assert (jobs / "b.done").exists()
+
+
+def test_direct_cli_reports_engine_failure_and_exits_with_its_code(runner, tmp_path):
+    (tmp_path / "forge/mod").mkdir(parents=True)
+    script = Path(shutil.copy(runner.__file__, tmp_path / "forge"))
+    # The engine here is a stub. Keep the CLI test independent of live host headroom.
+    script.write_text(script.read_text().replace('if __name__ == "__main__":', 'if __name__ == "__main__":\n    capacity = lambda: True'))
+    (tmp_path / "saves").mkdir()
+    (tmp_path / "saves/mod_playground.zip").touch()
+    engine = tmp_path / "runtime/bin/x64/factorio"
+    engine.parent.mkdir(parents=True)
+    engine.write_text("#!/bin/sh\nexit 3\n")
+    engine.chmod(0o755)
+    result = subprocess.run([sys.executable, script, "demo"], env={**os.environ, "FORGE_LAB": str(tmp_path)},
+                            capture_output=True, text=True, timeout=10)
+    assert "demo code=3" in result.stdout
+    assert result.returncode == 3

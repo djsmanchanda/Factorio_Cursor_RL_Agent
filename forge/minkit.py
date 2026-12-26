@@ -35,10 +35,11 @@ class Search:
             name = f"{self.a.name}-{self.n:02d}"
             ticks = int(max(self.limit.values())) if self.limit else 420000
             arms = {f"w{i:02d}": {"start": "base", "kit": k, **l, "stop_at": self.a.goal, "upgrade": False, **self.a.cfg, "max_ticks": int(self.limit.get(json.dumps(l), 420000))} for i, (k, l) in enumerate(new)}
-            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
                 json.dump(arms, f)
-            cmd = [sys.executable, str(ROOT / "forge/cohort.py"), name, f.name, "--ticks", str(ticks), "--workers", str(self.a.workers)]
-            subprocess.run(cmd + (["--host", self.a.host] if self.a.host else []), check=True, stdout=subprocess.DEVNULL)
+                f.flush()
+                cmd = [sys.executable, str(ROOT / "forge/cohort.py"), name, f.name, "--ticks", str(ticks), "--workers", str(self.a.workers)]
+                subprocess.run(cmd + (["--host", self.a.host] if self.a.host else []), check=True, stdout=subprocess.DEVNULL)
             out = json.loads((LAB / "cohorts" / f"{name}.json").read_text())
             for i, w in enumerate(new):
                 self.known[key(w)] = out.get(f"{name}-w{i:02d}", {}).get("milestones", {}).get(self.a.goal)
@@ -77,7 +78,10 @@ def search(a):
             s.note("start", kit, rows[0])
             if ok[0]:
                 break
-            kit = {i: q + max(1, round(q * 0.1)) if q else 0 for i, q in kit.items()}
+            grown = {i: q + max(1, round(q * 0.1)) if q else 0 for i, q in kit.items()}
+            if grown == kit:
+                sys.exit(f"starting kit failed to reach {a.goal} in time and cannot grow")
+            kit = grown
         shrink(s, kit)
         return
     # every item alone

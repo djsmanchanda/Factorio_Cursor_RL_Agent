@@ -51,13 +51,20 @@ very large bases. (`max-threads` in the game's settings is about drawing the pic
 | `single` | 2 | about 90% of its speed alone | 4,400 ticks a second |
 | `many` (default) | initial estimate from available RAM and game_gib, up to 12 on this host | half of it | 12,000 to 14,000 |
 
-The cohort worker [streams completed game logs](result-collection.md) and retains one summary per arm.
+Use a fresh cohort name for each submission. The worker [streams completed game logs](result-collection.md)
+and retains one summary per arm, including crashes. Inspect `cohorts/NAME.partial` for progress.
+Only a complete sweep publishes `cohorts/NAME.json`. Use `--wait` to collect an existing run.
+
+Direct games lock their run name while staging and playing. A completed direct run can be replaced.
+FIFO names remain reserved by their job records. The direct CLI returns the engine exit status,
+124 for a timeout, or 128 plus the signal number when killed.
 
 All games get large memory pages from Linux (`forge.env`): 13% faster, same results.
 
 **Launch limits.** `at_once` still caps the number of lab games, including visible ones.
 The runner now rechecks memory before launching, even without this file. The lab's optional
 `game_gib` file sets a per-game reservation in GiB. The default of 2.5 is a starting estimate.
+A malformed limit pauses new launches while the worker continues collecting finished games.
 Long games on wide maps have exceeded 6 GiB each. See the [compute audit](COMPUTE.md)
 for the admission calculation and the limits of the measurements.
 
@@ -216,7 +223,9 @@ its own sites. Runs and arms are in
 
 `evolve.py` treats the configuration (grid offset, build order, capacity multipliers, reinvestment) as a genome.
 Cost is the tick MP4 completes, or a projection from the slower of two rate windows. A projection is labelled as
-such and is not a result: rerun a winner to completion before quoting it.
+such. Rerun a winner to completion before quoting it. On an evaluation error (including fewer
+than three reports), the search stops submitting, records every outstanding result and exits
+nonzero. Failed evaluations stay in the archive and are excluded from selection and resume.
 
 ## Limits
 

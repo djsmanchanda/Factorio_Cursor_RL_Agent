@@ -180,6 +180,9 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("runs", type=Path, nargs="+")
     args = parser.parse_args()
+    for name, count in Counter(run.name for run in args.runs).items():
+        if count > 1:
+            parser.error(f"duplicate run name {name!r}: each run directory must have a unique basename")
     args.output.mkdir(parents=True, exist_ok=True)
     data = {}
     for run in args.runs:

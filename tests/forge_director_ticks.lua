@@ -1,0 +1,144 @@
+-- Path: tests/forge_director_ticks.lua | Purpose: Run the real belt study, harbour and tick handler with offline game doubles.
+package.path = "./?.lua;" .. package.path
+local function noop() end
+local tick, finished, reports = nil, nil, {}
+defines = {events = {on_tick = 1}, logistic_mode = {passive_provider = 1}, rocket_silo_status = {building_rocket = 1}}
+script = {
+  test_arg = "{}",
+  on_event = function(event, handler) if event == defines.events.on_tick then tick = handler end end,
+  finish_test = function(ok) assert(ok); finished = game.tick end,
+}
+commands = {add_command = noop}
+helpers = {json_to_table = function(t) return t end}
+storage, game = {age = 15}, {tick = 0}
+prototypes = {item = {}, technology = {}, recipe = {}}
+local force = {technologies = {}, recipes = {}}
+local surface = {
+  create_entity = function(e) return {position = {x = e.position[1], y = e.position[2]}, insert = noop, valid = true} end,
+  find_non_colliding_position = function(_, p) return p end,
+  find_logistic_network_by_position = noop,
+}
+package.loaded.engine = {force = function() return force end, surface = function() return surface end, claim = noop, log = noop}
+package.loaded.space = {PACK = "space-science-pack"}
+package.loaded.expedition = {OUTER = {}, tick = noop}
+package.loaded.pilot = {stands = noop}
+for _, m in ipairs{"terrain", "blocks", "design", "mrp", "grow", "fleet", "tiers", "starter", "workshop",
+                    "camp", "hand", "ring", "ahead", "liner", "coalnet", "router"} do package.loaded[m] = {} end
+
+-- Expose local functions only in this harness. Count report invocations without polling the whole factory.
+local file = assert(io.open("control.lua"))
+local control = assert(load(file:read("*a") .. [[
+  return study, harbour, function(fn) report = fn end, report
+]], "@control.lua"))
+file:close()
+local study, harbour, set_report, report = control()
+set_report(function() reports[#reports + 1] = game.tick end)
+local Config = require("config")
+local function run(t)
+  game.tick = t
+  tick(game)
+end
+
+local cases = {}
+function cases.study()
+  for name, cost in pairs{a = 100, b = 50, c = 5} do
+    local proto = {level = 1, prerequisites = {}, effects = {{type = "unlock-recipe", recipe = name}},
+                   research_unit_ingredients = {{name = "pack"}}}
+    prototypes.technology[name], prototypes.recipe[name] = proto, {}
+    force.recipes[name] = {enabled = false}
+    force.technologies[name] = setmetatable({name = name, enabled = true, level = 1, prototype = proto,
+      research_unit_count = cost}, {__index = proto})
+  end
+  function force.get_item_production_statistics()
+    return {get_input_count = function() return game.tick >= 420 and 1 or 0 end}
+  end
+  setmetatable(force, {__newindex = function(f, k, v)
+    if k == "research_queue" then f.current_research = f.technologies[v[1]] else rawset(f, k, v) end
+  end})
+  local st = {cfg = Config.load{known = "none", quick = {"a"}, goals = {"a"}, extras = {}},
+              lab_up = true, miles = {}, base = {}, active = {}, queue = {1}, units = {{bom = {b = 1}, ents = {}}}}
+  for t = 60, 360, 60 do game.tick = t; study(st); assert(not force.current_research) end
+  game.tick, st.units[1].bom = 420, {c = 1}
+  local saved = {}
+  for k, v in pairs(st) do saved[k] = v end
+  study(st)
+  local warm = force.current_research.name
+  force.current_research, package.loaded.tech = nil, nil
+  local reloaded = control()
+  reloaded(saved)
+  local cold = force.current_research.name
+  assert(warm == cold and cold == "c", "research at tick 420: warm " .. warm .. ", reloaded " .. cold)
+end
+
+function cases.harbour()
+  for _, n in ipairs{"coal", "stone", "iron-ore", "copper-ore"} do prototypes.item[n] = {stack_size = 50} end
+  local function start(options)
+    local cfg = Config.load(options)
+    cfg.planets = cfg.scratch.set.planets
+    storage.F = {cfg = cfg, t0 = 0, designs = {{mall = {x = 0, y = 0}}}, posts = {}, occ = {}, miles = {}}
+    harbour(storage.F)
+    assert(storage.F.miles.mp4 == 0 and storage.F.miles.space == 0)
+  end
+  start{bench = "planets"}
+  run(1)
+  assert(not finished, "the planets fixture finished at tick one on its own starting grants")
+  start{bench = "planets", stop_at = "research"}
+  storage.F.miles.research = 2
+  run(2)
+  assert(finished == 2, "the planets fixture must still stop on earned milestones")
+end
+
+function cases.discovery()
+  for _, interval in ipairs{600, 1000} do
+    local cfg = Config.load{bench = "planets", planets = {"vulcanus", "gleba"}, stop_at = "none",
+                            learn_at = interval ~= 600 and interval or nil}
+    local first, second = {}, {}
+    force.technologies = {["planet-discovery-vulcanus"] = first, ["planet-discovery-gleba"] = second}
+    storage.F = {cfg = cfg, t0 = 0, miles = {}, silo = {valid = true, rocket_silo_status = 1}}
+    for t = 1, 2 * interval do
+      run(t)
+      assert((storage.F.silo.rocket_parts == 50) == (t >= 60))
+      assert((first.researched == true) == (t >= interval), "Vulcanus discovery at tick " .. t)
+      assert((second.researched == true) == (t >= 2 * interval), "Gleba discovery at tick " .. t)
+    end
+  end
+end
+
+function cases.probe()
+  local function empty() return {} end
+  local function zero() return 0 end
+  surface.find_entities_filtered, surface.find_entities, surface.find_logistic_networks_by_construction_area = empty, empty, empty
+  local E, events = package.loaded.engine, {}
+  E.anchor, E.room, E.size = noop, zero, function() return 1, 1 end
+  E.log = function(row) events[row.event] = row end
+  package.loaded.space.made, package.loaded.grow.target, package.loaded.expedition.report = zero, noop, noop
+  force.get_item_production_statistics = function() return {get_input_count = zero, get_output_count = zero} end
+  defines.entity_status = {}
+  local cfg = Config.load{probe = true, report_every = 1}
+  force.technologies[cfg.research] = {level = 1}
+  storage.F = {cfg = cfg, ports = {}, queue = {}, active = {}, base = {}, made = {}, units = {},
+               dark = {}, tap_chest = {}, gen_bench = 0}
+  game.tick = 1
+  report(storage.F)
+  assert(events.probe and events.report and not events.report.fleet)
+  storage.F.units[1] = {kind = "build", placed = 0, ents = {{n = "pipe", x = 1, y = 1}}}
+  storage.F.active[1], game.tick = 1, 3601
+  report(storage.F)
+  assert(events.report.late[1].main == nil and #events.report.late[1].nets == 0)
+end
+
+function cases.reports()
+  storage.F = {cfg = Config.load{stop_at = "none", max_ticks = 3600}, t0 = 0, miles = {}}
+  run(1800)
+  assert(not finished and #reports == 1 and reports[1] == 1800)
+  run(3600)
+  assert(finished == 3600 and reports[2] == 3600 and #reports == 2, "expected two reports, got " .. #reports)
+end
+
+function cases.milestones()
+  storage.F = {cfg = Config.load{}, t0 = 0, miles = {mp4 = 0}}
+  run(1)
+  assert(finished == 1 and #reports == 1 and reports[1] == 1, "real tick-zero milestone or off-cycle report lost")
+end
+
+assert(cases[arg[1]])()

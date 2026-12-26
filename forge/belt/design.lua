@@ -1430,23 +1430,53 @@ local function supply(st, item, l, idx, pre)
   for i, L in ipairs(out) do L.key = pre .. L.key; L.item, L.lane = item, l; L.tap = i == 1 and l.mall and L.rows ~= nil end
   return out
 end
+-- The router allows the last tile to touch a pipe. Every fluid neighbour there
+-- must belong to the crude line, including branches just added in this pass.
+local function alone(st, x, y, owned)
+  for q = 1, 4 do
+    local k = k2(x + R.DX[q], y + R.DY[q])
+    if st.fl[k] and not owned[k] then return false end
+  end
+  return true
+end
+
+local function crude_joints(nets, origin)
+  local joints, owned = {}, {}
+  local function learn(list)
+    for _, e in ipairs(list) do
+      owned[k2(floor(e.x), floor(e.y))] = true
+      if e.n == "pipe" and (not origin or max(abs(e.x - origin.x), abs(e.y - origin.y)) < 45) then
+        joints[#joints + 1] = {floor(e.x), floor(e.y)}
+      end
+    end
+  end
+  for _, l in ipairs(nets) do learn(l) end
+  local function ends(st, w)
+    local options = {}
+    for _, j in ipairs(joints) do for q = 1, 4 do
+      local ax, ay = j[1] + R.DX[q], j[2] + R.DY[q]
+      if not st.occ[k2(ax, ay)] and T.clear(ax, ay, 1, 1) and alone(st, ax, ay, owned) then
+        options[#options + 1] = {ax, ay, abs(ax - w.x) + abs(ay - w.y)}
+      end
+    end end
+    table.sort(options, function(p, q) if p[3] ~= q[3] then return p[3] < q[3] end return k2(p[1], p[2]) < k2(q[1], q[2]) end)
+    return options
+  end
+  return ends, learn
+end
+
 -- Wells `from` .. of a list join the nearest plain pipe of the field, until together they give `want` a second.
 local function join_wells(st, o, wells, from, nets, want, leave, block)
-  local joints, yield = {}, 0
-  local function learn(list) for _, e in ipairs(list) do if e.n == "pipe" and max(abs(e.x - wells[1].x), abs(e.y - wells[1].y)) < 45 then joints[#joints + 1] = {floor(e.x), floor(e.y)} end end end
-  for _, l in ipairs(nets) do learn(l) end
+  local ends_for, learn = crude_joints(nets, wells[1])
+  local yield = 0
   for i = from, #wells do
     if yield >= want or #wells - i < (leave or 0) then break end
     local w = wells[i]
     local jk = {n = "pumpjack", x = w.x, y = w.y}
     if E.free(st, {jk}) then
-      local ends = {}
-      for _, j in ipairs(joints) do for q = 1, 4 do
-        local ax, ay = j[1] + R.DX[q], j[2] + R.DY[q]
-        if not st.occ[k2(ax, ay)] and T.clear(ax, ay, 1, 1) then ends[#ends + 1] = {ax, ay, abs(ax - w.x) + abs(ay - w.y)} end
-      end end
-      table.sort(ends, function(p, q) if p[3] ~= q[3] then return p[3] < q[3] end return k2(p[1], p[2]) < k2(q[1], q[2]) end)
-      E.claim(st, {jk})
+      local ends = ends_for(st, w)
+      local finish = E.provisional(st, {jk})
+      local mark = #st.journal
       for t = 1, min(3, #ends) do
         local ps, tg = R.pipe(st, jack_starts(w), ends[t][1], ends[t][2], true)
         -- (a net that grows past its limit stops altogether)
@@ -1456,6 +1486,7 @@ local function join_wells(st, o, wells, from, nets, want, leave, block)
           for _, l in ipairs(nets) do all[#all + 1] = l end
           for _, j in ipairs(o.jacks) do all[#all + 1] = j.pipes end
           wide = Pipes.span{Pipes.net(all, ps[1].x, ps[1].y)} > Pipes.LIMIT - 5
+          if wide then E.rollback(st, mark) end  -- release buried spans before trying the next joint
         end
         if ps and not wide then
           jk.d = R.DIR[tg]; E.claim(st, ps); learn(ps)
@@ -1465,6 +1496,7 @@ local function join_wells(st, o, wells, from, nets, want, leave, block)
           break
         end
       end
+      finish(jk.d ~= nil)
     end
   end
   return yield
@@ -1506,19 +1538,6 @@ local function crude(st, o, gx, gy, want, leave)
   join_wells(st, o, wells, 2, {pipes}, want - wells[1].a / 3e5 * 10, leave)
   if not relay(st, pipes, o.o.pipes) then return "crude too far" end
 end
--- A pipe begun on a tile joins every pipe beside it. True if all of those belong to the lists given: a workshop whose crude pipe began between the crude and
--- the water of the refinery got water in both, and never made a thing.
-local function alone(st, x, y, lists)
-  for q = 1, 4 do
-    local bx, by = x + R.DX[q], y + R.DY[q]
-    if st.fl[k2(bx, by)] then
-      local ours = false
-      for _, l in ipairs(lists) do for _, e in ipairs(l) do if floor(e.x) == bx and floor(e.y) == by then ours = true end end end
-      if not ours then return false end
-    end
-  end
-  return true
-end
 -- Wells give less the longer they are pumped, down to a fifth of what a plain one starts with. First come the wells left over beside the ones in use;
 -- `far` lays a pipe to another field.
 -- What hangs on the crude pipes of a block besides its wells: its refineries, and the workshop that was joined to them later. One well more once took such a
@@ -1546,22 +1565,18 @@ function D.more_oil(st, o, want, far)
   table.sort(near, function(p, q) if p.a ~= q.a then return p.a > q.a end return p.x < q.x end)
   if #near > 0 and join_wells(st, o, near, 1, nets, want, nil, hung(o)) > 0 then return #o.jacks - n0 end
   if not far then return nil, "field" end
-  local plain, skip, why = {}, {}, "no oil"
-  for _, l in ipairs(nets) do for _, e in ipairs(l) do if e.n == "pipe" then plain[#plain + 1] = e end end end
+  local ends_for = crude_joints(nets)
+  local skip, why = {}, "no oil"
   for k in pairs(st.wells) do skip[k] = true end
   for _ = 1, 4 do
     local wells = find_wells(st, o.jacks[1].jack.x, o.jacks[1].jack.y, skip)
     if #wells == 0 then break end
     for _, w in ipairs(wells) do skip[w.x * 4096 + w.y] = true end
     local w = wells[1]
-    local jack, ends = {n = "pumpjack", x = w.x, y = w.y}, {}
+    local jack = {n = "pumpjack", x = w.x, y = w.y}
     st.journal = {}
     if E.free(st, {jack}) then
-      for _, e in ipairs(plain) do for q = 1, 4 do
-        local ax, ay = floor(e.x) + R.DX[q], floor(e.y) + R.DY[q]
-        if not st.occ[k2(ax, ay)] and T.clear(ax, ay, 1, 1) and alone(st, ax, ay, nets) then ends[#ends + 1] = {ax, ay, abs(ax - w.x) + abs(ay - w.y)} end
-      end end
-      table.sort(ends, function(p, q) if p[3] ~= q[3] then return p[3] < q[3] end return k2(p[1], p[2]) < k2(q[1], q[2]) end)
+      local ends = ends_for(st, w)
       E.claim(st, {jack})
       why = "no way"
       for t = 1, min(9, #ends), 4 do

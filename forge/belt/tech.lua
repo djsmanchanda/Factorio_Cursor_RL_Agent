@@ -118,7 +118,7 @@ local function wants(item, out, seen)
 end
 -- Technologies to study for a list of recipes, prerequisites before what needs them.
 function K.road(recipes, techs)
-  -- Cache pure-tech roads by research age (called repeatedly every 60/300 ticks in study())
+  -- Pure-tech roads are shared until research changes. Callers must copy before appending build needs.
   if #recipes == 0 and techs then
     local age = storage.age or 0
     if road_age ~= age then road_cache, road_age = {}, age end

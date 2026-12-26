@@ -19,6 +19,7 @@ BASE_ORDER = [["iron", 3], ["copper", 1], ["gear", 1], ["craft", 3], ["iron", 3]
               ["coal", 1], ["copper", 2], ["steel", 1], ["oil", 1], ["plastic", 1], ["advanced", 1], ["iron", 2], ["plastic", 1], ["circuit", 2], ["copper", 2],
               ["craft", 4], ["gear", 1], ["advanced", 2], ["steel", 2], ["band", 1], ["steel", 2], ["iron", 2], ["stone", 1], ["band", 1], ["band", 1]]
 FIXED = {"oil", "coal"}
+ERROR_COST = 9.9e6
 
 
 def decode(g, ticks):
@@ -87,7 +88,7 @@ def cost(r, ticks):
     """Ordered classes: finished (its tick) < progressing (projected finish, under 6M) < stalled (6-9M) < error."""
     reps = [x for x in r["rows"] if x["event"] == "report"]
     if r["code"] != 0 or len(reps) < 3:
-        return 9.9e6
+        return ERROR_COST
     m = forge.milestones(r)
     if "mp4" in m:
         return m["mp4"]
@@ -122,7 +123,7 @@ def evaluate(name, g, ticks, mod_dir):
     r = forge.run(name, decode(g, ticks), mod_dir=mod_dir, timeout=1200)
     c = cost(r, ticks)
     reps = [x for x in r["rows"] if x["event"] == "report"]
-    out = {"cost": c, "g": g, "wall": r["wall"], "miles": forge.milestones(r), "res": reps[-1]["research"] if reps else None, "err": r["error"][:300]}
+    out = {"cost": c, "g": g, "code": r["code"], "wall": r["wall"], "miles": forge.milestones(r), "res": reps[-1]["research"] if reps else None, "err": r["error"][:300]}
     shutil.rmtree(r["dir"], ignore_errors=True)
     return out
 
@@ -139,11 +140,12 @@ def main():
     mod = root / "mod"
     if mod.exists(): shutil.rmtree(mod)
     shutil.copytree(forge.ROOT / "forge/mod", mod)   # freeze the code under test
-    log = open(root / "archive.jsonl", "a")
     pop, start, n, best = [], time.monotonic(), 0, 9e9
+    failed = 0
     queue = []
     for f in a.resume:
-        rows = sorted((json.loads(l) for l in open(f)), key=lambda x: x["cost"])
+        with open(f) as archive:
+            rows = sorted((x for x in map(json.loads, archive) if x["cost"] != ERROR_COST), key=lambda x: x["cost"])
         queue += [x["g"] for x in rows[:a.pop]]
     phases = json.load(open(a.phases)) if a.phases else None
     for _ in range(a.init):
@@ -153,7 +155,7 @@ def main():
             g["band_halves"] = rng.choice([0, 1, 2, 2, 3])
             g = mutate(g, rng, 1.5)
         queue.append(g)
-    with cf.ThreadPoolExecutor(a.workers) as ex:
+    with open(root / "archive.jsonl", "a") as log, cf.ThreadPoolExecutor(a.workers) as ex:
         live = {}
         def spawn():
             nonlocal n
@@ -164,21 +166,35 @@ def main():
                 g = cross(pick(), pick(), rng) if rng.random() < 0.3 else pick()
                 g = mutate(g, rng, a.heat)
             n += 1
-            live[ex.submit(evaluate, f"ev-{a.run}-{n}", g, a.ticks, mod)] = n
+            name = f"ev-{a.run}-{n}"
+            submitted = time.monotonic()
+            live[ex.submit(evaluate, name, g, a.ticks, mod)] = (name, g, submitted)
         for _ in range(a.workers): spawn()
         while live:
             done, _ = cf.wait(live, return_when=cf.FIRST_COMPLETED)
             for f in done:
-                live.pop(f)
-                try: x = f.result()
-                except Exception as err: print('worker failed:', err, flush=True); spawn(); continue
+                name, g, submitted = live.pop(f)
+                try:
+                    x = f.result()
+                except Exception as err:
+                    x = {"cost": ERROR_COST, "g": g, "code": "exception", "wall": round(time.monotonic() - submitted, 1),
+                         "miles": {}, "res": None, "err": f"{type(err).__name__}: {err}"[:300]}
+                x["name"] = name
                 log.write(json.dumps(x) + "\n"); log.flush()
+                if x["cost"] == ERROR_COST:
+                    failed += 1
+                    print(f"{name} failed: {x['code']} {x['err']}", flush=True)
+                    continue
                 pop = survivors(pop + [x], a.pop)
                 if x["cost"] < best:
                     best = x["cost"]
                     (root / "best.json").write_text(json.dumps(x, indent=1))
                     print(f"{(time.monotonic() - start) / 60:6.1f} min  n={n:4d}  best {best / 1000:8.1f}k  res {x['res']}  band {x['g']['band_halves']} phase {x['g']['px']},{x['g']['py']}  {x['miles']}", flush=True)
-                if time.monotonic() - start < a.minutes * 60: spawn()
+            # Drain outstanding work after a failure without retrying a broken engine.
+            while not failed and len(live) < a.workers and time.monotonic() - start < a.minutes * 60:
+                spawn()
+    if failed:
+        sys.exit(f"{failed} of {n} evaluations failed")
     print("done", n, "evaluations")
 
 

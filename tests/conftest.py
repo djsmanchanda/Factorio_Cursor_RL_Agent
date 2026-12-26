@@ -204,8 +204,13 @@ def _restore_mutable_value(module, name: str, snapshot) -> None:
 
 
 @pytest.fixture(autouse=True)
-def isolate_mutable_runtime_state():
+def isolate_mutable_runtime_state(request):
     """Keep deterministic runner caches from leaking between test cases."""
+    if request.node.path.name.startswith("test_forge_"):
+        # Forge runs inside Factorio and has no deterministic runner state.
+        yield
+        return
+
     snapshots = []
     for module_name, names in _ISOLATED_MUTABLE_STATE.items():
         module = importlib.import_module(module_name)

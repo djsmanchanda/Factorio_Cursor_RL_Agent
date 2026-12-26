@@ -85,6 +85,18 @@ function E.claim(st, ents)
     end
   end
 end
+-- Reserve a footprint during routing or pole search. Keep an enclosing drawing's journal intact.
+function E.provisional(st, ents)
+  local outer = st.journal
+  st.journal = outer or {}
+  local mark = #st.journal
+  E.claim(st, ents)
+  return function(keep)
+    if not keep then E.rollback(st, mark) end
+    st.journal = outer
+  end
+end
+
 function E.rect_free(st, x, y, w, h)
   for a = x, x + w - 1 do for b = y, y + h - 1 do if st.occ[a * 4096 + b] then return false end end end
   return true

@@ -42,6 +42,9 @@ python -m pip install -r requirements.txt
 # Per-change safety gate used by pull requests and pushes.
 python -m pytest -m fast
 
+# Separate Forge gate on every PR. Requires pytest, Lua, Node.js and rsync. No game runs.
+python -m pytest -m "not slow" tests/test_forge_*.py
+
 # All routine non-integration cases.
 python -m pytest -m "not slow and not exhaustive and not integration"
 

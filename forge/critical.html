@@ -14,7 +14,7 @@ table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,t
 <p>Choose a target to trace its latest observed prerequisites. Each column of the flame graph represents game time counted once. Width measures ticks. The top row shows resource state during each stage, which can be concurrent with other work.</p>
 <nav><label>Run<select id="run"></select></label><label>Milestone<select id="goal"></select></label><strong id="total"></strong></nav>
 <section id="chart"></section><div id="detail" aria-live="polite"></div>
-<h2>Prerequisites in game order</h2><table><thead><tr><th>Reached</th><th>From</th><th>Until</th><th>Ticks</th></tr></thead><tbody id="steps"></tbody></table>
+<section id="prerequisites"><h2>Prerequisites in game order</h2><table><thead><tr><th>Reached</th><th>From</th><th>Until</th><th>Ticks</th></tr></thead><tbody id="steps"></tbody></table></section>
 <h2 id="scope"></h2><p>Each bar covers the whole observed run. Select a segment for its duration. Robot availability refers to construction robots in the home network. The planner bar shows queued and active work. A full silo or a ship in orbit can still be working.</p><section id="units"></section>
 <p>Events supply exact logged times. Resource states are sampled every 60 ticks, with robot and hold reports every 600. Open intervals end at the next sample. The prerequisite model omits hidden dependencies. Use paired games to measure savings.</p><a id="download">Download interval CSV</a>
 </main><script>
@@ -36,10 +36,14 @@ function bar(box,rows,total,level){
 }
 function draw(){
  const d=data[run.value],m=d.targets[goal.value];
- el("total").textContent=number(m.tick)+" ticks";el("detail").textContent="Select a segment to see its share.";
+ el("total").textContent=m?number(m.tick)+" ticks":"No milestones recorded in this trace";
+ el("prerequisites").hidden=!m;
+ el("detail").textContent="Select a segment to see its share.";
  for(const k of ["chart","steps","units"]) el(k).replaceChildren();
- for(const level of [3,2,1])bar(el("chart"),m.stacks,m.tick,level);
- for(const [a,b,name] of m.path){const row=add(el("steps"),"tr","");for(const v of [name,number(a),number(b),number(b-a)])add(row,"td",v)}
+ if(m){
+  for(const level of [3,2,1])bar(el("chart"),m.stacks,m.tick,level);
+  for(const [a,b,name] of m.path){const row=add(el("steps"),"tr","");for(const v of [name,number(a),number(b),number(b-a)])add(row,"td",v)}
+ }
  el("scope").textContent="Unit states over "+number(d.end)+" ticks";
  for(const [name,c] of Object.entries(d.units)){
   add(el("units"),"small",name.toUpperCase());bar(el("units"),Object.entries(c).sort((a,b)=>b[1]-a[1]),d.end,1);
@@ -47,9 +51,11 @@ function draw(){
  el("download").href=encodeURIComponent(run.value)+".csv";
 }
 function choose(){
- const old=goal.value;goal.replaceChildren();const targets=data[run.value].targets;
- for(const n of Object.keys(targets))goal.add(new Option(n,n));
- goal.value=old in targets?old:Object.keys(targets).at(-1);draw()
+ const old=goal.value, names=Object.keys(data[run.value].targets);
+ goal.replaceChildren();goal.disabled=!names.length;
+ for(const n of names)goal.add(new Option(n,n));
+ if(names.length)goal.value=names.includes(old)?old:names.at(-1);
+ draw()
 }
 for(const id of Object.keys(data))run.add(new Option(id,id));run.onchange=choose;goal.onchange=draw;choose()
 </script></html>

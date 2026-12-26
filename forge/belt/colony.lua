@@ -142,16 +142,17 @@ function C.wells(col, kind, name, n, gx, gy)
     local w = list[i]
     local jack = {n = "pumpjack", x = w.x, y = w.y}
     if not best and E.free(col, {jack}) then
-      E.claim(col, {jack})
+      local finish = E.provisional(col, {jack})
       local pipes, tag = R.pipe(col, D.jack_starts(w), gx, gy, true)
       if pipes then
         E.claim(col, pipes)
         jack.d = R.DIR[tag]
-        if not D.relay(col, pipes, {}) then return nil, kind .. " too far" end
+        if not D.relay(col, pipes, {}) then finish(false); return nil, kind .. " too far" end
+        finish(true)
         E.emit(col, kind, pipes, {nowire = true, size = 30})
         E.emit(col, kind, {jack, E.spot(col, w.x + 2, w.y, "medium-electric-pole", 3)})
         best = w
-      end
+      else finish(false) end
     end
   end
   if not best then return nil, "no " .. name end

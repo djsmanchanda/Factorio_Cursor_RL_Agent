@@ -20,6 +20,7 @@ local function check(name, ents, tiles, h0, h1)
   local function key(x, y) return x .. "," .. y end
   for _, t in pairs(tiles) do deck[key(t[1], t[2])] = true end
   for x = h0, h1 do for y = h0, h1 do deck[key(x, y)] = true end end   -- the hub and what comes with it
+  for x = -4, 3 do for y = -4, 3 do occ[key(x, y)] = "hub" end end
   for _, e in ipairs(ents) do
     assert(not e.n:find("pole"), name .. ": takes a pole along")
     assert(e.n ~= "cargo-bay" or e.x % 2 == 0 and e.y % 2 == 0, name .. ": a bay off its grid at " .. e.x .. "," .. e.y)
@@ -44,7 +45,6 @@ local function check(name, ents, tiles, h0, h1)
       until occ[key(x, y)] == e.n
     end
   end
-  for x = -4, 3 do for y = -4, 3 do occ[key(x, y)] = "hub" end end
   for _, e in ipairs(ents) do if e.n:find("inserter") then
     local r = e.n == "long-handed-inserter" and 2 or 1
     for side, way in pairs{["takes from"] = r, ["drops onto"] = -r} do

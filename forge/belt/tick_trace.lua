@@ -28,7 +28,8 @@ function M.tick(st, tick, network)
     silo and silo.valid and silo.rocket_parts or "-", silo and silo.valid and silo.rocket_silo_status or "-",
     location, #st.queue, #st.active, st.held and 1 or 0, st.wall and 1 or 0, tick % st.cfg.plan_every == 0 and 1 or 0}, "\t")
   -- Heartbeats bound the unknown tail on interruption. The last tick of a completed test is always explicit.
-  if state ~= previous or tick % 600 == 0 or tick >= st.cfg.max_ticks or st.miles[st.cfg.stop_at] then
+  local terminal = script.test_arg and (tick >= st.cfg.max_ticks or st.miles[st.cfg.stop_at])
+  if state ~= previous or tick % 600 == 0 or terminal then
     helpers.write_file("ticks.tsv", tick .. "\t" .. state .. "\n", true)
     previous = state
   end

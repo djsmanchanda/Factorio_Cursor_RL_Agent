@@ -41,8 +41,8 @@ function M.plan(F, deep)
   local function tunnel(x, y, x1, y1)
     local d = x == x1 and N or W
     pipe("pipe-to-ground", x, y, d); pipe("pipe-to-ground", x1, y1, (d + 8) % 16)
-    local axis = F:dir(d) % 8 == 0 and "y" or "x"
-    for i = x, x1 do for j = y, y1 do o.ug[#o.ug + 1] = axis .. k2(F:tile(i, j)) end end
+    local axis = F:dir(d) % 8 == 0 and 1 or 0
+    for i = x, x1 do for j = y, y1 do o.ug[#o.ug + 1] = k2(F:tile(i, j)) * 2 + axis end end
   end
   -- Heavy to the west of the cracker. Its light output meets the refinery's on the way south.
   tunnel(-7, 8, -1, 8)
@@ -124,9 +124,9 @@ local function gas_branch(st, F, o, oil, row, exit)
   local head = {pump, F:ent("pipe-to-ground", 6, 6, SO), F:ent("pipe-to-ground", 6, exit + 1, N)}
   if not E.free(st, head) or not D.alone(st, gx, gy, {}) or not D.alone(st, sx, sy, {}) then return end
   local mark = #st.journal
-  local axis = F:dir(N) % 8 == 0 and "y" or "x"
+  local axis = F:dir(N) % 8 == 0 and 1 or 0
   for y = exit + 1, 6 do
-    local key = axis .. k2(F:tile(6, y))
+    local key = k2(F:tile(6, y)) * 2 + axis
     if st.ug[key] then E.rollback(st, mark); return end
     E.set(st, "ug", key, true)
   end
@@ -141,6 +141,7 @@ end
 
 -- The strip between crude and sulfur water has three possible exits. The other end can turn inside the workshop.
 function M.export_gas(st, F, o, oil)
+  R.norm_ug(st.ug)
   for _, exit in ipairs{0, 3} do
     for row = 4, 2, -1 do
       local link, pump = gas_branch(st, F, o, oil, row, exit)
@@ -327,12 +328,16 @@ function M.open(st, promote)
   local nets, fields = {}, {}
   for _, o in ipairs(st.D.oils or {}) do if o.drawn then nets[#nets + 1] = o.crude; fields[o.crude] = o; for _, j in ipairs(o.jacks) do nets[#nets + 1] = j.pipes; fields[j.pipes] = o end end end
   if #nets == 0 then return end
+  R.norm_ug(st.ug)
   st.shop = {}
   T.survey(E.surface())
   local plain = {}
   -- (only pipes that stand: the next wells have theirs drawn already, and a workshop on one of those stayed dry for good)
   local own = {}
-  for _, l in ipairs(nets) do for _, e in ipairs(l) do if e.n == "pipe" and E.surface().find_entity("pipe", {e.x, e.y}) then plain[#plain + 1] = e; own[k2(floor(e.x), floor(e.y))] = fields[l] end end end
+  for _, l in ipairs(nets) do for _, e in ipairs(l) do
+    own[k2(floor(e.x), floor(e.y))] = fields[l]
+    if e.n == "pipe" and E.surface().find_entity("pipe", {e.x, e.y}) then plain[#plain + 1] = e end
+  end end
   if #plain == 0 then st.shop = nil; return end
   local mx, my = st.mall[1].x + 9, st.mall[1].y + 9
   local shut, why = {}, "no ground"
@@ -369,7 +374,7 @@ function M.open(st, promote)
       local ends = {}
       for _, e in ipairs(plain) do for q = 1, 4 do
         local ax, ay = floor(e.x) + R.DX[q], floor(e.y) + R.DY[q]
-        if not st.occ[k2(ax, ay)] and T.clear(ax, ay, 1, 1) and D.alone(st, ax, ay, nets) then ends[#ends + 1] = {ax, ay, abs(ax - cx) + abs(ay - cy), own[k2(floor(e.x), floor(e.y))]} end
+        if not st.occ[k2(ax, ay)] and T.clear(ax, ay, 1, 1) and D.alone(st, ax, ay, own) then ends[#ends + 1] = {ax, ay, abs(ax - cx) + abs(ay - cy), own[k2(floor(e.x), floor(e.y))]} end
       end end
       table.sort(ends, function(p, q) if p[3] ~= q[3] then return p[3] < q[3] end return k2(p[1], p[2]) < k2(q[1], q[2]) end)
       for t = 1, min(9, #ends), 4 do if not run then

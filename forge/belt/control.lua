@@ -1275,7 +1275,8 @@ local function study(st)
       for _, n in ipairs(st.cfg.quick) do first[#first + 1] = n end
       for _, n in ipairs(st.hand and st.miles.blue and st.cfg.scratch.lift or {}) do first[#first + 1] = n end
       for _, n in ipairs(st.hand and st.campus_t and st.cfg.scratch.fly or {}) do first[#first + 1] = n end
-      local q = K.road({}, first)
+      local q = {}
+      for _, n in ipairs(K.road({}, first)) do q[#q + 1] = n end
       for _, n in ipairs(road) do q[#q + 1] = n end
       road = q
     end
@@ -2254,10 +2255,11 @@ local function report(st)
       end
     end end end
     -- pieces whose poles are not on the main grid, and what they were meant to hang from
-    local main = E.surface().find_entities_filtered{name = "substation", force = "player", limit = 1}[1].electric_network_id
+    local substation = E.surface().find_entities_filtered{name = "substation", force = "player", limit = 1}[1]
+    local main = substation and substation.electric_network_id
     o.dark = {}
     for _, u in ipairs(st.units) do if u.done and not u.remove and #o.dark < 6 then for _, e in pairs(u.ents) do
-      if E.WIRE[e.n] and e.e and e.e.valid and e.e.electric_network_id ~= main then
+      if main and E.WIRE[e.n] and e.e and e.e.valid and e.e.electric_network_id ~= main then
         local ds = {}
         for id in pairs(u.deps or {}) do local v = st.units[id]; ds[#ds + 1] = v.kind .. (v.done and " done" or " open") .. " #" .. id end
         local ps = {}
@@ -2285,7 +2287,7 @@ local function report(st)
       if st.cfg.probe then
         local q = {}
         for _, w2 in pairs(E.surface().find_logistic_networks_by_construction_area({e.x, e.y}, "player")) do q[#q + 1] = {w2.network_id, w2.available_construction_robots, w2.all_construction_robots} end
-        late[#late].nets = q; late[#late].main = net.network_id; late[#late].frame = u.frame
+        late[#late].nets = q; late[#late].main = net and net.network_id; late[#late].frame = u.frame
       end
     end end end
   end
@@ -2411,6 +2413,8 @@ local function harbour(st)
   power(m.x + 2, m.y + 12)
   st.pad = s.create_entity{name = "cargo-landing-pad", position = s.find_non_colliding_position("cargo-landing-pad", {m.x + 11, m.y - 12}, 60, 2), force = f}
   st.miles.space, st.miles.mp4 = 0, 0
+  -- The harbour grants these to start the journeys. Neither was earned on this run.
+  if st.miles[st.cfg.stop_at] == 0 then st.cfg.stop_at = "none" end
   local names = {}
   for n, r in pairs(f.recipes) do if r.enabled and prototypes.item[n] and prototypes.item[n].weight <= 1e6 then names[#names + 1] = n end end
   for _, n in pairs{"coal", "stone", "iron-ore", "copper-ore"} do names[#names + 1] = n end
@@ -2537,10 +2541,11 @@ script.on_event(defines.events.on_tick, function(e)
   end
   if st.dead then return end
   local t = e.tick - st.t0
-  if st.cfg.bench == "planets" and t % 60 == 0 then
-    if st.silo.valid and st.silo.rocket_silo_status == defines.rocket_silo_status.building_rocket then st.silo.rocket_parts = 50 end
+  if st.cfg.bench == "planets" then
+    if t % 60 == 0 and st.silo.valid and st.silo.rocket_silo_status == defines.rocket_silo_status.building_rocket then st.silo.rocket_parts = 50 end
     local way = st.cfg.learn_at or 600   -- the labs find the planets
-    for i, w in ipairs(st.cfg.planets) do if t == way * i then E.force().technologies["planet-discovery-" .. w].researched = true end end
+    local w = way > 0 and t % way == 0 and st.cfg.planets and st.cfg.planets[t / way]
+    if w then E.force().technologies["planet-discovery-" .. w].researched = true end
   end
   if st.hand then Hand.tick(st) end
   if t % st.cfg.plan_every == 0 then plan(st) end
@@ -2550,7 +2555,10 @@ script.on_event(defines.events.on_tick, function(e)
   -- test aid: write a save in the middle of a run (a server is the only place scripts may do that)
   if st.cfg.save_at and t == st.cfg.save_at then game.server_save("forge-mid") end
   if st.cfg.save_every and t > 0 and t % st.cfg.save_every == 0 then game.server_save("forge-" .. t / 1000) end
-  if script.test_arg and (t >= st.cfg.max_ticks or st.miles[st.cfg.stop_at]) then report(st); script.finish_test(true) end
+  if script.test_arg and (t >= st.cfg.max_ticks or st.miles[st.cfg.stop_at]) then
+    if t % st.cfg.report_every ~= 0 then report(st) end
+    script.finish_test(true)
+  end
 end)
 
 script.on_event(defines.events.on_entity_died, function(e)
