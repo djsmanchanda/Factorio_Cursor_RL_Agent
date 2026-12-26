@@ -505,3 +505,6 @@ Open: rich-3051748211's farm of 6 and 11 plots loses its last egg near 1.0M in t
 no pack by 5.4M. No game from tick zero. Lifecycle: mod update, standing colonies gain at once.
 
 2026-12-27 06:07 IST — Three plain-3820122461 drawings had 37 disconnected wooden poles even though the finished grid passed. Forge now retries the wire search from the destination. Long-barrier regression and fast 152/152 passed. Fresh drawings only. Exact map rerun pending.
+
+## 2026-12-27 03:07 IST — Interplanetary integration trials
+On 7cac45f1, 171 fast tests pass for the [integrated branch](forge/belt/INTERPLANETARY.md), including freight, colonies, Aquilo layout and experimental biolabs. Use new colony surveys for physical changes. Initial exports and the armory are opt-in. A full campaign finish is unverified.
