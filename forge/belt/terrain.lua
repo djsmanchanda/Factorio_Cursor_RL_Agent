@@ -49,6 +49,39 @@ local function prefix(cells)
   return p
 end
 
+-- An ore patch usually touches only a small fraction of the survey columns.
+-- Map each x boundary to the number of nonempty columns to its left. Counts
+-- and amounts use the same coordinates, including across empty strips.
+local function deposit(cells)
+  local xs, ys, columns, source = {}, {}, {[0] = 0}, {}
+  for k in pairs(cells) do
+    xs[k % W + 1] = true
+    ys[math.floor(k / W) + 1] = true
+  end
+  for x = 1, W - 1 do
+    if xs[x] then source[#source + 1] = x end
+    columns[x] = #source
+  end
+  local count, amount = {[0] = 0}, {[0] = 0}
+  for x = 1, #source do count[x], amount[x] = 0, 0 end
+  local counts = {[0] = count, columns = columns}
+  local amounts = {[0] = amount, columns = columns}
+  for y = 1, W - 1 do
+    if ys[y] then
+      local n, sum, from = 0, 0, (y - 1) * W - 1
+      local next_count, next_amount = {[0] = 0}, {[0] = 0}
+      for x = 1, #source do
+        local value = cells[from + source[x]]
+        if value then n, sum = n + 1, sum + value end
+        next_count[x], next_amount[x] = count[x] + n, amount[x] + sum
+      end
+      count, amount = next_count, next_amount
+    end
+    counts[y], amounts[y] = count, amount
+  end
+  return counts, amounts
+end
+
 -- Prefix sums over any set of tiles keyed x * 4096 + y. Returns a counter for rectangles; outside the survey everything is taken.
 function T.counter(set)
   local floor, cells = math.floor, {}
@@ -67,6 +100,32 @@ function T.counter(set)
 end
 local function key(x, y) return (y + R) * W + (x + R) end
 
+-- Preserve the engine's row-major water order for pump ties and stride
+-- sampling. Only mixed stretches need individual LuaTile objects.
+local function water(surface, blocked)
+  local function mark(x, y)
+    local k = x * 4096 + y
+    blocked[key(x, y)] = 1
+    T.water[#T.water + 1] = k
+    if T.wet then T.wet[k] = true end
+  end
+  local lo, hi = {}, {}
+  local query = {area = {lo, hi}, collision_mask = "water_tile"}
+  for y = -R, R - 1 do
+    lo[2], hi[2] = y, y + 1
+    for x = -R, R - 1, 16 do
+      local stop = math.min(x + 16, R)
+      lo[1], hi[1] = x, stop
+      local n = surface.count_tiles_filtered(query)
+      if n == stop - x then
+        for a = x, stop - 1 do mark(a, y) end
+      elseif n > 0 then
+        for _, t in ipairs(surface.find_tiles_filtered(query)) do mark(t.position.x, y) end
+      end
+    end
+  end
+end
+
 function T.survey(surface)
   local wide = here == "nauvis" and storage.F and storage.F.wide
   if wide and wide ~= R then R, T.R, W = wide, wide, 2 * wide + 1 end
@@ -77,17 +136,11 @@ function T.survey(surface)
     surface.request_to_generate_chunks({0, 0}, floor(R / 32) + 1)
     surface.force_generate_chunk_requests()
   end
-  local blocked, amount, slim = {}, {}, {}
-  local count = {}
+  local blocked, slim = {}, {}
   T.water, T.hot = {}, {}
   T.wet = here == "gleba" and {} or nil
   for _, t in pairs(surface.find_tiles_filtered{area = area, collision_mask = "lava_tile"}) do T.hot[t.position.x * 4096 + t.position.y] = true end
-  for _, t in pairs(surface.find_tiles_filtered{area = area, collision_mask = "water_tile"}) do
-    local p = t.position
-    blocked[key(p.x, p.y)] = 1
-    T.water[#T.water + 1] = p.x * 4096 + p.y
-    if T.wet then T.wet[p.x * 4096 + p.y] = true end
-  end
+  water(surface, blocked)
   for _, e in pairs(surface.find_entities_filtered{area = area, type = "cliff"}) do
     local b = e.bounding_box
     for x = floor(b.left_top.x) - 1, floor(b.right_bottom.x) + 1 do
@@ -115,13 +168,12 @@ function T.survey(surface)
   grids = {blocked = prefix(blocked), ore = {}, amount = {}, any = nil}
   local any = {}
   for _, name in pairs(here == "fulgora" and {"scrap"} or ORES) do
-    local cells, rich = {}, {}
+    local rich = {}
     for _, e in pairs(surface.find_entities_filtered{area = area, name = name}) do
       local k = key(floor(e.position.x), floor(e.position.y))
-      cells[k] = 1; any[k] = 1; rich[k] = e.amount
+      any[k] = 1; rich[k] = e.amount
     end
-    grids.ore[name] = prefix(cells)
-    grids.amount[name] = prefix(rich)
+    grids.ore[name], grids.amount[name] = deposit(rich)
   end
   for _, e in pairs(surface.find_entities_filtered{area = area, name = WELLS}) do
     for dx = -1, 1 do for dy = -1, 1 do any[key(floor(e.position.x) + dx, floor(e.position.y) + dy)] = 1 end end
@@ -133,6 +185,7 @@ local function sum(p, x, y, w, h)
   local x0, y0 = x + R, y + R
   local x1, y1 = x0 + w, y0 + h
   if x0 < 0 or y0 < 0 or x1 >= W or y1 >= W then return nil end
+  if p.columns then x0, x1 = p.columns[x0], p.columns[x1] end
   local a, b = p[y0], p[y1]
   return b[x1] - a[x1] - b[x0] + a[x0]
 end

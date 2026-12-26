@@ -432,3 +432,6 @@ The engineer robs only nests with turret ground, guarded ones last, and the firs
 
 ## 2026-12-26 17:52 IST — Forge compute audit
 The [capacity audit](forge/COMPUTE.md) records per-game growth, FIFO delays and shared launch checks. A disposable parallel opening pair peaked at 4.03 vs 1.95 GiB with shared survey rows. Combined offline checks passed 64 Forge tests and 939 fast tests with one fast skip. Freeze the new runner and worker together for future work. The terrain change requires the new belt mod in disposable games. No active campaign was changed.
+
+## 2026-12-26 20:41 IST — Late-game Forge memory
+[Compact ore grids and bulk water scans](forge/COMPUTE.md#late-replay-capacity-on-26-december-2026) cut median peak game RSS by 25.8% across seven matched-window replays. Both batches reached three concurrent games. All events matched. Freeze the new belt mod for future games and keep long-run limits unchanged.
