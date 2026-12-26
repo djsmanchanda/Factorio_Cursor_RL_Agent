@@ -435,3 +435,6 @@ The [capacity audit](forge/COMPUTE.md) records per-game growth, FIFO delays and 
 
 ## 2026-12-26 19:14 IST — Forge Operations
 [Forge Operations](forge/OPERATIONS.md) routes runs through one bounded worker with adaptive or exclusive scheduling and frozen source identity. The PR base passed 81 offline Forge tests and 939 fast tests with one skip. On the local redesign build, four 360k-tick games had identical event logs and the save/reload check passed. Drain existing launchers before starting the new worker on each host. No campaign or installed mod changed.
+
+## 2026-12-26 20:01 IST — Mid-run CPU controls
+[Slow selected games](forge/OPERATIONS.md#slow-selected-games-while-they-keep-running) from the dashboard or CLI and let slots empty on normal exits. A disposable Miniship game reached 360,000 ticks through two caps and restoration with the same PID. Simulated eight-to-six drainage passed. The integrated checkout passed 136 offline Forge tests and 939 fast tests with one skip. Freeze a new worker after existing services drain. No changes to active campaigns.
