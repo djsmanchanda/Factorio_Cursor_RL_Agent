@@ -272,6 +272,8 @@ function C.needs_room(inside, missing)
   end
   return slots > 0 and inside.count_empty_stacks() < slots
 end
+-- What a pad throws out goes to slots of its own, where neither the engineer nor the count of what is here looks: only robots with a chest to go to bring it back.
+function C.can_clear(net) return net and net.valid and net.all_logistic_robots > 0 and #net.storages > 0 or false end
 -- What the landing pad asks of the ships overhead: whatever is still missing, and what the colony keeps in stock. The silo alone takes ten rockets of
 -- concrete: `col.first` is what is missing without it, and is loaded before anything else.
 local function requests(col, have)
@@ -306,7 +308,7 @@ local function requests(col, have)
   col.slots = #ask
   -- A rocket cannot unload a new item into a full pad. While space is short,
   -- let robots move only unrequested surplus into the colony's storage chests.
-  point.trash_not_requested = C.needs_room(inside, all)
+  point.trash_not_requested = C.can_clear(network(col)) and C.needs_room(inside, all)
 end
 -- The game lets demolishers doze while no player looks, wherever they happen to be. With somebody on the planet they are awake and walk their rounds.
 local function rouse(col)
