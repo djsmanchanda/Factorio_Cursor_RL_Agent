@@ -373,3 +373,6 @@ Rebuild the cached materials forecast if a save predates the cargo field. The un
 
 ## 2026-12-26 06:54 IST — Keep intermediate research from repeating
 Only the final goal repeats, including after a reload while an older game is studying another level. The Aquilo check and fast gate passed (939 passed, one skipped). From lnseedrich1 at 2.15M after damage 7 finished, the control selected more damage levels. late26-goals-rich instead began advanced asteroid processing by 3,075,540. First electromagnetic packs reached labs at 2,976,600 vs 3,203,400, agricultural packs later at 2,517,600 vs 2,228,400. One replay pair, no general speed claim. Update the mod on existing games.
+
+## 2026-12-26 07:36 IST — The hauler can spend its own reservation
+At 2.9M in the kit replay the ship claimed 1,006 of 1,129 iron plates and its own two rockets could not start. The matched blocked26-priority-kit replay landed on Gleba at 2,933,880. Control never landed through 3.25M. From 2M, late26-priority-kit landed at 2,029,560 and delivered electromagnetic packs at 3,303,000. The goals-only arm missed Gleba by 3.7M. Rich first electromagnetic packs were unchanged at 2,976,600. Three focused tests and the fast gate passed. Update the mod on existing saves.

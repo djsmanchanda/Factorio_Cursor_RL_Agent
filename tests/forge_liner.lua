@@ -91,3 +91,15 @@ L.borrow(lent, left, {["iron-plate"] = 818, pipe = 5})
 assert(left["iron-plate"] == 818 and lent["iron-plate"] == 156 and left.pipe == 7)
 L.borrow(lent, left, {["iron-plate"] = 1000})
 assert(left["iron-plate"] == 974 and lent["iron-plate"] == 0, "never more than lies there")
+
+-- The hauler's rocket may use its own stock even with a liner waiting beside it.
+st.liner.p.space_location = {name = "nauvis"}
+st.standing, st.standing_more = {{"plate", 10}}, {{"plate", 6}}
+local free = {plate = 14}
+local order, share = L.reserve(st, free)
+assert(free.plate == 0 and order[1][2] == 2, "the home build cannot spend reserved stock")
+L.borrow(share, free, {plate = 8})
+assert(free.plate == 8 and share.plate == 2)
+free.plate = 0
+L.borrow(share, free, {plate = 8})
+assert(free.plate == 2 and share.plate == 0, "leave the liner's four plates alone")
