@@ -14,6 +14,7 @@ local function ent(n, x, y, d) return {n = n, x = x + 0.5, y = y + 0.5, d = d} e
 R.HASTE = 0.7    -- how strongly a pipe is drawn to its goal: above one it takes the first way it finds, however long the search would have been for the best
 R.HURRY = 1.6    -- the same for a belt's first, rough way
 R.PATIENCE = 1   -- how long a search may take: more where lava lies in the way
+R.TREE_COST = 2  -- a short detour is cheaper than clearing a stand of trees
 R.ORE_COST = 4   -- ore is for drills: a run crosses it only when going round is much longer
 R.WET_COST = 6   -- a tile of marsh takes a landfill, and those are heavy
 R.BAD_COST = 12  -- and a demolisher's round is crossed by the shortest way
@@ -95,6 +96,7 @@ local function search_belt(st, sx, sy, sd, gx, gy, gd, ban, lane)
   local occ, ugb = st.occ, st.ugb
   norm_ug(ugb)
   local hot, bad, wet, slim = T.hot, T.bad, T.wet, T.slim
+  local trunks, tree_cost = T.trunks(), R.TREE_COST
   local blk, anyg, TR, TW = T.raw()
   local ore_cost, bad_cost, wet_cost = R.ORE_COST, R.BAD_COST, R.WET_COST
   local weight = lane and 1 or R.HURRY
@@ -196,7 +198,7 @@ local function search_belt(st, sx, sy, sd, gx, gy, gd, ban, lane)
           local tv = tval[tk]
           if tv == nil then tv = tile_toll(tx, ty) end
           if tv >= 0 and not best[tk * 4 + d - 1] then
-            local g = cg + 1 + (d ~= cd and turn or 0) + ctoll
+            local g = cg + 1 + (d ~= cd and turn or 0) + ctoll + (trunks[ck] and tree_cost or 0)
             local f = g + (abs(tx - gx) + abs(ty - gy)) * weight
             nn = nn + 1
             nx[nn], ny[nn], nd[nn], ng[nn], np[nn], nh[nn] = tx, ty, d, g, cid, 0
@@ -232,6 +234,8 @@ local function search_belt(st, sx, sy, sd, gx, gy, gd, ban, lane)
                 if tv == nil then tv = tile_toll(tx, ty) end
                 if tv >= 0 and not best[tk * 4 + cd - 1] then
                   local g = cg + k + (k > BELT_HOP and fast_cost or 6)
+                  if trunks[ck] then g = g + tree_cost end
+                  if trunks[ek] then g = g + tree_cost end
                   -- Only the buried span is safe. Both mouths used to be
                   -- free, so successive entrances sat on the patrol itself.
                   if bad[ck] or bad[ek] then g = g + bad_cost * ((bad[ck] or 0) + (bad[ek] or 0)) end
@@ -264,6 +268,7 @@ local function search_pipe(st, starts, gx, gy, ban, open_start)
   local occ, ug, fl = st.occ, st.ug, st.fl
   norm_ug(ug)
   local hot, bad, wet, slim = T.hot, T.bad, T.wet, T.slim
+  local trunks, tree_cost = T.trunks(), R.TREE_COST
   local blk, anyg, TR, TW = T.raw()
   local ore_cost, bad_cost, wet_cost, haste = R.ORE_COST, R.BAD_COST, R.WET_COST, R.HASTE
   local max_coord = TW - 2
@@ -373,7 +378,7 @@ local function search_pipe(st, starts, gx, gy, ban, open_start)
         end
       end
       if is_lonely then
-        local cost = cg + 1 + (tval[ck] or tile_toll(cx, cy))
+        local cost = cg + 1 + (tval[ck] or tile_toll(cx, cy)) + (trunks[ck] and tree_cost or 0)
         for d = 1, 4 do
           if d ~= opp_cd then
             local tx, ty = cx + DX[d], cy + DY[d]
@@ -401,7 +406,7 @@ local function search_pipe(st, starts, gx, gy, ban, open_start)
       local aoff = AXIS_OFF[cd]
       if not ug[ck * 2 + aoff] and not (open_start and np[cid] == 0) then
         local ddx, ddy = DX[cd], DY[cd]
-        local ug_g = cg + 3.2
+        local entrance = cg + 3.2 + (trunks[ck] and tree_cost or 0)
         for k = 1, PIPE_HOP do
           local ex, ey = cx + ddx * k, cy + ddy * k
           local ek = ex * 4096 + ey
@@ -415,6 +420,7 @@ local function search_pipe(st, starts, gx, gy, ban, open_start)
               local tv = tval[tk]
               if tv == nil then tv = tile_toll(tx, ty) end
               if tv >= 0 and not best[tk * 4 + cd - 1] then
+                local ug_g = entrance + (trunks[ek] and tree_cost or 0)
                 local f = ug_g + (abs(tx - gx) + abs(ty - gy)) * haste
                 nn = nn + 1
                 nx[nn], ny[nn], nd[nn], ng[nn], np[nn], nh[nn], ntag[nn] = tx, ty, cd, ug_g, cid, k, ctag

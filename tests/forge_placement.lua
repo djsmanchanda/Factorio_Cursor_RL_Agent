@@ -7,7 +7,7 @@ for _, k in ipairs{"blocks", "frame", "tech", "hand", "handoff", "manifest"} do 
 local function corridor(x, y) return y == 0 and x > 0 end
 local T = {R = 100, bad = {}, hot = {}, clear = corridor, firm = corridor, thin = function() return false end,
   ready = function() return true end, survey = function() end, raw = function() return nil, nil, 100, 201 end,
-  any_ore = function() return 0 end}
+  trunks = function() return {} end, any_ore = function() return 0 end}
 package.loaded.terrain = T
 local E, D, C = require("engine"), require("design"), require("colony")
 local function key(x, y) return x * 4096 + y end

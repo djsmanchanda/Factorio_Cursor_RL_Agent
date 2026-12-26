@@ -169,12 +169,20 @@ function T.survey(surface)
   grids = {blocked = prefix(blocked), ore = {}, amount = {}, any = nil}
   -- Four-tile bins keep this soft placement cost small even on a wide survey.
   if here == "nauvis" then
+    grids.trunks = {}
     local trees, width = {}, math.ceil(2 * R / 4) + 1
     for _, e in pairs(surface.find_entities_filtered{area = area, type = "tree"}) do
       local x, y = e.position.x + R, e.position.y + R
       if x >= 0 and y >= 0 and x < 2 * R and y < 2 * R then
         local k = floor(y / 4) * width + floor(x / 4)
         trees[k] = (trees[k] or 0) + 1
+        -- Construction clears by footprint. A trunk straddling tiles can block either.
+        local box = e.bounding_box
+        for tx = floor(box.left_top.x), math.ceil(box.right_bottom.x) - 1 do
+          for ty = floor(box.left_top.y), math.ceil(box.right_bottom.y) - 1 do
+            grids.trunks[tx * 4096 + ty] = true
+          end
+        end
       end
     end
     grids.trees = prefix(trees, width)
@@ -202,6 +210,10 @@ local function sum(p, x, y, w, h)
   local a, b = p[y0], p[y1]
   return b[x1] - a[x1] - b[x0] + a[x0]
 end
+
+-- Sparse and survey-local, so switching planets also switches clearing costs.
+local empty = {}
+function T.trunks() return grids and grids.trunks or empty end
 
 -- Count trees in bins touching the footprint, including its immediate fringe.
 function T.trees(x, y, w, h)

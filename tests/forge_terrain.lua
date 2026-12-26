@@ -25,7 +25,13 @@ local surface = {
   end,
   find_entities_filtered = function(q)
     local found = {}
-    if q.type == "tree" then return {{position = {x = -4.5, y = -4.5}}, {position = {x = -3, y = -3}}} end
+    if q.type == "tree" then
+      for _, p in ipairs{{-4.5, -4.5}, {-3, -3}} do
+        local x, y = p[1], p[2]
+        found[#found+1] = {position = {x=x,y=y}, bounding_box = {
+          left_top = {x=x-0.25,y=y-0.25}, right_bottom = {x=x+0.25,y=y+0.25}}}
+      end
+    end
     if q.name == "scrap" then return {{position = {x = 383.5, y = -383.5}, amount = 37}} end
     if q.name == "iron-ore" then
       for _, v in ipairs(ore) do
@@ -66,10 +72,11 @@ end end
 assert(T.blocked(-6, 0, 2, 1) == 2 and T.ore("iron-ore", -6, -5, 2, 1) == 0)
 -- Keep a cold planet on the shelf through replacement of the active survey.
 T.use("fulgora")
-assert(not T.ready() and T.R == 384)
+assert(not T.ready() and T.R == 384 and not next(T.trunks()))
 T.survey(surface)
 assert(T.amount("scrap", 383, -384, 1, 1) == 37)
 T.use("nauvis")
+assert(T.trunks()[-4*4096-3] and T.trunks()[-3*4096-4] and not T.trunks()[-2*4096-3])
 assert(T.ready() and T.R == 5 and T.amount("iron-ore", -5, -5, 1, 1) == 3)
 ore[1][3] = 2
 T.survey(surface)
@@ -90,6 +97,23 @@ T.survey(surface)
 assert(#T.water == 98 + 25)
 for x = -49, 48 do assert(T.water[x + 50] == x * 4096 - 49) end
 assert(T.water[99] == -2 * 4096 - 2 and T.water[123] == 2 * 4096 + 2)
+-- A single tree does not warrant an expensive tunnel. Four trees in a row
+-- can be left standing with one yellow pair and both ends on clear ground.
+local R = require("router")
+local world = {occ={}, ug={}, ugb={}, fl={}}
+local trunks = T.trunks()
+local function belt() return assert(R.belt(world, -6, 10, 2, 6, 10, 2)) end
+trunks[10] = true
+assert(#belt() == 13)
+for x = -2, 1 do trunks[x*4096+10] = true end
+local route = belt()
+local ends = 0
+for _, e in ipairs(route) do if e.n == "underground-belt" then ends = ends + 1 end end
+assert(#route == 9 and ends == 2)
+for _, run in ipairs{route, (assert(R.pipe(world, {{-6,10,2}}, 6, 10)))} do
+  for _, e in ipairs(run) do assert(not trunks[math.floor(e.x)*4096+math.floor(e.y)]) end
+end
+
 defines = {build_check_type = {manual = 1}}
 prototypes = {entity = {["offshore-pump"] = {fluidbox_prototypes = {{pipe_connections = {{direction = 0}}}}}}}
 package.loaded.frame, package.loaded.blocks = {}, {}

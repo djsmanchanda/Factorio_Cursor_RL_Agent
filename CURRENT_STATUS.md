@@ -488,3 +488,5 @@ All 145 fast tests passed. Use a new belt mod freeze for continued saves and new
 - 2026-12-27 04:19 IST — Added staged seed scouting and compact solid rows. Rich-4 drawings kept 170 engines and 28 labs, with 103 fewer surface belts and 51 fewer poles. Both passed the checker with 21 unmatched pipe runs. Starship smoke reached red at tick 96,060. 149 fast tests passed. Use the updated client and mod on fresh starts. No full seed sweep or sustained throughput result yet.
 
 2026-12-27 05:14 IST — Forge compares connections on both eligible bus sides, turns final branches on ordinary belts and shares poles across paired inserter rows. Fast 150/150. Replaying both opening circuit rows plus their extension on plain-3820122461 passed check_plan with 8 instead of 24 opening row poles. Fresh drawings only. Starship clean27-draw1 and clean27-play1 queued for full verification.
+
+2026-12-27 05:18 IST — Forge weights forest on the fixed spine and row sites, and charges for trunk footprints along surface belts, pipes and underground ends. Fast 150/150, four-tree route passed check_plan. Full plain-3820122461 drawing grove27-draw1 queued. Fresh plans only.

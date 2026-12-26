@@ -148,9 +148,12 @@ ask for: as much as the engineer brought, nothing while the bench is off, and on
 Everything is drawn before the first item is placed, on one occupancy grid ([design.lua](design.lua)):
 
 1. Rates run backwards from the science target to every lane and row.
-2. A clear site for the bus is picked near the ore. On Nauvis, the survey counts trees in four-tile squares.
+2. A clear site for the bus is picked near the ore. On Nauvis, the survey counts trees in four-tile squares
+   for placement and records individual trunk footprints for routing. The fixed bus spine gets extra weight because
+   lanes cannot move around trees once the site is chosen.
    Bus, mall and block sites pay a clearing cost, so a forest remains usable when there is no better ground. At the first depth where a row fits, compare both allowed sides.
-   Count one per surface belt and four per underground endpoint across all connections. Keep the preferred side on ties.
+   Count one per surface belt and four per underground endpoint across all connections, plus clearing for the row and its feeds.
+   Keep the preferred side on ties.
    A final outbound branch turns within the splitter footprint. Through branches, merges and mall taps keep splitters.
 3. Independent solid assemblers share a central pole per pair. Three- and five-machine groups put direct inserters beside
    the poles between machines. A bank of three cable and two circuit assemblers uses four poles and keeps both transfer arms at each handoff. Consecutive groups abut, with the outer arms shifted inward for wooden pole reach.
@@ -158,7 +161,9 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
 4. Every ore line gets a straight strip of drills with a clear way out of the patch, a furnace column, and a run to its lane.
    Furnace columns grow from the ore end, so each chunk of four works as soon as it stands.
 5. Water and crude pipes go in before the long belts. Runs are searched twice: once quickly, then for the fewest bends in the
-   corridor that was found. Red underground belts are used where their two extra tiles save a detour.
+   corridor that was found. Belt and pipe searches charge two extra steps per surface tile touching a trunk,
+   including both underground ends. Buried tiles stay free of clearing costs. Forests remain legal when unavoidable.
+   Red underground belts are used where their two extra tiles save a detour.
 6. For each coal-fired steam bank, up to five distinct placements compete on the routed length of both feeds,
    including underground spans, plus water parts and nearby trees. Only the winner keeps its claims.
    With `dump` enabled, `steam_route` records both lengths in tiles.

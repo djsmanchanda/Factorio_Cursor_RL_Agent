@@ -645,8 +645,12 @@ local function place_row(st, b, r, row)
           local arms
           if r.key == "lab" then arms = {}; for i, w in ipairs(ports) do arms[w.slot] = flatten{acc[i]} end end
           -- Compare complete connections at equal depth before claiming either side.
-          local cost = 0
-          for _, e in ipairs(runs) do cost = cost + (e.n == "underground-belt" and 4 or 1) end
+          local trunks = T.trunks()
+          local cost = T.trees(F:rect(0, 0, len, B.ROW_H))
+          for _, e in ipairs(runs) do
+            cost = cost + (e.n == "underground-belt" and 4 or 1)
+            if trunks[k2(floor(e.x), floor(e.y))] then cost = cost + R.TREE_COST end
+          end
           if not best or cost < best.cost then
             best = {cost = cost, tmp = tmp, sd = sd, F = F, runs = runs, arms = arms}
           end
@@ -1423,6 +1427,8 @@ local function bus_sites(st, spots, P, near)
           for _, w in ipairs(wells) do oil = min(oil, abs(w[1] - cx) + abs(w[2] - cy)) end
           v = 0.6 * oil + 0.6 * (abs(cx - near[3]) + abs(cy - near[4])) + 0.6 * ore_cost(spots, hx, hy) + 0.4 * bad + (st.cfg.crowd or 0.2) * taken(ax, ay, aw, ah) + 0.5 * (abs(ex - near[1]) + abs(ey - near[2]))
         end
+        -- The spine carries every row. Its fixed lanes cannot skirt a forest later.
+        v = v + T.trees(sx, sy, sw, sh)
         list[#list + 1] = {v = v, x = x, y = y, rot = rot}
       end
     end
