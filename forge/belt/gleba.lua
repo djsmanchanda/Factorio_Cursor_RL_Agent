@@ -174,7 +174,36 @@ local function feed(col, loads, kind)
   for _, l in ipairs(loads) do extra[l.n] = (extra[l.n] or 0) + l.q end
   E.add(col, {kind = kind or "feed", ents = {}, extra = extra, loads = loads})
 end
+-- The main river has burners. A short branch ending at an ingredient arm has no
+-- such outlet, so a spoiled stack there can starve a chamber indefinitely.
+local function drain_branches(col)
+  for _, u in ipairs(col.units) do if u.kind == "river" then
+    for _, e in ipairs(u.ents) do
+      local arm = e.e
+      if not e.drain and e.filter == "bioflux" and arm and arm.valid and arm.type == "inserter" then
+        local belt = arm.pickup_target
+        if belt and belt.type == "transport-belt" and belt.get_item_count("spoilage") > 0 then
+          local d = e.d / 4 + 1
+          local x, y = belt.position.x, belt.position.y
+          local parts = {
+            {n = "fast-inserter", x = x + R.DX[d], y = y + R.DY[d], d = (e.d + 8) % 16, filter = "spoilage"},
+            {n = "steel-chest", x = x + 2 * R.DX[d], y = y + 2 * R.DY[d]},
+          }
+          if not T.ready() then T.survey(E.surface()) end
+          if E.free(col, parts) and E.buildable(floor(parts[1].x), floor(parts[1].y), 1, 1)
+            and E.buildable(floor(parts[2].x), floor(parts[2].y), 1, 1) then
+            E.emit(col, "branch-drain", parts)
+            e.drain = true
+            E.log{event = "drain", world = col.world, at = {x, y}}
+          end
+        end
+      end
+    end
+  end end
+end
+
 function G.tend(col)
+  if game.tick % 3600 < col.cfg.plan_every then drain_branches(col) end
   for _, l in ipairs{col.queue, col.active} do for _, id in ipairs(l) do local k = col.units[id].kind; if k == "light" or k == "feed" or k == "chamber" then col.cold_t = nil; return end end end
   local out = {}
   -- enough seeds in the chest: the rest goes down the river and is burnt, before the chamber chokes on it
