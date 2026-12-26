@@ -414,3 +414,8 @@ A depleted colony uses the first-load minimum of 200 packs. From the 10.3M rich 
 - The two upper drains now leave those two items, also in a colony that stands already. Matched replays of `b6c1b8c2`: rich 2.6M to 3.1M makes 444 packs against 242 (167 scrap a pack against 314). Kit from 2.85M has 287 against 174 at 3.2M. Fast gate passed, and a new layout check guards the order on the belt.
 - Survey of rich-1, rich-4 and rich305: the way from the colony to an island of 10M to 21M scrap is 242 to 284 tiles over land and shallow oil, where rail supports can stand. None stand on deep oil.
 - Lifecycle: mod update, old worlds gain too. Open: Aquilo discovery on local scrap, and a round from tick zero.
+
+## 2026-12-26 17:05 IST — Forge Fulgora: the drain fix over 3.4M ticks
+- Four replays to 6.0M, `0b361159` against `b6c1b8c2`. Rich from 2.6M: 2,442 electromagnetic packs against 899 (72 against 26 in 100k ticks). Kit from 2.85M: 2,201 against 839 (70 against 27). Scrap a pack 130 and 134, against 349 and 348. Kit's first 500k ticks ended at 441 against 228.
+- No arm finished Aquilo's discovery by 6.0M: 54% and 67% with the fix, 18% and 27% without. Scrap now sets the pace: about 9,300 in 100k ticks, with long pauses between one strip and the next.
+- Lifecycle: mod update. Open: more scrap, by a railway to a rich island (`claude/forge-fulgora-rail`).
