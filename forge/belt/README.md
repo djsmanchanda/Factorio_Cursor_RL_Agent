@@ -347,6 +347,7 @@ nothing else, the freighter waits for the whole load.
 orders share one. Three rules keep that going. An order never asks for a fuller rocket than what robots see at home can fill, or it would not begin. Two buffer chests beside the silo gather
 the next load while the freighter is away, since the parts lie two to four hundred tiles off and carrying them was two thirds of all loading. And the ship leaves when nothing has come for
 5,000 ticks and nothing is on its way. Supply flights must have useful cargo or a science pickup. For a passenger, the hauler checks the pad, silo inputs and assembled parts before departure. The liner yields the passenger rocket. If the ingredients run short in flight, the hauler can go home for supplies and retry the pickup. While the engineer is at home, they load the rockets by hand.
+A manual rocket can spend the stock set aside for its own hauler. The liner also lends its share while it is away. Ordinary home construction cannot draw on either reservation.
 
 Refined concrete and barrels of lubricant take a fluid, which the mall has none of. One small machine each hangs on a pipe of the second bus.
 

@@ -1721,15 +1721,7 @@ local function plan(st)
   for k, v in pairs(stock) do left[k] = max(0, v - (st.ghosted[k] or 0) - (st.pending[k] or 0) - (st.reserved[k] or 0) - (st.aside and st.aside[k] or 0)) end
   -- What the colonies order comes first and is set aside: the freighter waits for it, while belts can be swapped for better ones and solar fields put up
   -- at home any time.
-  local order, lent = {}, Liner.lends(st) and {} or nil
-  for i, l in ipairs{st.standing or {}, st.standing_more or {}} do for _, q in ipairs(l) do
-    local have = min(left[q[1]] or 0, q[2])
-    if have > 0 then
-      left[q[1]] = left[q[1]] - have
-      if lent and i == 2 then lent[q[1]] = (lent[q[1]] or 0) + have end
-    end
-    if q[2] > have then order[#order + 1] = {q[1], q[2] - have} end
-  end end
+  local order, lent = Liner.reserve(st, left)
   local needs, keep, held = {}, {}, nil
   -- a part lost on the way would leave its piece open for ever: after two minutes the mall makes it again
   local old, pair

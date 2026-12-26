@@ -27,6 +27,23 @@ end
 -- What lies ready for its next stop, while it is under way: a rocket the engineer loads now may take of that.
 -- (The mall's chests hold about a thousand plates, and the last list still claimed as many: loads for Gleba and Fulgora waited beside a ready silo for up to two million ticks.)
 function L.lends(st) local o = st.liner; return o and o.step == "run" and o.p and o.p.valid and at(o) ~= home() or false end
+-- Keep standing orders out of the home build. A rocket for the hauler can spend the
+-- hauler's own reservation, plus the liner's share only while the liner is away.
+function L.reserve(st, left)
+  local order, lent, away = {}, {}, L.lends(st)
+  for i, list in ipairs{st.standing or {}, st.standing_more or {}} do
+    for _, q in ipairs(list) do
+      local n, count = q[1], q[2]
+      local have = min(left[n] or 0, count)
+      if have > 0 then
+        left[n] = left[n] - have
+        if i == 1 or away then lent[n] = (lent[n] or 0) + have end
+      end
+      if count > have then order[#order + 1] = {n, count - have} end
+    end
+  end
+  return order, lent
+end
 function L.borrow(lent, left, bom)
   for n, q in pairs(bom) do
     local k = min(lent[n] or 0, q - (left[n] or 0))
