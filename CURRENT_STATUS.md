@@ -464,3 +464,10 @@ In paired replays from 1.2M saves on `5844e772`, rich-1 discovered Gleba at 1,27
 
 ## 2026-12-26 22:06 IST — Host-specific long-game reservations
 [Forge Operations](forge/COMPUTE.md#what-the-launch-check-does) now budgets at least 4 GiB per long game on Miniship and 6 GiB on Starship. Host reserves stay at 3 and 6 GiB. Both admission boundaries, short backfills and larger operator overrides passed. Drain games and freeze a new worker to activate the policy.
+
+## 2026-12-26 23:40 IST — Fulgora makes twice the electromagnetic packs of the same scrap line
+Three drains past the accumulators instead of one, and ten productivity modules in the plants for solution, plates and packs once a rocket is in the making. Isolated colonies to 800k ticks, packs per
+100k: 83/95/89 on rich-1, rich-4 and playground become 196/189/195, scrap a pack 161/148/158 become 103/109/106. To 3M ticks 4,717/4,654/4,826 packs against 2,206/2,329/2,299. Campaigns continued from
+1.5M saves to 3.4M, base a16a233a: rich-4 1,286 packs against 879 and in the labs at 2,692k against 2,782k; playground 904 against 501, first pack 21k later. rich-3051748211 never left Gleba in either.
+Open: on rich-4 the first strip runs low from 3.0M on, scrap falls from 21k to 3k per 100k ticks, and a new strip is only drawn when every drill is empty. No game from tick zero.
+Tried and left out: modules in all six machines (dark 14 to 25% of the time), 88 or 176 more accumulators, a plant for the accumulators. Lifecycle: mod update. The drains need a colony that is not drawn yet, the modules reach standing ones.
