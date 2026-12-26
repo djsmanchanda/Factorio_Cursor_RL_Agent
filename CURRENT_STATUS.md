@@ -454,3 +454,8 @@ Preserved 1,302 original files in [old-workflows](old-workflows/README.md). Forg
 
 ## 2026-12-26 20:21 IST — Forge cleanup
 Removed dead branches and unused calculations, and shared script loading and Lua fixture execution. All 138 offline checks passed with and without the archive and planner modules. All 150 Forge test IDs and the retained 19,227-belt plan report matched the baseline. No live games or rollout. Use the new revision for future validation.
+
+## 2026-12-26 20:50 IST — Labs let go of a study that waits for purple packs
+Production packs join the scarce ones, so labs that stand without them study something else until nearly all have one again. On rich-1 automation-3 had held them for 371k ticks at a trickle.
+Paired replays from the same saves at 1.2M, base 5844e772: on rich-1 Gleba is known at 1,272k against 1,457k and the engineer is home from Vulcanus at 1,672k against 1,735k. On rich-4 home is level
+(1,711k against 1,717k) and Fulgora is known 28k later. Two maps, one pair each, no game from tick zero. No unit test covers the lab chooser. Lifecycle: mod update, saves can be continued with it.

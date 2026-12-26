@@ -1155,7 +1155,8 @@ local function live(st)
 end
 -- What to study next: first what the build waits for, then the goals in order, then whatever makes work quicker. The last goal
 -- fills the time and repeats when it has endless levels.
-local SCARCE = {[S.PACK] = true, ["military-science-pack"] = true, ["utility-science-pack"] = true}
+-- (purple ones too: twenty-six labs hung on automation-3 for three hundred and seventy thousand ticks at a pack now and then, with two thousand white packs lying ready for the next planet)
+local SCARCE = {[S.PACK] = true, ["military-science-pack"] = true, ["utility-science-pack"] = true, ["production-science-pack"] = true}
 local function study(st)
   local f = E.force()
   if game.tick % 60 >= st.cfg.plan_every then return end
@@ -1175,7 +1176,7 @@ local function study(st)
       break
     end end
   end
-  -- White, military and utility packs come half as fast as the others or slower. While most labs stand without one of a kind they study what takes none of it,
+  -- White, military, purple and utility packs come half as fast as the others or slower. While most labs stand without one of a kind they study what takes none of it,
   -- until nearly all have one again; what was begun keeps its progress, and the packs pile up on the belts meanwhile. (With one thing at a time to the end the
   -- labs worked at a third for a hundred thousand ticks on end.)
   if type(st.dry) ~= "table" then st.dry = {} end
