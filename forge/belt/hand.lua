@@ -1133,7 +1133,8 @@ local WILD = {["iron-ore"] = "iron-stromatolite", ["copper-ore"] = "copper-strom
 local ROTS                               -- trees that give spoilage (a boompuff blows up in the face of whoever cuts it)
 -- What was out of reach, behind lava or a lake, is not tried for ever.
 local function tough(h, x) return h.tough and h.tough[floor(x.position.x) .. "," .. floor(x.position.y)] end
-local function spare_it(h, x, y) h.tough = h.tough or {}; h.tough[floor(x) .. "," .. floor(y)] = true end
+-- (the place it had chosen is forgotten with it: the same nest behind water was walked to again and again for seven hundred thousand ticks, for two eggs)
+local function spare_it(h, x, y) h.tough = h.tough or {}; h.tough[floor(x) .. "," .. floor(y)] = true; h.sites = {} end
 local function dig_site(st, h, n)
   local s, c = E.surface(), h.c
   if st.outpost and (WILD[n] or n == "spoilage" or n == "pentapod-egg") then
@@ -1672,7 +1673,11 @@ function H.tick(st)
     local x, s = h.dig_e, E.surface()
     local d = h.dig
     if not d.guns then
-      if not (x and x.valid) or now - d.t > 7200 then h.dig, h.dig_e, h.goal = nil, nil, nil; return end
+      if not (x and x.valid) or now - d.t > 7200 then
+        if x and x.valid then spare_it(h, d.x, d.y); E.log{event = "nest", n = d.n, eggs = 0, took = now - d.t, why = "no way there"} end
+        h.dig, h.dig_e, h.goal = nil, nil, nil
+        return
+      end
       -- (a turret reaches 18 tiles, and may end up a few tiles behind)
       if away(c, d.x, d.y) > 11.5 then
         if not h.goal then go(st, h, d.x, d.y, 10.5) end
@@ -1731,7 +1736,7 @@ function H.tick(st)
     if not (x and x.valid) or h.dig.until_ and count(h, h.dig.item) >= h.dig.until_ or now - h.dig.t > (h.dig.limit or 3600) then
       -- a minute's walk and still not there, though it is close by or nobody has moved: something lies in between
       if x and x.valid and not h.dig.limit and not h.dig.since and now - h.dig.t > 3600 and (away(c, h.dig.x, h.dig.y) < 40 or away(c, h.dig.from[1], h.dig.from[2]) < 10) then
-        spare_it(h, h.dig.x, h.dig.y); h.sites = {}
+        spare_it(h, h.dig.x, h.dig.y)
       end
       -- a tree boxed in by what was built round it: it falls from where the engineer stands, or it would hold up that place for ever
       if x and x.valid and h.dig.limit then
