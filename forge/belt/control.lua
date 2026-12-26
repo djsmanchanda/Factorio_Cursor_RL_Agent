@@ -1923,11 +1923,14 @@ local function plan(st)
   -- A rocket or two wait for their load, and with them everybody who wants to leave: what was put off until there is time, solar fields and furnaces that burn
   -- no more coal take none of it. (Batteries, steel and red circuits went into those, and the first kit was a hundred thousand ticks late.)
   local pressed = st.hand and st.wanting and game.tick - st.wanting < 1200
+  -- (the same from the day the labs know the silo until the first platform is ordered: its thousand plates of steel and the twelve hundred for the first pack went into furnaces and
+  -- solar fields as well. Held back until the platform works it gained nothing more)
+  local eager = pressed or st.hand and st.orbit and st.orbit.step == "cargo" and not st.orbits and not K.locked("rocket-silo")
   local function yields(u)
     -- (never what makes electricity while blocks are held back for want of it: the rocket waited for a load, that for new lines, those for power, and four poles for the boilers
     -- waited for the rocket. A third of one game went by like that)
     if st.held_t and u.kind:find("^steam") then return false end
-    return pressed and ((u.stage or 0) >= E.LATER or u.kind == "solar" and not st.held_t or u.kind == "up-prod" or u.kind == "up-tier" and u.bom["electric-furnace"]) and true or false
+    return eager and ((u.stage or 0) >= E.LATER or u.kind == "solar" and not st.held_t or u.kind == "up-prod" or u.kind == "up-tier" and u.bom["electric-furnace"]) and true or false
   end
   local spill = front and st.cfg.scratch.spill and game.tick - (st.front_t or 0) > st.cfg.scratch.spill
   -- Electric furnaces are the dearest part of a line, and without its belts they do nothing. (Fifty-six stood in the second factory without a piece of ore, with
@@ -2012,7 +2015,7 @@ local function plan(st)
         near = rich
       end
     end
-    if near and pressed and yields(u) then near = false end
+    if near and eager and yields(u) then near = false end
     if not near and ukind ~= "freight" or wall and not front and ustage > wall + ahead then
       if looked < look and not wall and not pressed and not (strict_focus and ustage > front + 1) then
         looked = looked + 1
