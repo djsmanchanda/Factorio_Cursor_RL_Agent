@@ -448,3 +448,6 @@ Combined the six compute PRs at `6a88cb3d` with `9022c57b`. All 68 offline Forge
 
 ## 2026-12-26 19:16 IST — First Forge audit fixes
 Protected active runs and frozen cohorts, corrected research and placement retries, and added a separate offline Forge CI job. All 126 offline Forge tests passed both here and in a Forge-only copy. The fast gate passed 939 with one known skip. Three earlier plans passed the checker. No new game ran with these changes. Use the updated belt mod, runner and FIFO worker together in the next disposable freeze. The five-game round remains on `9022c57b`.
+
+## 2026-12-26 20:01 IST — Mid-run CPU controls
+[Slow selected games](forge/OPERATIONS.md#slow-selected-games-while-they-keep-running) from the dashboard or CLI and let slots empty on normal exits. A disposable Miniship game reached 360,000 ticks through two caps and restoration with the same PID. Simulated eight-to-six drainage passed. The integrated checkout passed 136 offline Forge tests and 939 fast tests with one skip. Freeze a new worker after existing services drain. No changes to active campaigns.
