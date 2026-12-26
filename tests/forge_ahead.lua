@@ -61,6 +61,9 @@ assert(A.order(st, {["steel-plate"] = 9000, ["copper-plate"] = 9000}) == nil)
 -- what flies next opens the chest beside a moving belt, for as long as it is short of it, and the loop still comes first
 n = 2; game.tick = 4500; st.stock_seen = {["steel-plate"] = 500}; st.cargo = {{"rocket-silo", 1}}; st.queue = {}; A.tick(st, counter)
 assert(bar == 33 and st.ahead.fly["steel-plate"] == 500, "cargo opens the chest")
+st.ahead.fly = nil  -- a save made before the cargo forecast was added
+A.tick(st, counter)
+assert(st.ahead.fly["steel-plate"] == 500 and bar == 33, "refresh an older forecast on resume")
 st.ring.n["steel-plate"] = 5; A.tick(st, counter); assert(bar == 6, "not before the loop has some")
 st.ring.n["steel-plate"] = 50; st.cargo = nil; st.queue = {5}; st.units[5] = {id = 5, kind = "freight", bom = {["steel-plate"] = 800}}; game.tick = 6600; A.tick(st, counter)
 assert(bar == 33, "a rocket in line does as well")
