@@ -471,3 +471,6 @@ Three drains past the accumulators instead of one, and ten productivity modules 
 1.5M saves to 3.4M, base a16a233a: rich-4 1,286 packs against 879 and in the labs at 2,692k against 2,782k; playground 904 against 501, first pack 21k later. rich-3051748211 never left Gleba in either.
 Open: on rich-4 the first strip runs low from 3.0M on, scrap falls from 21k to 3k per 100k ticks, and a new strip is only drawn when every drill is empty. No game from tick zero.
 Tried and left out: modules in all six machines (dark 14 to 25% of the time), 88 or 176 more accumulators, a plant for the accumulators. Lifecycle: mod update. The drains need a colony that is not drawn yet, the modules reach standing ones.
+
+## 2026-12-27 00:50 IST — Desktop slot recovery
+[Forge Operations](forge/OPERATIONS.md) allows one throttled slot at 93–96 °C on Starship with verified 100 °C CPU limits. Starts pause at 97 °C and can resume after three healthy readings. CPU and memory holds still apply. The console separates the adaptive target from the worker cap. Starship sensor detection and simulated heat passed, along with 87 offline Forge tests and 939 fast passes, one skip. Freeze the worker at idle and open the updated console to see the cap.

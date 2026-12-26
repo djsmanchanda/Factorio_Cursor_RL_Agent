@@ -20,7 +20,12 @@ def test_measured_throughput_grows_then_rejects_a_plateau(ops):
     assert b.decide(70, {"a": 5200}, True, "many", 5, h)[0] == 1
 
 
-def test_starship_pressure_limits_existing_load_and_recovers(ops, monkeypatch):
+@pytest.fixture
+def default_host(monkeypatch, ops):
+    monkeypatch.setattr(ops.fifo.balance, "starship_thermal_profile", lambda: False)
+
+
+def test_desktop_pressure_limits_existing_load_and_recovers(default_host, ops, monkeypatch):
     m = ops.manager
     m.worker.update(desktop=True, unit="test.service")
     b = m.control = ops.fifo.balance.Balance(True)
@@ -38,6 +43,84 @@ def test_starship_pressure_limits_existing_load_and_recovers(ops, monkeypatch):
     assert quotas[-1] >= 1
     assert b.decide(42, {}, True, "single", 4, dict(h, temperature=86))[0] == 0
     assert b.decide(44, {}, True, "single", 4, dict(h, memory_psi=4))[0] == 0
+
+
+def test_desktop_reopens_only_one_throttled_slot_after_heat(default_host, ops, monkeypatch):
+    m = ops.manager
+    m.worker.update(desktop=True, unit="test.service")
+    m.control = ops.fifo.balance.Balance(True)
+    quotas = []
+    monkeypatch.setattr(ops.fifo, "apply_quota", lambda unit, cores: quotas.append(cores))
+    h = ops.fifo.balance.sample(20)
+    monkeypatch.setattr(ops.fifo.balance, "sample", lambda free: h)
+    ops.add("first")
+    ops.add("second")
+    for now, temp in enumerate([85, 79, 78, 81, 78, 79, 77, 76]):
+        ops.clock.now = now * 2
+        h["temperature"] = temp
+        m.step()
+        assert len(ops.calls) == int(now >= 6)
+        assert quotas[-1] == 0.65
+    ops.clock.now = 32
+    m.step()
+    assert quotas[-1] > 1
+
+
+def test_desktop_thermal_recovery_respects_other_blocks(default_host, ops):
+    b = ops.fifo.balance.Balance(True)
+    h = ops.fifo.balance.sample(20)
+
+    def slots(now, limit=7, **changes):
+        return b.decide(now, {}, True, "many", limit, dict(h, **changes))[0]
+
+    assert slots(0, temperature=81) == 1 and b.pressured
+    assert b.decide(2, {"a": 100}, True, "many", 7, dict(h, temperature=81))[0] == 1 and b.pressured
+    assert slots(4, temperature=81) == 0
+    assert slots(6, memory_psi=3) == 0
+    assert slots(8, temperature=85) == 0
+    for now in range(10, 36, 2):
+        assert slots(now) == 0
+    assert slots(36, cpu_psi=10) == 0
+    assert slots(38, temperature=84) == 0
+    for now in (40, 42, 44):
+        assert slots(now, cpu_psi=None) == 0
+    assert slots(46) == 0 and slots(48) == 0
+    assert slots(50, limit=0) == 0
+    assert slots(52) == 1 and b.pressured
+
+
+def test_starship_requires_verified_thermal_headroom(ops, monkeypatch, tmp_path):
+    balance = ops.fifo.balance
+    sensor = tmp_path / "hwmon8"
+    sensor.mkdir()
+    (sensor / "name").write_text("coretemp")
+    (sensor / "temp1_input").write_text("95000")
+    monkeypatch.setattr(balance.socket, "gethostname", lambda: "omarchy")
+    assert not balance.starship_thermal_profile(tmp_path)
+    (sensor / "temp1_crit").write_text("100000")
+    assert balance.starship_thermal_profile(tmp_path)
+    (sensor / "temp2_input").write_text("90000")
+    (sensor / "temp2_crit").write_text("95000")
+    assert not balance.starship_thermal_profile(tmp_path)
+
+
+def test_starship_sustained_95_allows_one_but_never_bypasses_pressure(ops, monkeypatch):
+    balance = ops.fifo.balance
+    monkeypatch.setattr(balance, "starship_thermal_profile", lambda: True)
+    b = balance.Balance(True)
+    h = dict(balance.sample(20), temperature=95)
+    for now in range(0, 60, 2):
+        assert b.decide(now, {}, True, "many", 7, h)[0] == 1 and b.pressured
+    assert b.decide(60, {"a": 1}, True, "many", 7, h)[0] == 1
+    assert b.decide(62, {}, True, "many", 7, dict(h, temperature=97))[0] == 0
+    for now in (64, 66, 68):
+        assert b.decide(now, {}, True, "many", 7, h)[0] == int(now == 68)
+    assert b.decide(70, {}, True, "many", 0, h)[0] == 0
+    assert b.decide(72, {}, True, "many", 7, dict(h, cpu_psi=12))[0] == 0
+    assert b.decide(74, {}, True, "many", 7, dict(h, available_gib=5))[0] == 0
+    assert b.decide(76, {}, True, "many", 7, h)[0] == 0
+    assert b.decide(106, {}, True, "many", 7, dict(h, cpu_psi=None))[0] == 0
+    assert balance.Balance(False).decide(0, {}, True, "many", 7, h)[0] == 0
 
 
 def test_single_ticket_waits_for_exclusivity_then_releases_queue(ops):
@@ -215,6 +298,7 @@ def test_history_keeps_owner_and_revision_and_rejects_wrong_receipt(ops, monkeyp
     console = load("ops")
     data = ops.fifo.snapshot(ops.jobs, history=True, search="t3:test")
     lines = console.render(data, True, console.timeline(ops.jobs, 5), 0, 24)
+    assert "1 target / 4 worker cap" in lines[0]
     assert any("topic" in line and "a"*40 in line for line in lines)
     assert any("t3:test" in line for line in lines)
     assert not ops.fifo.snapshot(ops.jobs, history=True, search="other")["jobs"]
