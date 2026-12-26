@@ -435,3 +435,6 @@ The [capacity audit](forge/COMPUTE.md) records per-game growth, FIFO delays and 
 
 ## 2026-12-26 19:14 IST — Forge Operations
 [Forge Operations](forge/OPERATIONS.md) routes runs through one bounded worker with adaptive or exclusive scheduling and frozen source identity. The PR base passed 81 offline Forge tests and 939 fast tests with one skip. On the local redesign build, four 360k-tick games had identical event logs and the save/reload check passed. Drain existing launchers before starting the new worker on each host. No campaign or installed mod changed.
+
+## 2026-12-26 22:06 IST — Host-specific long-game reservations
+[Forge Operations](forge/COMPUTE.md#what-the-launch-check-does) now budgets at least 4 GiB per long game on Miniship and 6 GiB on Starship. Host reserves stay at 3 and 6 GiB. Both admission boundaries, short backfills and larger operator overrides passed. Drain games and freeze a new worker to activate the policy.

@@ -157,16 +157,40 @@ def test_changed_job_is_held_without_stalling_later_tickets(ops):
     assert ops.fifo.snapshot(ops.jobs)["jobs"][0]["state"] == "invalid"
 
 
-def test_long_game_reserves_late_growth_and_desktop_headroom(ops):
+@pytest.mark.parametrize("desktop,minimum,reserve", [(False, 4, 3), (True, 6, 6)])
+def test_long_game_reserves_late_growth_and_host_headroom(ops, desktop, minimum, reserve):
     m = ops.manager
-    ops.worker["desktop"] = True
-    ops.runner.available = lambda: 12.9
-    ops.add("late", resume=ops.lab / "save.zip")
+    ops.worker.update(desktop=desktop, memory=1)
+    ops.runner.available = lambda: reserve + minimum - 0.1
+    ops.add("late", **({"resume": ops.lab / "save.zip"} if desktop else {"ticks": 1_000_000}))
     m.step()
     assert not ops.calls
-    ops.runner.available = lambda: 13
+    assert json.loads((ops.jobs / "status.json").read_text())["long_game_gib"] == minimum
+    ops.runner.available = lambda: reserve + minimum
     m.step()
     assert ops.calls[0][0] == "late"
+
+    # A short backfill must still budget for the resident replay's growth.
+    m.control.target = 2
+    ops.runner.game_load = lambda budget: (1, 1, budget - 1)
+    ops.add("short")
+    ops.runner.available = lambda: reserve + 2 * minimum - 1.1
+    m.step()
+    assert len(ops.calls) == 1
+    ops.runner.available = lambda: reserve + 2 * minimum - 1
+    m.step()
+    assert len(ops.calls) == 2
+
+
+def test_large_operator_budget_wins_over_long_game_floor(ops):
+    (ops.lab / "game_gib").write_text("7")
+    ops.runner.available = lambda: 9.9
+    ops.add("late", resume=ops.lab / "save.zip")
+    ops.manager.step()
+    assert not ops.calls
+    ops.runner.available = lambda: 10
+    ops.manager.step()
+    assert len(ops.calls) == 1
 
 
 def test_history_keeps_owner_and_revision_and_rejects_wrong_receipt(ops, monkeypatch):
