@@ -376,3 +376,6 @@ Only the final goal repeats, including after a reload while an older game is stu
 
 ## 2026-12-26 07:36 IST — The hauler can spend its own reservation
 At 2.9M in the kit replay the ship claimed 1,006 of 1,129 iron plates and its own two rockets could not start. The matched blocked26-priority-kit replay landed on Gleba at 2,933,880. Control never landed through 3.25M. From 2M, late26-priority-kit landed at 2,029,560 and delivered electromagnetic packs at 3,303,000. The goals-only arm missed Gleba by 3.7M. Rich first electromagnetic packs were unchanged at 2,976,600. Three focused tests and the fast gate passed. Update the mod on existing saves.
+
+## 2026-12-26 08:24 IST — Fulgora surveys again after exhausting a seam
+An idle colony with no working seam can connect a new strip to its existing belt. In the both26-rich replay with lab outlets, three additional strips brought scrap mined to 433,071 and electromagnetic packs to 1,158 by 7.2M. The strip-only 6.1M replay ordered one but waited for plates. Kit encountered a full pad. Local seams are finite. Fulgora unit checks, rich plan check and fast gate passed. Update the mod on existing saves.

@@ -257,8 +257,9 @@ end
 function F.covers(p, e, w, h)
   return (abs(e.x - p.x) + w / 2)^2 + (abs(e.y - p.y) + h / 2)^2 <= 15^2
 end
-local function protect(col)
-  local rods = {}
+local function protect(col, first)
+  local rods = col.rods or {}
+  local old = #rods
   local function add(e)
     local w, h = E.size(e.n, e.d)
     for _, p in ipairs(rods) do if F.covers(p, e, w, h) then return true end end
@@ -268,14 +269,16 @@ local function protect(col)
     return wire(col, p)
   end
   if not add(col.units[col.pad_unit].ents[1]) then return false end
-  for _, u in ipairs(col.units) do for _, e in ipairs(u.ents) do if not add(e) then return false end end end
+  for i = first or 1, #col.units do for _, e in ipairs(col.units[i].ents) do if not add(e) then return false end end end
   local after = {}
-  for i, p in ipairs(rods) do
+  for i = old + 1, #rods do
+    local p = rods[i]
     local u = E.add(col, {kind = "rod", ents = {p}})
-    after[i] = u.id
-    table.insert(col.queue, 1 + i, table.remove(col.queue))
+    after[#after + 1] = u.id
+    local id = table.remove(col.queue)
+    table.insert(col.queue, first and #after or 1 + i, id)
   end
-  for _, u in ipairs(col.units) do if u.kind ~= "pad" and u.kind ~= "rod" then
+  for _, u in ipairs(col.units) do if (not first or u.id >= first) and u.kind ~= "pad" and u.kind ~= "rod" then
     u.deps = u.deps or {}
     for _, id in ipairs(after) do u.deps[id] = true end
   end end
@@ -284,7 +287,9 @@ local function protect(col)
 end
 -- A long, narrow scrap seam can feed a drill standing beside it. Rank short double rows by
 -- *distinct* reserves in their overlapping mining areas, then try the belt before committing.
-local function mine(col, gx, gy, gd, target)
+local function mine(col, gx, gy, gd, target, refill)
+  -- A starting mine has to pay for a colony. Once the base is there, a smaller leftover seam can feed it.
+  local seam, per_drill, fewest = refill and 10000 or 80000, refill and 1000 or 3000, refill and 2 or 5
   local candidates = {}
   for rot = 0, 3 do
     local G = frame(nil, 0, 0, rot)
@@ -295,17 +300,17 @@ local function mine(col, gx, gy, gd, target)
           local a, b, w, h = G:rect(-3, 0, 7, 4 * length - 1)
           if not T.clear(a, b, w, h) or not E.rect_free(col, a, b, w, h) then break end
           local amount = T.amount("scrap", a - 1, b - 1, w + 2, h + 2)
-          if amount >= 80000 then
+          if amount >= seam then
             local count, reserve, keep = 0, 0, {}
             for m = 0, length - 1 do for _, side in ipairs{-3, 1} do
               local units = T.amount("scrap", G:rect(side - 1, 4 * m - 1, 5, 5))
-              if units >= 3000 then
+              if units >= per_drill then
                 count = count + 1
                 keep[count] = {side, 4 * m}
                 reserve = reserve + min(20000, units)
               end
             end end
-            if count >= 5 then
+            if count >= fewest then
               local ex, ey = G:tile(0, 4 * length - 1)
               local score = abs(ex - gx) + abs(ey - gy) + length - min(amount, 180000) / 3000 - reserve / 5000
               candidates[#candidates + 1] = {score = score, G = frame(nil, x, y, rot), keep = keep, length = length, x = ex, y = ey, index = #candidates + 1}
@@ -428,7 +433,43 @@ function F.design(col)
   return false, "no protected scrap plateau"
 end
 
+-- Once the original seam runs out, feed a second strip into the side of a working scrap belt.
+-- Re-survey first, since the initial reserve map still includes the exhausted patch.
+local function refill(col)
+  if not col.drills or col.no_strip or #col.queue > 0 or #col.active > 0 or game.tick < (col.scrap_check or 0) then return end
+  col.scrap_check = game.tick + 3600
+  local seen = 0
+  for _, u in ipairs(col.units) do if u.kind == "scrap-mine" then
+    for _, e in ipairs(u.ents) do if e.n == "electric-mining-drill" and e.e and e.e.valid then
+      seen = seen + 1
+      if e.e.status ~= defines.entity_status.no_minable_resources then return end
+    end end
+  end end
+  if seen == 0 then return end
+  T.survey(E.surface())
+  local first = #col.units + 1
+  for _, u in ipairs(col.units) do if u.kind == "scrap-belt" then
+    for _, e in ipairs(u.ents) do if e.n == BELT and e.e and e.e.valid then
+      for _, turn in ipairs{4, 12} do
+        local d = heading((e.d + turn) % 16)
+        local x, y = floor(e.x) - R.DX[d], floor(e.y) - R.DY[d]
+        if not col.occ[key(x,y)] and E.buildable(x,y,1,1) then
+          local count = mine(col, x, y, d, col.drills, true)
+          if count then
+            local shield = protect(col, first)
+            E.log{event = "scrap_refill", drills = count, protected = shield, at = {x,y}, units = #col.units - first + 1}
+            return
+          end
+        end
+      end
+    end end
+  end end
+  col.no_strip = true
+  E.log{event = "scrap_refill", why = "no local strip"}
+end
+
 function F.tend(col)
+  refill(col)
   if col.clear and col.units[col.root].done then
     for _, e in pairs(col.clear) do if e.valid then e.order_deconstruction(E.force()) end end
     col.clear = nil
