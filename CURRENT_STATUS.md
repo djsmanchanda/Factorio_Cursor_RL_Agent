@@ -376,3 +376,6 @@ Only the final goal repeats, including after a reload while an older game is stu
 
 ## 2026-12-26 07:36 IST — The hauler can spend its own reservation
 At 2.9M in the kit replay the ship claimed 1,006 of 1,129 iron plates and its own two rockets could not start. The matched blocked26-priority-kit replay landed on Gleba at 2,933,880. Control never landed through 3.25M. From 2M, late26-priority-kit landed at 2,029,560 and delivered electromagnetic packs at 3,303,000. The goals-only arm missed Gleba by 3.7M. Rich first electromagnetic packs were unchanged at 2,976,600. Three focused tests and the fast gate passed. Update the mod on existing saves.
+
+## 2026-12-26 07:43 IST — Clear spoiled packs from the lab belts
+The first spoiled stack on a shared science lane now calls for a filtered inserter and a steel chest. The rich 6.1M replay built both outlets. The probes saw 1,054 spoiled items and no fresh packs on belts before, 38 spoiled and 845 fresh after, with 52 agricultural packs in labs. This alone does not restore electromagnetic science. Rotation checks, 43 non-game Forge checks, the fast gate (939 passed, one skipped) and the rich plan check passed. Update the mod on an existing save. Each chest holds 9,600 items.
