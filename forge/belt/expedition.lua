@@ -757,8 +757,28 @@ end
 X.PACKS = {"metallurgic-science-pack", "agricultural-science-pack", "electromagnetic-science-pack", "cryogenic-science-pack"}
 -- What the labs get of them is what the freighter brings: the factory at home is not to blame when it is little.
 X.OUTER = {["metallurgic-science-pack"] = 0.1, ["agricultural-science-pack"] = 0.1, ["electromagnetic-science-pack"] = 0.1, ["cryogenic-science-pack"] = 0.1}
+-- Agricultural packs can spoil on either export belt. Detect the actual feed on old and new drawings.
+local function drain(st)
+  local d = st.D2 and st.D2.pad
+  if not (d and d.third) then return end
+  for _, lab in ipairs(st.designs[1].labs) do
+    if not lab.drain then
+      for k = 1, 2 do
+        local x, y = lab.F:tile(B.row_len(lab.cells), 2 + k)
+        local belt = E.surface().find_entities_filtered{position = {x + 0.5, y + 0.5}, type = "transport-belt", limit = 1}[1]
+        if belt and belt.get_item_count("spoilage") > 0 then
+          E.emit(st, "lab-drain", B.lab_drain(lab.F, lab.cells, k))
+          lab.drain = k
+          E.log{event = "drain", lane = k, at = {x, y}}
+          break
+        end
+      end
+    end
+  end
+end
 -- Kinds that have reached a lab: from then on technologies that take them can be studied.
 local function arrive(st)
+  drain(st)
   st.outer, st.outer_in = X.OUTER, st.outer_in or {}
   for n in pairs(X.OUTER) do if not st.outer_in[n] then
     for _, l in pairs(E.surface().find_entities_filtered{name = "lab"}) do if l.get_item_count(n) > 0 then st.outer_in[n] = game.tick; E.log{event = "milestone", name = n}; break end end

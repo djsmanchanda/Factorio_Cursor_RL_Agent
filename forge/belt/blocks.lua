@@ -284,6 +284,14 @@ function B.lab_feed(F, n, k, cut)
   for a = 0, B.FEED - 1 do e[#e + 1] = cut and a == 6 and F:ent("splitter", p + a, 2 + k, W, 1, 2) or F:ent("transport-belt", p + a, 2 + k, W) end
   return e
 end
+-- The two export belts have a spare lane for perishable packs. Draw from the last
+-- tile so that even the first spoiled item at the lab arm can be taken away.
+function B.lab_drain(F, n, k)
+  local p = B.row_len(n)
+  local reach, direction = k == 1 and -1 or 2, k == 1 and S or N
+  return {F:ent(k == 1 and "fast-inserter" or "long-handed-inserter", p, 2 + k + reach, direction, 1, 1, {filter = "spoilage"}),
+          F:ent("steel-chest", p, 2 + k + 2 * reach)}
+end
 function B.lab_chain(F, n)
   local e = {}
   for i = 0, n - 2 do e[#e + 1] = F:ent("inserter", 5 + 4 * i, 3, E) end

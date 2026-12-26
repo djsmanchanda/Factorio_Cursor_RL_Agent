@@ -369,6 +369,7 @@ what only that ground can make; the pad also hands the parts for the next rocket
 
 **Into the labs.** Metallurgic packs share the belt of the white ones, agricultural packs join the belt of the military or utility ones. Each kind keeps a lane to
 itself, so one that no technology asks for cannot hold up the other. Research that has waited three minutes for a pack from another planet steps aside for ten.
+A filtered inserter drains spoiled agricultural packs from the last belt tile at each lab row. It empties into a steel chest with room for 9,600 spoiled items. The chest will need emptying in a longer game.
 
 `{"bench": "planets"}` starts with silo, pad, power and endless chests at home, for trying the journeys alone.
 

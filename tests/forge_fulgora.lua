@@ -67,3 +67,16 @@ for i = 0, 3 do check(i, 4); check(i, 6) end
 assert(F.covers({x = 0, y = 0}, {x = 10, y = 0}, 8, 8))
 assert(not F.covers({x = 0, y = 0}, {x = 11, y = 0}, 8, 8))
 print("ok")
+
+-- The return belt for perishable packs can join either secondary feed in either lab row.
+local B = require("blocks")
+for rot = 0, 3 do for k = 1, 2 do
+  local g = frame(nil, 17, -26, rot)
+  local end_tile = B.lab_feed(g, 8, k)[2]
+  local parts = B.lab_drain(g, 8, k)
+  local arm, bin = parts[1], parts[2]
+  local v, reach = vectors[arm.d], arm.n == "long-handed-inserter" and 2 or 1
+  assert(arm.filter == "spoilage" and bin.n == "steel-chest")
+  assert(arm.x + v[1]*reach == end_tile.x and arm.y + v[2]*reach == end_tile.y)
+  assert(arm.x - v[1]*reach == bin.x and arm.y - v[2]*reach == bin.y)
+end end
