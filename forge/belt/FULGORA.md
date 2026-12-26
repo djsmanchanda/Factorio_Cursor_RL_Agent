@@ -18,6 +18,7 @@ Budget 8 MW average for 110 seconds without a strike. At 5 MJ and 300 kW each, 1
 
 ## Keep the scrap moving
 Once all live drills report no mineable resources and the build queue is empty, the colony surveys again. It searches for a replacement strip with a belt entering the side of an existing scrap line. An established colony can use shorter seams. The plan reuses existing lightning coverage and orders extra rods before new work. The scrap_refill event records the drill count and whether the layout passed the protection check. If there is no reachable local strip, a more distant mine remains future work.
+If no new strip is reachable, the hauler accepts the same 200-pack minimum as a first pickup. The usual hub and destination demand checks still apply.
 
 
 A normal electric drill mines one scrap per second before bonuses. Each of six recyclers does 0.5 / 0.2 = 2.5 rolls/s. The 2.1.28 recipe makes **one shared roll** per scrap.
