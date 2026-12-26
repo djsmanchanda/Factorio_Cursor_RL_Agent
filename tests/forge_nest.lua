@@ -47,4 +47,12 @@ assert(H.guarded(60, 0) and not H.guarded(150, 0))
 -- none left
 world.dry = function() return false end
 assert(H.nest({}, fresh()) == nil)
+-- no more nests from the first egg in our own chamber on, whether it has begun or not
+for _, n in ipairs{"terrain", "router", "frame", "design", "colony"} do package.loaded[n] = package.loaded[n] or {} end
+package.loaded.colony.PLANET = {}
+local G = require("gleba")
+local function inv(q) return {get_item_count = function() return q end} end
+local function chamber(busy, out, inside) return {valid = true, is_crafting = function() return busy end, get_output_inventory = function() return inv(out) end, get_inventory = function() return inv(inside) end} end
+assert(G.lays(chamber(false, 0, 1)) and G.lays(chamber(true, 0, 0)) and G.lays(chamber(false, 2, 0)))
+assert(not G.lays(chamber(false, 0, 0)) and not G.lays(nil))
 print("ok")

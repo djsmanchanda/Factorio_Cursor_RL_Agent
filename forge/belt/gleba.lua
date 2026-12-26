@@ -203,9 +203,10 @@ local function drain_branches(col)
   end end
 end
 
--- Does the first egg chamber lay? Then nobody goes to a nest: the engineer takes what the other chambers are made with out of it.
+-- Does the first egg chamber lay, or has it an egg to begin with? Then nobody goes to a nest: the engineer takes what the other chambers are made with out of it. (It waits for
+-- nutrients at first; one engineer went for more eggs meanwhile and was killed.)
 function G.lays(m)
-  if not (m and m.valid) or m.products_finished == 0 then return false end
+  if not (m and m.valid) then return false end
   return m.is_crafting() or m.get_output_inventory().get_item_count("pentapod-egg") > 0 or m.get_inventory(defines.inventory.crafter_input).get_item_count("pentapod-egg") > 0
 end
 function G.tend(col)
