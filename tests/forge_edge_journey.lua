@@ -17,6 +17,8 @@ local missing = {}
 S.lay, S.missing = function() return 0 end, function() return missing end
 local ready = false
 M.tend, M.ready = function() return 0, {} end, function() return ready, "guns" end
+local brew = M.brew
+M.brew = function() end
 local hub, at, asked = {}, "nauvis", nil
 local X = {where = function() return at end, holds = function(_, n) return hub[n] or 0 end, fly = function(st, to) st.ship.to, at = to, nil end,
   orders = function(_, _, list, from) asked = {list = list, from = from} end}
@@ -26,17 +28,22 @@ local function tick() game.tick = game.tick + 3600; return M.tick(st, X) end
 assert(not tick(), "not before the technology"); tech.researched = true
 assert(not tick(), "not while a colony is still to be founded"); st.trips[2].step = "run"
 st.ship.to = "gleba"; assert(not tick(), "not in the middle of a delivery"); st.ship.to = nil
-assert(tick() and st.edge.step == "stock" and asked.from == "nauvis", "stores come from home")
-local shells, rockets = M.stores[M.SHELL], M.stores.rocket
+assert(tick() and st.edge.step == "kit" and asked.from == "nauvis" and not st.ship.edge, "the parts come first, from home")
 assert(not asked.list[M.GUN], "railguns are not made at home")
-assert(not asked.list[M.SHELL] and not asked.list.rocket and asked.list["steel-plate"] == 5 * shells and asked.list.explosives == 2 * shells + rockets, "what they are made of flies, not they")
-for n, q in pairs(st.edge.kit) do assert(q > 0, n); hub[n] = q end
 assert(st.edge.kit["space-platform-foundation"] > 50)
+for n, q in pairs(st.edge.kit) do assert(q > 0, n); hub[n] = q end
+tick(); assert(st.edge.step == "stock" and st.ship.edge, "refit over home: only the new hull has room for the stores")
+missing = {[M.GUN] = 4, ["cargo-bay"] = 1}
+tick(); assert(asked.list["cargo-bay"] == 1 and not asked.list[M.GUN] and not asked.list["steel-plate"], "nothing for the hold before it is built")
+missing = {[M.GUN] = 4}; tick()
+local shells, rockets = M.stores[M.SHELL], M.stores.rocket
+assert(asked.from == "nauvis" and not asked.list[M.SHELL] and not asked.list.rocket and asked.list["steel-plate"] == 5 * shells
+  and asked.list.explosives == 2 * shells + rockets, "what they are made of instead of the finished ammunition")
 for n, q in pairs(M.stores) do hub[n] = q end
 hub[M.SHELL], hub["steel-plate"], hub["copper-cable"], hub.explosives = shells - 1, 5, 10, 2
 tick(); assert(st.edge.step == "stock" and not next(asked.list), "waits for the last of them, with nothing more to ask for")
 hub[M.SHELL] = shells; tick(); assert(st.edge.step == "arm" and st.ship.to == "aquilo" and not next(asked.list))
-tick(); assert(not st.ship.edge, "no refit in flight")
+for n, q in pairs(M.need) do assert(q < M.stores[n], n .. ": the way to Aquilo takes some") end
 at, missing = "aquilo", {[M.GUN] = 4}
 tick(); assert(st.ship.edge and st.edge.step == "arm" and asked.from == "aquilo" and asked.list[M.GUN] == 4)
 ready, missing = true, {}
@@ -46,6 +53,7 @@ at = M.PLACE; tick(); assert(st.miles.edge and st.edge.step == "done" and log[#l
 assert(not tick(), "the ship is free again")
 -- The machine beside the hub: what is lacking most first, one kind to its end, then back to magazines.
 defines.inventory.hub_main = 1
+M.brew = brew
 local recipe, crafting, on = M and "firearm-magazine", false, {}
 local function arm(n) return {valid = true, filter_slot_count = 5, held_stack = {}, set_filter = function(i, v) on[n .. i] = v end, get_or_create_control_behavior = function() on[n] = on[n] or {}; return on[n] end} end
 for _, e in ipairs(st.ship.ents) do

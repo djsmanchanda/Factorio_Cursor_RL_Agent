@@ -58,7 +58,10 @@ local function ride(item, e, lane)
     lanes[k][lane] = item
     local d, n = DIR[e.d]
     if e.io == "input" then
-      for i = 1, 7 do local o = belt(key(e.x + i * d[1], e.y + i * d[2])); if o and o.n == e.n and o.io == "output" and o.d == e.d then n = o; break end end
+      for i = 1, 7 do
+        assert(deck[key(e.x + i * d[1], e.y + i * d[2])], "empty space above the belt that dives at " .. k)
+        local o = belt(key(e.x + i * d[1], e.y + i * d[2])); if o and o.n == e.n and o.io == "output" and o.d == e.d then n = o; break end
+      end
       assert(n, "no way out for the belt at " .. k)
     else
       n = belt(key(e.x + d[1], e.y + d[2]))
