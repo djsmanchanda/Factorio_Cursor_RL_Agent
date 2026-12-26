@@ -405,3 +405,6 @@ The session branch combines the edge ship, exoskeleton, cargo cache, research, f
 
 ## 2026-12-26 09:04 IST — Keep spoiled bioflux off Gleba’s ingredient feeds
 Four spoiled items blocked the science inserter while both egg chambers ran. The new filtered outlet was ordered at 9,252,000 and built by 9,325,200. From the 9.25M rich checkpoint to 10.3M, agricultural production increased by 5,383 packs vs zero for control. Aquilo research reached 51.84% vs 16.791%. All 49 non-game Forge tests, the rich plan check and the fast gate passed. Update the mod on existing colonies. Construction needs two free tiles and the chest has finite capacity.
+
+## 2026-12-26 09:13 IST — Collect a partial shipment when no replacement seam is available
+A depleted colony uses the first-load minimum of 200 packs. From the 10.3M rich checkpoint lastload26-rich collected the remaining 231 electromagnetic packs at 10,357,860, bringing Aquilo research to 60.156% vs 51.84% in push26-rich. The local landmass had 62,626 scrap left in the survey. No campaign win. All 49 non-game Forge tests and the fast gate passed. Update the mod on existing colonies.

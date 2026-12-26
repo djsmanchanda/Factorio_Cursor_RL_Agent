@@ -1177,7 +1177,8 @@ local function worth(st, t)
   local n = t.col.stock_seen[P.PACK] or 0
   -- (not for more while the last load still lies up there: the labs have enough)
   if st.trips[st.ship.pick or 0] == t then return true end
-  if n >= (t.first and P.LOAD or 200) and holds(st, P.PACK) < P.LOAD and demand(st, P.PACK) >= 200 then return true end
+  -- With no further mining strip, the last batch may never reach the usual dispatch quantity.
+  if n >= (t.first and not t.col.no_strip and P.LOAD or 200) and holds(st, P.PACK) < P.LOAD and demand(st, P.PACK) >= 200 then return true end
   -- whatever it is, after ten minutes somebody is standing about for want of it
   t.want_t = next(t.col.want or {}) and (t.want_t or game.tick) or nil
   if t.want_t and game.tick - t.want_t > 36000 then return true end
