@@ -182,15 +182,16 @@ emit(link); emit{pump}
     assert gas[0]["sulfur:gas"] == 2
 
 
+@pytest.mark.parametrize("piece", ("frames", "tiles"))
 @pytest.mark.parametrize("rotation", range(4))
-def test_workshop_frames_stand_apart_and_have_power(rotation):
+def test_workshop_frames_stand_apart_and_have_power(rotation, piece):
     if not shutil.which("lua"):
         pytest.skip("requires Lua")
     drawing = subprocess.check_output(["lua", "-"], cwd=Path(__file__).parents[1] / "forge/belt", text=True, input="""
 script = {register_metatable = function() end}
 local shop = require("workshop")
 local F = require("frame")(nil, 100, 100, %d)
-for _, e in ipairs((shop.frames(F))) do print(e.n, e.x, e.y, e.d or 0, e.recipe or "-") end
-""" % rotation)
+for _, e in ipairs((shop.%s(F))) do print(e.n, e.x, e.y, e.d or 0, e.recipe or "-") end
+""" % (rotation, piece))
     ents = [ent(n, float(x), float(y), int(d), recipe=recipe) for n, x, y, d, recipe in (line.split() for line in drawing.splitlines())]
     assert not cp.doubled(ents) and not cp.unpowered(ents)
