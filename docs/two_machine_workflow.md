@@ -51,11 +51,7 @@ through a file-sync service. Transfer source history through Git; provision
 machine-local environments separately. Git worktrees share objects only within
 one clone, not across laptops.
 
-Campaigns use frozen builds and explicit deadlines. Commit before freezing or
-record the uncommitted diff in `freeze.json`; do not edit, redeploy, or restart
-under an active campaign. Queue runtime changes behind it and follow
-[Factorio operations](factorio_operations.md) before any authorized lifecycle
-action. A published branch or completed experiment rung does not mean adoption;
-apply the [Laya variant adoption rule](rl/laya_variants/README.md). Record evidence
-at the level actually reached. This workspace helper requires no runtime restart
+Use [Forge Operations](../forge/OPERATIONS.md) for games on either host. Keep the
+source revision and owner with each run. Preserve queue holds and let active
+games drain before changing workers. The workspace helper requires no restart
 or deployment.

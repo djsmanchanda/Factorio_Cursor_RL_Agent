@@ -6,7 +6,7 @@ Start new work from `codex/forge-session-1226`. The [shared base and evidence](B
 Forge is a Factorio 2.1.28 mod that builds a factory by itself. The goal is to reach space and other planets in as
 little game time as possible. All planning runs **inside the game**. The [operations manager](OPERATIONS.md) schedules disposable games. Normal games need no server, RCON or port.
 
-It is the repository's current implementation. `factorio_mod/` and the Laya runner are the previous one and stay as they were.
+The deterministic, RL and Laya systems are [archived together](../old-workflows/README.md).
 
 There are two factories. [belt/](belt/README.md) moves everything by belt and uses robots only to build and to feed the mall; it is the
 one being developed, and plays a whole new game from hand-mined ore to white science and on to Vulcanus and Gleba. `mod/`, described below, feeds production by robot. Run the belt factory with

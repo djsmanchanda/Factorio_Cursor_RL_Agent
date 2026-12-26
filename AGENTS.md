@@ -8,7 +8,7 @@
 
 **Goal:** reach space and other planets in the least game time. Judge changes by game ticks to robots, silo, first journey and first planet packs, on several maps.
 
-Laya, with the deterministic runtime and RL it builds on, was the previous implementation. If you are working on any of these, read [laya_agents.md](laya_agents.md); otherwise ignore their code and docs. The robot-fed Forge in `forge/mod/` is also superseded. Do not delete any of it.
+Deterministic, RL and Laya are [archived together](old-workflows/README.md). Keep them out of Forge. Preserve both Forge factories, including the robot-fed CLI default in `forge/mod/`, and the shared playground save.
 
 ## Core principle: Learn, don't accumulate exceptions
 
@@ -76,7 +76,7 @@ Set `target.providerInstanceId` and `target.model` explicitly on every `delegate
 
 - Keep things simple; YAGNI unless told otherwise. Propose bold ideas when they materially help.
 - Prefer focused tests that protect behavior; avoid test slop. Use quiet output and short tracebacks; redirect verbose output to a temporary file.
-- While iterating, run the matching `tests/test_forge_*.py` with the main checkout's `.venv/bin/python -m pytest` (worktrees have no `.venv`); run `forge/check_plan.py` after any change to the drawing code. Run the fast gate (`-m fast`) once per verified change. Keep the test exit status when showing a log tail.
+- While iterating, run the matching `tests/test_forge_*.py` with `scripts/project_pytest.sh -m fast` in linked checkouts; run `forge/check_plan.py` after any change to the drawing code. Run the fast gate (`-m fast`) once per verified change. Keep the test exit status when showing a log tail.
 - For long waits, use completion notifications or scheduled wakes, not shell sleep loops or self-matching `pgrep -f`.
 - Comment intent, not every line. Start human-authored files with a `Path: … | Purpose: …` comment.
 - Archive, don't delete: this repository is open source. Move superseded code to an old-workflow folder with a README.

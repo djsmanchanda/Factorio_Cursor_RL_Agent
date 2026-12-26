@@ -1,0 +1,107 @@
+# Path: .github/workflows/ci.yml
+# Purpose: Gate every change quickly, while scheduled/manual CI retains full breadth.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 1 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  fast:
+    name: fast safety gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run curated fast gate
+        run: python -m pytest -m fast
+
+  forge:
+    name: Forge offline
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install offline test dependencies
+        run: |
+          python -m pip install "pytest>=8"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lua5.4 rsync
+      - name: Check both Forge mods and run offline regressions
+        run: |
+          for file in forge/{belt,mod}/*.lua; do luac5.4 -p "$file"; done
+          python -m pytest -m "not slow" tests/test_forge_*.py
+
+  full:
+    name: full scheduled suite
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install Python and Lua test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install lupa
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lua5.4 rsync
+
+      - name: Run complete suite
+        run: python -m pytest
+
+  lua:
+    name: lua syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # luac checks syntax without executing Factorio APIs or resolving globals.
+      # Check the emitted mods (including stamped Lua) and the standalone chunks
+      # the training adapters inject into their request wrappers.
+      - name: Install Lua
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends lua5.4
+
+      - name: Check runtime mods and injected Lua parse
+        run: |
+          runtime_mods=$(mktemp -d)
+          trap 'rm -rf "$runtime_mods"' EXIT
+          python3 tools/build_runtime_mods.py --source-root . --output "$runtime_mods" >/dev/null
+          status=0
+          for file in "$runtime_mods"/*/*.lua training/*.lua; do
+            if luac5.4 -p "$file"; then
+              echo "ok   ${file#"$runtime_mods"/}"
+            else
+              echo "FAIL ${file#"$runtime_mods"/}"
+              status=1
+            fi
+          done
+          exit $status

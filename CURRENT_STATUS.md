@@ -448,3 +448,6 @@ Combined the six compute PRs at `6a88cb3d` with `9022c57b`. All 68 offline Forge
 
 ## 2026-12-26 19:16 IST — First Forge audit fixes
 Protected active runs and frozen cohorts, corrected research and placement retries, and added a separate offline Forge CI job. All 126 offline Forge tests passed both here and in a Forge-only copy. The fast gate passed 939 with one known skip. Three earlier plans passed the checker. No new game ran with these changes. Use the updated belt mod, runner and FIFO worker together in the next disposable freeze. The five-game round remains on `9022c57b`.
+
+## 2026-12-26 20:19 IST — Archived deterministic, RL and Laya
+Preserved 1,302 original files in [old-workflows](old-workflows/README.md). Forge keeps both mods, the playground and all 150 test IDs. The independent belt pilot generated identical fixtures. Offline checks passed (138 active, 938 historical with two skips). No worker, queue or save changes.

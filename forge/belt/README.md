@@ -9,7 +9,7 @@ stays in [../mod](../mod).
 ```bash
 python3 forge/forge.py demo --mod belt --ticks 600000 --every 20
 python3 forge/forge.py draw --mod belt --ticks 60 --cfg '{"dump":true}'             # draw only
-python3 forge/check_plan.py data/forge-lab/runs/draw/script-output/plan.json        # follow every belt, pipe and wire
+python3 forge/check_plan.py "${FORGE_LAB:-$HOME/forge-lab}/runs/draw/script-output/plan.json"        # follow every belt, pipe and wire
 python3 forge/forge.py demo --mod belt --ticks 600000 --cfg '{"map":"rich-1"}'      # another map
 python3 forge/cohort.py NAME ARMS.json --ticks 900000 --host miniship   # many worlds on another machine, as many at once as fit; --mode single: two, each at full speed
 ```
