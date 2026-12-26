@@ -2,6 +2,7 @@
 --
 -- Robots build, and carry items only for the mall. Ore, plates, parts, science and coal all travel by belt.
 local Config = require("config")
+local Trace = require("tick_trace")
 local T = require("terrain")
 local E = require("engine")
 local B = require("blocks")
@@ -2539,6 +2540,7 @@ script.on_event(defines.events.on_tick, function(e)
   if st.hand then Hand.tick(st) end
   if t % st.cfg.plan_every == 0 then plan(st) end
   X.tick(st)
+  if st.cfg.trace_ticks then Trace.tick(st, t, network) end
   if t % st.cfg.report_every == 0 then report(st) end
   -- test aid: write a save in the middle of a run (a server is the only place scripts may do that)
   if st.cfg.save_at and t == st.cfg.save_at then game.server_save("forge-mid") end

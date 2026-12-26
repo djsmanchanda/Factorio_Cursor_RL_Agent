@@ -373,3 +373,6 @@ Rebuild the cached materials forecast if a save predates the cargo field. The un
 
 ## 2026-12-26 06:02 IST — Shared Starship FIFO
 The lab now admits at most seven games. forge/fifo.py freezes each submission and counts live processes and available RAM before admission. Duplicate refusal and ordering test passed, fast gate passed (939 passed, one skipped). The first no-camp game started alongside six others and the next waited. Use the shared worker for new jobs. No game changes.
+
+## 2026-12-26 06:30 IST — Tick recorder and campaign profiles
+Opt in with trace_ticks for state changes on every game tick. On ticks26-rich, 37,377 rows cover ticks 1–480,000 and 16,000 plans. All 1,426 gameplay events before the cutoff matched feed-b11ae-1226-rich after removing launch metadata. forge/critical.py covers the older 60-tick traces, 315 target paths over seven archived runs. Widths checked against logged ticks. Focused tests and fast gate passed (939 passed, one skipped). Use an updated mod and a new run for exact tracing. The offline profiles need no game changes.
