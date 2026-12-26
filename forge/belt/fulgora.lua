@@ -25,14 +25,22 @@ F.MADE = {
 -- Drains past the accumulators, which take whatever is left over there. (With one, all the iron and batteries nobody wants went through a single recycler: drills waited for room on the
 -- belt for 85 of 100 ticks. Three make 156 to 168 packs in a hundred thousand ticks instead of 83 to 95, two make 132 to 135.)
 F.TAIL = 3
+-- Bring finished parts on a regular supply flight, after the landing kit. Once the engineer
+-- leaves, even a short replacement strip needs real belts instead of their plates and gears.
+local STRIP = {["transport-belt"] = 100, ["underground-belt"] = 12, ["fast-underground-belt"] = 4,
+  ["medium-electric-pole"] = 10, ["big-electric-pole"] = 2, ["electric-mining-drill"] = 12,
+  ["stone-brick"] = 8, ["copper-cable"] = 24}
+function F.reserve(col)
+  return col.silo and col.silo.valid and not col.no_strip and STRIP or {}
+end
 local function key(x, y) return x * 4096 + y end
 local function dist(a, b) return (a.x - b.x)^2 + (a.y - b.y)^2 end
 local function heading(d) return d / 4 + 1 end
 
 -- A single belt passes all the consumers. Nothing is sorted into a branch that has to keep moving.
 -- The second row eats the gears, cables and surplus circuits and side-loads the other lane.
-function F.line(G, n, sinks)
-  sinks = sinks + F.TAIL - 1
+function F.line(G, n, sinks, exports, offset)
+  if not offset then sinks = sinks + F.TAIL - 1 end
   local all, groups, fluids = {}, {}, {}
   local function put(kind, name, x, y, d, w, h, opt)
     local e = G:ent(name, x, y, d, w, h, opt)
@@ -54,11 +62,35 @@ function F.line(G, n, sinks)
     local size = name == EMP and 4 or 3
     return put(name == EMP and "plants" or "works", name, x, y, d, size, size, {role = recipe, process = recipe})
   end
+  -- Independent drains. Each recycler discharges into its own input store. The input arm
+  -- stops well before any stack fills. Its two return arms never stop.
+  local function finish(last)
+    for i = 1, sinks do
+      local x, id = last - 4 * (i - 1), (offset or 0) + i
+      arm(x, 1, N, nil, "drain").role = "in"..id
+      put("drain", "steel-chest", x, 2, nil, 1, 1, {role = "hamper"..id})
+      put("drain", "recycler", x, 3, N, 2, 4)
+      arm(x - 1, 2, EAST); belt(x - 2, 2, S); belt(x - 2, 3, S); belt(x - 2, 4, S)
+      arm(x - 1, 4, W)
+    end
+    for x = 0, last do belt(x, 0, EAST) end
+    return all, groups, fluids, last + 2
+  end
   for i = 0, n - 1 do
     local x = i * 2
     belt(x, -6, EAST); belt(x + 1, -6, EAST)
-    arm(x, -5, N, "scrap")
+    local feed = arm(x, -5, N, offset and {} or "scrap")
+    if offset then feed.role = "aux_feed"..i end
     put("scrap", "recycler", x, -4, S, 2, 4)
+  end
+  if offset then
+    -- The second belt contributes only solution. No mixed belt or robot transfer between
+    -- lines, and no dependency on another set of four electromagnetic plants.
+    local x = 2 * n + 2
+    machine("chemical-plant", "holmium-solution", x, -4, EAST).role = "aux_solution"
+    arm(x, -1, S, "holmium-ore"); arm(x + 2, -1, S, "stone")
+    port("water", x + 3, -4, EAST); port("solution", x - 1, -4, W)
+    return finish(x + 3 + 4 * (sinks - 1))
   end
   -- Allow the silo its steel, concrete and circuits before the second pass.
   local taps = {{STEEL, 28}, {"concrete", 14}, {PU, 6}, {LDS, 5}}
@@ -88,9 +120,9 @@ function F.line(G, n, sinks)
   machine("assembling-machine-2", PLATE, plate, -4, W)
   port("solution", plate - 1, -3, W)
   arm(plate + 1, -5, S, PLATE)
-  put("stores", BOX, plate + 1, -6, nil, 1, 1, {bar = 4})
+  put("stores", BOX, plate + 1, -6, nil, 1, 1, {bar = 4, role = exports and "plate_store" or nil})
   -- The first plates all go to the plant workshop. Only then is the feed to the science line built.
-  arm(plate + 2, -6, W, PLATE, "release")
+  local release = arm(plate + 2, -6, W, PLATE, "release")
   belt(plate + 3, -6, N)
   local conductor = plate + 5
   local capacitor, science, cells = conductor + 5, conductor + 10, conductor + 15
@@ -109,6 +141,12 @@ function F.line(G, n, sinks)
     end
   end
   arm(conductor, -1, S, "copper-plate"); arm(conductor + 2, -1, S, "plastic-bar")
+  if exports then
+    release.role = "plate_feed"
+    -- An empty whitelist keeps the new arm parked until science has actually run.
+    arm(conductor - 1, -3, EAST, {}).role = "conductor_export"
+    put("stores", BOX, conductor - 2, -3, nil, 1, 1, {role = "conductor_store", bar = 2})
+  end
   arm(capacitor, -1, S, "electronic-circuit"); arm(capacitor + 2, -1, S, "battery")
   machine("assembling-machine-2", "accumulator", cells, -4, N)
   arm(cells, -1, S, "iron-plate"); arm(cells + 2, -1, S, "battery")
@@ -127,19 +165,7 @@ function F.line(G, n, sinks)
   port("heavy", salt - 1, 4, W, true); port("solution", salt + 4, 3, EAST, true)
   port("electrolyte", salt + 2, 6, S)
 
-  -- Independent drains. Each recycler discharges into its own input store. The input arm stops
-  -- accepting overflow well before any stack fills. Its two return arms never stop.
-  local last = cells + 2 + 4 * (F.TAIL - 1)
-  for i = 1, sinks do
-    local x = last - 4 * (i - 1)
-    arm(x, 1, N, nil, "drain").role = "in"..i
-    put("drain", "steel-chest", x, 2, nil, 1, 1, {role = "hamper"..i})
-    put("drain", "recycler", x, 3, N, 2, 4)
-    arm(x - 1, 2, EAST); belt(x - 2, 2, S); belt(x - 2, 3, S); belt(x - 2, 4, S)
-    arm(x - 1, 4, W)
-  end
-  for x = 0, last do belt(x, 0, EAST) end
-  return all, groups, fluids, last + 2
+  return finish(cells + 2 + 4 * (F.TAIL - 1))
 end
 
 -- Reserve every mouth before routing. Each new branch starts at the machine (an underground
@@ -253,7 +279,11 @@ local function bank(col, count)
         E.claim(col, {e})
         if not wire(col, e) then return false end
         list[#list + 1] = e
-        if #list == count then E.emit(col, "bank", list, {nowire = true, size = 12}); return true end
+        if #list == count then
+          if col.aux then e.role = "aux_charge" end
+          E.emit(col, "bank", list, {nowire = true, size = 12})
+          return true
+        end
       end
     end
   end end end
@@ -292,7 +322,7 @@ local function protect(col, first)
 end
 -- A long, narrow scrap seam can feed a drill standing beside it. Rank short double rows by
 -- *distinct* reserves in their overlapping mining areas, then try the belt before committing.
-local function mine(col, gx, gy, gd, target, refill)
+local function mine(col, gx, gy, gd, target, refill, tag)
   -- A starting mine has to pay for a colony. Once the base is there, a smaller leftover seam can feed it.
   local seam, per_drill, fewest = refill and 10000 or 80000, refill and 1000 or 3000, refill and 2 or 5
   local candidates = {}
@@ -337,8 +367,8 @@ local function mine(col, gx, gy, gd, target, refill)
     local belt = R.belt(col, c.x, c.y, heading(G:dir(S)), gx, gy, gd)
     if belt then
       col.journal = nil
-      E.emit(col, "scrap-belt", belt, {nowire = true})
-      E.emit(col, "scrap-mine", row)
+      E.emit(col, "scrap-belt", belt, {nowire = true, tag = tag})
+      E.emit(col, "scrap-mine", row, {tag = tag})
       return #c.keep
     end
     E.rollback(col, 0)
@@ -346,9 +376,38 @@ local function mine(col, gx, gy, gd, target, refill)
   end
 end
 
-local function draw(col, site, n, sinks)
+-- A separate half belt of scrap (7.5/s, at most one item per roll) has its own four
+-- overflow loops. The main ice plant supplies both solution plants through the pipe tree.
+local function auxiliary(col, gx, gy, groups, fluids, n)
+  local sinks = n + 1
+  local _, _, _, width = F.line(frame(nil, 0, 0), n, sinks, false, col.sinks)
+  -- Find a clear rectangle, then release its empty tiles for pipes and poles.
+  col.journal = {}
+  local G = D.find_block(col, width, 13, 0, -6, gx, gy, 42, function(B)
+    local x, y = B:tile(-1, -6)
+    local a, b = B:tile(2 * n + 2, -4)
+    local q = fluids.solution[1]
+    return abs(x - gx) + abs(y - gy) + abs(a - q[1]) + abs(b - q[2])
+  end)
+  E.rollback(col, 0)
+  col.journal = nil
+  if not G then return false, "auxiliary site" end
+  local all, parts, ports = F.line(G, n, sinks, false, col.sinks)
+  E.claim(col, all)
+  local x, y = G:tile(-1, -6)
+  local drills = mine(col, x, y, heading(G:dir(EAST)), n * 2, false, "aux")
+  if not drills then return false, "auxiliary mine" end
+  for kind, list in pairs(parts) do for _, e in ipairs(list) do table.insert(groups[kind], e) end end
+  for fluid, list in pairs(ports) do table.insert(fluids[fluid], list[1]) end
+  col.main_strip = {drills = col.drills, sinks = col.sinks}
+  col.aux = {drills = drills, feeds = n}
+  col.sinks = col.sinks + sinks
+  return true
+end
+
+local function draw(col, site, n, sinks, scale)
   local G, s = site.G, E.surface()
-  local all, groups, fluids, width = F.line(G, n, sinks)
+  local all, groups, fluids, width = F.line(G, n, sinks, col.cfg.industrial_exports)
   local cx, cy = G:at(width / 2, 0)
   col.hub, col.vault, col.sinks, col.tail = {x = cx, y = cy}, site.vault, sinks + F.TAIL - 1, F.TAIL
   -- Ancient attractors aren't simple rocks and protect the initial drop before the first craft.
@@ -384,6 +443,14 @@ local function draw(col, site, n, sinks)
   col.occ[key(gx, gy)] = nil
   col.drills = mine(col, gx, gy, heading(G:dir(EAST)), n * 2)
   if not col.drills then return false, "no local strip" end
+  if scale then
+    local ok, why = auxiliary(col, gx, gy, groups, fluids, floor(n / 2))
+    if not ok then return false, why end
+    -- Both mines must leave every fluid port free.
+    for _, ports in pairs(fluids) do for _, p in ipairs(ports) do
+      if col.occ[key(p[1], p[2])] then return false, "blocked port" end
+    end end
+  end
   local ok, why = plumb(col, fluids)
   if not ok then return false, why end
   local Y = D.find_block(col, 7, 4, 0, 0, col.base.x, col.base.y, 32, function(q)
@@ -413,7 +480,8 @@ local function draw(col, site, n, sinks)
     if e.n:find("%-chest$") and e.n ~= "steel-chest" then E.cover(col, e.x, e.y, 23) end
     if (e.process or e.n == ARM or e.n == "recycler") and not wire(col, e) then return false, "power" end
   end end
-  if not bank(col, ceil(8 * 110 / 5)) then return false, "bank" end
+  -- Allow another 4 MW for the second mine, seven recyclers, arms and solution plant.
+  if not bank(col, ceil((scale and 12 or 8) * 110 / 5)) then return false, "bank" end
   -- A rod cannot wait on robots to clear its own site.
   for _, e in pairs(clear) do E.claim_rect(col, floor(e.position.x) - 2, floor(e.position.y) - 2, 5, 5) end
   if not protect(col) or col.fail then return false, "grid" end
@@ -428,11 +496,15 @@ function F.design(col)
   local sinks = ceil(n / 2)
   local _, _, _, width = F.line(frame(nil, 0, 0), n, sinks)
   local options = sites(width, vaults)
-  for i = 1, min(#options, 40) do
+  -- A failed expansion is discarded in full. Retry the original survey from its first site.
+  local trials = col.cfg.fulgora_scale and min(#options, 4) or 0
+  for try = 1, trials + min(#options, 40) do
+    local scale = try <= trials
+    local i = scale and try or try - trials
     local candidate = {}
     for k, v in pairs(col) do candidate[k] = type(v) == "table" and k ~= "cfg" and {} or v end
-    local ok, why = draw(candidate, options[i], n, sinks)
-    E.log{event = "fulgora", try = i, why = why, drills = candidate.drills, at = candidate.hub, rods = candidate.rods and #candidate.rods}
+    local ok, why = draw(candidate, options[i], n, sinks, scale)
+    E.log{event = "fulgora", try = try, scale = scale, why = why, drills = candidate.drills, aux = candidate.aux and candidate.aux.drills, at = candidate.hub, rods = candidate.rods and #candidate.rods}
     if ok then for k, v in pairs(candidate) do col[k] = v end; return true end
   end
   return false, "no protected scrap plateau"
@@ -441,29 +513,30 @@ end
 -- When fewer than half as many drills still dig as the works were drawn for, feed a second strip into the side of a working scrap belt. (It used to wait for the very last one: on rich-4 two
 -- drills went on for four hundred thousand ticks with an eighth of the scrap, while everything behind them stood still.)
 -- Re-survey first, since the initial reserve map still includes the exhausted patch.
-local function refill(col)
-  if not col.drills or col.no_strip or #col.queue > 0 or #col.active > 0 or game.tick < (col.scrap_check or 0) then return end
-  col.scrap_check = game.tick + 3600
+local function refill(col, strip)
+  if not strip.drills or strip.no_strip or #col.queue > 0 or #col.active > 0 or game.tick < (strip.scrap_check or 0) then return end
+  strip.scrap_check = game.tick + 3600
   local seen, live = 0, 0
-  for _, u in ipairs(col.units) do if u.kind == "scrap-mine" then
+  local tag = strip == col.aux and "aux" or nil
+  for _, u in ipairs(col.units) do if u.kind == "scrap-mine" and u.tag == tag then
     for _, e in ipairs(u.ents) do if e.n == "electric-mining-drill" and e.e and e.e.valid then
       seen = seen + 1
       if e.e.status ~= defines.entity_status.no_minable_resources then live = live + 1 end
     end end
   end end
-  if seen == 0 or live > col.drills / 2 then return end
+  if seen == 0 or live > strip.drills / 2 then return end
   T.survey(E.surface())
   local first = #col.units + 1
-  for _, u in ipairs(col.units) do if u.kind == "scrap-belt" then
+  for _, u in ipairs(col.units) do if u.kind == "scrap-belt" and u.tag == tag then
     for _, e in ipairs(u.ents) do if e.n == BELT and e.e and e.e.valid then
       for _, turn in ipairs{4, 12} do
         local d = heading((e.d + turn) % 16)
         local x, y = floor(e.x) - R.DX[d], floor(e.y) - R.DY[d]
         if not col.occ[key(x,y)] and E.buildable(x,y,1,1) then
-          local count = mine(col, x, y, d, col.drills, true)
+          local count = mine(col, x, y, d, strip.drills, true, tag)
           if count then
             local shield = protect(col, first)
-            E.log{event = "scrap_refill", drills = count, protected = shield, at = {x,y}, units = #col.units - first + 1}
+            E.log{event = "scrap_refill", line = tag, drills = count, protected = shield, at = {x,y}, units = #col.units - first + 1}
             return
           end
         end
@@ -471,9 +544,9 @@ local function refill(col)
     end end
   end end
   -- (what still digs is no last batch: another look when it is gone, or in ten minutes)
-  if live > 0 then col.scrap_check = game.tick + 36000; return end
-  col.no_strip = true
-  E.log{event = "scrap_refill", why = "no local strip"}
+  if live > 0 then strip.scrap_check = game.tick + 36000; return end
+  strip.no_strip = true
+  E.log{event = "scrap_refill", line = tag, why = "no local strip"}
 end
 
 -- Productivity modules where they give most for the current they draw: the plant that makes the solution, the one that casts it into plates and the one that makes the packs. A pack takes 103
@@ -491,9 +564,60 @@ local function modules(col)
   E.modules(col, "yield", list, "productivity-module")
 end
 
+-- Leave the direct conductor handoff intact and keep feeding plates above the export floor.
+-- Earn one of each per six science crafts. A slow machine keeps its unfilled allowance.
+-- Drop the limit as robots collect the reserved stock. Until the hauler confirms receipt,
+-- a failed pickup can earn replacements at the same gradual rate.
+local function exports(col)
+  local r = col.role
+  if not (r.plate_feed and r.plate_feed.valid and r.plate_store and r.plate_store.valid
+      and r.conductor_export and r.conductor_export.valid and r.conductor_store and r.conductor_store.valid) then return end
+  local packs = r[PACK]
+  local step = col.cfg.industrial_exports and packs and packs.valid and floor(packs.products_finished / 6) or 0
+  local earned = max(0, step - (col.export_step or 0))
+  col.export_step = step
+  col.export_stock = col.export_stock or {}
+  local function limit(arm, box, item, sign, cap)
+    local q = col.export_stock[item] or {held = 0}
+    col.export_stock[item] = q
+    local stock = box.get_item_count(item)
+    local collected = max(0, q.held - stock)
+    local remaining = max(0, cap - (col.exported and col.exported[item] or 0))
+    local target = min(remaining, step, (q.target or 0) - collected + earned)
+    q.held = min(stock, target, q.target or 0)
+    local red = defines.wire_connector_id.circuit_red
+    local a, b = arm.get_wire_connector(red, true), box.get_wire_connector(red, true)
+    if not a.is_connected_to(b) then a.connect_to(b) end
+    local c = arm.get_control_behavior()
+    if not c or q.target ~= target then
+      c = arm.get_or_create_control_behavior()
+      arm.inserter_stack_size_override = 1
+      c.circuit_enable_disable = true
+      c.circuit_condition = {first_signal = {type = "item", name = item}, comparator = sign, constant = target}
+      arm.set_filter(1, item)
+      q.target = target
+    end
+  end
+  limit(r.plate_feed, r.plate_store, PLATE, ">", 100)
+  limit(r.conductor_export, r.conductor_store, "superconductor", "<", 60)
+end
+
 function F.tend(col)
-  refill(col)
+  refill(col, col.main_strip or col)
+  if col.aux then
+    -- The auxiliary depends on the main line for water, batteries and circuits.
+    col.no_strip = col.main_strip.no_strip
+    if not col.no_strip then refill(col, col.aux) end
+    -- Shed the additional load in the last third of the bank. Restart above half charge.
+    local charge = col.role.aux_charge
+    col.aux.running = not col.no_strip and charge and charge.valid and charge.energy > (col.aux.running and 5e6 / 3 or 2.5e6)
+    for i = 0, col.aux.feeds - 1 do
+      local arm = col.role["aux_feed"..i]
+      if arm and arm.valid then arm.set_filter(1, col.aux.running and "scrap" or nil) end
+    end
+  end
   modules(col)
+  exports(col)
   if col.clear and col.units[col.root].done then
     for _, e in pairs(col.clear) do if e.valid then e.order_deconstruction(E.force()) end end
     col.clear = nil
@@ -536,7 +660,7 @@ function F.tend(col)
     local arm, box = col.role["in"..i], col.role["hamper"..i]
     -- The accumulators stand last on the belt. Overflow arms above them (all but the first) leave what those need: they took the batteries and the iron, science waited for
     -- accumulators, and three ore in five went into the recyclers meanwhile. (Set here, not in the drawing, so that a colony that stands already gets it too.)
-    if i > (col.tail or 1) and arm and arm.valid and arm.inserter_filter_mode ~= "blacklist" then
+    if i > (col.tail or 1) and (not col.main_strip or i <= col.main_strip.sinks) and arm and arm.valid and arm.inserter_filter_mode ~= "blacklist" then
       arm.inserter_filter_mode, arm.use_filters = "blacklist", true
       for k, item in ipairs(prototypes.recipe.accumulator.ingredients) do arm.set_filter(k, item.name) end
     end
