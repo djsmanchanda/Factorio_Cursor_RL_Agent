@@ -78,6 +78,10 @@ Omit `--drain` to retain the original behavior of accepting work up to the deadl
 The default worker leaves 90 seconds between starts,
 requires 7 GiB available and counts all Factorio processes against the lower of seven and at_once. The default game timeout is three hours after admission.
 Older forge.run jobs share the launch lock but have no ticket. Submit all new Starship games through the FIFO for ordering.
+For a queue of short fixtures, `work --refill` allows the next admission check as soon as the **most recently started**
+game finishes successfully. Older completions, crashes and timeouts leave the start gap in effect. The ordering, available
+memory floor, process cap and any deadline guard still apply. Leave this off to keep a strict gap between starts.
+
 After an interrupted worker, inspect any .running tickets and their logs before resubmitting unfinished work under new names.
 
 ### Tracing a belt run
