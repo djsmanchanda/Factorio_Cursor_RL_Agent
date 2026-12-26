@@ -474,3 +474,10 @@ Tried and left out: modules in all six machines (dark 14 to 25% of the time), 88
 
 ## 2026-12-27 00:50 IST — Desktop slot recovery
 [Forge Operations](forge/OPERATIONS.md) allows one throttled slot at 93–96 °C on Starship with verified 100 °C CPU limits. Starts pause at 97 °C and can resume after three healthy readings. CPU and memory holds still apply. The console separates the adaptive target from the worker cap. Starship sensor detection and simulated heat passed, along with 87 offline Forge tests and 939 fast passes, one skip. Freeze the worker at idle and open the updated console to see the cap.
+
+## 2026-12-27 01:25 IST — Fulgora does not run dry, a colony that needs a roboport does not crash the game, Aquilo is discovered
+A colony kept the number of its pad requests in `slots`, where E.cover looks for places for roboports: three campaign replays broke off at 4.26M, 4.33M and 5.20M, one with the merged code. Fixed, older saves
+are put right. The next scrap strip is drawn when fewer than half of the drills still dig, not after the last. Once the engineer has left, the workshop that made the plants makes the lightning rods.
+Campaigns continued from saves at 1.5M against d58fcb45 (rich-1 and playground with the crash fix), electromagnetic packs: rich-4 3,335 against 2,402 at 4.6M, rich-1 3,306 against 2,434 at 4.6M,
+playground 4,294 against 2,684 at 5.4M, where the control stood still from 5.0M over a rod. rich-4 discovered Aquilo at 4,414k, the first campaign to do so; the control had 76% at 4.6M. One pair per map.
+Open: playground's Gleba stopped at 3,634 packs, and rich-1 took until 4,599k for advanced asteroid processing: home's chests held agricultural packs in 41 of 2,672 reports from 3.0M on, though Gleba made 13,624 (cause not looked into). No game from tick zero, nothing beyond the discovery was played. Lifecycle: mod update, standing colonies gain at once.
