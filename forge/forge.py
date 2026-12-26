@@ -100,7 +100,7 @@ def stage(name, mod_dir, save, threads=1, *, replace=True):
     return d
 
 
-def run(name, cfg, mod_dir=ROOT / "forge/mod", save=ROOT / "saves/mod_playground.zip", timeout=3600, threads=1):
+def run(name, cfg, mod_dir=ROOT / "forge/mod", save=ROOT / "saves/mod_playground.zip", timeout=3600, threads=1, *, load_rows=True):
     d = stage(name, mod_dir, world(cfg["map"]) if cfg.get("map") else save, threads)
     t = time.time()
     cmd = [str(LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"),
@@ -117,14 +117,24 @@ def run(name, cfg, mod_dir=ROOT / "forge/mod", save=ROOT / "saves/mod_playground
             code = "timeout"
     log = (d / "stdout.txt").read_text()
     err = log[log.find("non-recoverable") - 60:][:1500] if "non-recoverable" in log else ""
-    return {"name": name, "code": code, "wall": round(time.time() - t, 1), "dir": str(d), "error": err, "rows": rows(d)}
+    result = {"name": name, "code": code, "wall": round(time.time() - t, 1), "dir": str(d), "error": err}
+    if load_rows:
+        result["rows"] = rows(d)
+    return result
+
+
+def iter_rows(d):
+    """Read complete records only. A truncated write must not hide earlier corruption."""
+    path = Path(d) / "script-output/forge.jsonl"
+    if path.exists():
+        with path.open("rb") as log:
+            for line in log:
+                if line.endswith(b"\n"):
+                    yield json.loads(line)
 
 
 def rows(d):
-    p = Path(d) / "script-output/forge.jsonl"
-    # (a game that still runs may be in the middle of the last line)
-    text = p.read_text() if p.exists() else ""
-    return [json.loads(x) for x in text[:text.rfind("\n") + 1].splitlines()]
+    return list(iter_rows(d))
 
 
 def show(r, every=1, quiet=False):
@@ -150,8 +160,9 @@ def milestones(r):
 def sweep(jobs, at_once=None, mode="many", **kw):
     """jobs: {name: cfg}. Runs them in parallel processes, `at_once` or as many as `mode` allows; yields results as they finish."""
     with cf.ThreadPoolExecutor(at_once or workers(mode)) as ex:
-        futs = [ex.submit(run, n, c, **kw) for n, c in jobs.items()]
-        for f in cf.as_completed(futs):
+        pending = {ex.submit(run, n, c, **kw) for n, c in jobs.items()}
+        for f in cf.as_completed(pending):
+            pending.remove(f)
             yield f.result()
 
 
