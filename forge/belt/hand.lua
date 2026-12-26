@@ -243,43 +243,66 @@ local function gear_missing(h)
   end
   return miss, worn, armor
 end
-local function equip_gear(st, h)
-  if h.geared or st.outpost or not (h.c and h.c.valid) then return end
-  local miss, worn, armor = gear_missing(h)
-  if not next(miss) then
-    h.geared = true
-    h.gear_want = nil
-    E.log{event = "gear", armor = "modular-armor", speed = floor((h.c.character_running_speed or STEP) * 1000) / 1000}
-    return
+-- Where each piece goes in the five by five cells of the armor: the exoskeleton in the corner, the batteries beside it, panels on every cell left over.
+-- (`put` without a place takes the first free cells. Nine panels that came before the exoskeleton left no room for it, and it was carried about in the bag for five hundred
+-- thousand ticks.)
+local GEAR_AT = {["exoskeleton-equipment"] = {{0, 0}}, ["battery-equipment"] = {{2, 0}, {3, 0}}, ["solar-panel-equipment"] = {}}
+for y = 0, 4 do for x = 0, 4 do
+  if not (x < 2 and y < 4) and not ((x == 2 or x == 3) and y < 2) then table.insert(GEAR_AT["solar-panel-equipment"], {x, y}) end
+end end
+local GEAR_SIZE = {["exoskeleton-equipment"] = {2, 4}, ["battery-equipment"] = {1, 2}, ["solar-panel-equipment"] = {1, 1}}
+-- One piece into its place. What lies in the way of a bigger one goes back into the bag and finds another cell later.
+local function fit_gear(grid, main, n)
+  for _, at in ipairs(GEAR_AT[n]) do
+    local now = grid.get(at)
+    if not (now and now.name == n) then
+      local w, room = GEAR_SIZE[n], true
+      for dx = 0, w[1] - 1 do for dy = 0, w[2] - 1 do
+        local x = grid.get{at[1] + dx, at[2] + dy}
+        if x and (x.name ~= "solar-panel-equipment" or n == "solar-panel-equipment") then room = false
+        elseif x and main.can_insert{name = x.name, count = 1} then local m = x.name; grid.take{equipment = x}; main.insert{name = m, count = 1}
+        elseif x then room = false end
+      end end
+      if room and grid.put{name = n, position = at} then return true end
+    end
   end
+  return grid.put{name = n} ~= nil
+end
+-- Puts on what the bag holds of the armor and its equipment. What is worn counts, not what was worn once: armor can be lost with its owner.
+local function equip_gear(st, h)
+  if st.outpost or not (h.c and h.c.valid) then return end
+  local miss, worn, armor = gear_missing(h)
   local main = h.c.get_main_inventory()
-  if not worn and main.get_item_count("modular-armor") > 0 then
+  if next(miss) and not worn and main.get_item_count("modular-armor") > 0 then
     local ainv = h.c.get_inventory(defines.inventory.character_armor)
     if ainv and ainv.insert{name = "modular-armor", count = 1} > 0 then
       h.c.remove_item{name = "modular-armor", count = 1}
       miss, worn, armor = gear_missing(h)
     end
   end
-  if worn and armor and armor.grid then
-    local grid = armor.grid
+  if next(miss) and worn and armor.grid then
     for i = 2, #GEAR_SPEC do
       local n = GEAR_SPEC[i][1]
-      local rem = miss[n] or 0
-      while rem > 0 and main.get_item_count(n) > 0 do
-        if grid.put{name = n} then
-          h.c.remove_item{name = n, count = 1}
-          rem = rem - 1
-        else break end
+      for _ = 1, miss[n] or 0 do
+        if main.get_item_count(n) == 0 or not fit_gear(armor.grid, main, n) then break end
+        h.c.remove_item{name = n, count = 1}
       end
     end
     miss = gear_missing(h)
-    if not next(miss) then
-      h.geared = true
-      h.gear_want = nil
-      E.log{event = "gear", armor = "modular-armor", speed = floor((h.c.character_running_speed or STEP) * 1000) / 1000}
-    end
   end
+  local full = not next(miss)
+  if full and not h.geared then
+    h.gear_want = nil
+    E.log{event = "gear", armor = "modular-armor", speed = floor((h.c.character_running_speed or STEP) * 1000) / 1000}
+  end
+  h.geared = full or nil
 end
+-- The same person in another body (`step_out`, expedition.lua): what is worn comes along with all that is in it.
+function H.dress(old, new)
+  local a, b = old.get_inventory(defines.inventory.character_armor), new.get_inventory(defines.inventory.character_armor)
+  if a and b and a[1].valid_for_read then b[1].swap_stack(a[1]) end
+end
+H.equip = equip_gear
 -- Phase-aware smart carry target: what the engineer should keep in pockets (and how much) given current tech & base stage.
 local function carry_cap(st, h, n)
   if SPACE_ITEM[n] then return 0 end
@@ -591,10 +614,10 @@ function H.plan(st)
     end
   end
   for n, q in pairs(raw) do if st.outpost or not SPACE_ITEM[n] then want(n, st.outpost and q or min(q, 200)) end end
-  -- Real crafted mobility gear (modular armor + exoskeleton + batteries + solar): only requested once white science runs and exoskeleton is unlocked
-  -- so gear crafting never competes with the first silo or first space platform.
+  -- Real crafted mobility gear (modular armor + exoskeleton + batteries + solar), as soon as it is known. In the order of what the mall makes it stands behind all that is
+  -- in line to be built, the silo too (control.lua), so it takes parts from none of it.
   h.gear_want = nil
-  if not st.outpost and not h.geared and st.miles and st.miles.space and not K.locked("exoskeleton-equipment") then
+  if not st.outpost and not h.geared and not K.locked("exoskeleton-equipment") then
     local miss = gear_missing(h)
     if not next(miss) then
       h.geared = true
@@ -1622,7 +1645,7 @@ function H.tick(st)
     walk(st, h)
     return
   end
-  if now % 60 == 0 and not h.geared then equip_gear(st, h) end
+  if now % 60 == 0 then equip_gear(st, h) end
   if c.crafting_queue_size == 0 and now >= (h._craft_t or 0) then
     if not craft(st, h) then h._craft_t = now + 10 end
   end
