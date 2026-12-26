@@ -82,8 +82,9 @@ local function start(c, job)
     end
     for _, left in pairs(c.m.set_recipe(job.item)) do back({name = left.name, count = left.count}) end
     for _, ins in pairs(c.ins) do
-      local h = ins.held_stack
-      if h.valid_for_read then back({name = h.name, count = h.count}); h.clear() end
+      -- (an arm that is just being changed for a better one is gone for a moment: a game ended here)
+      local h = ins.valid and ins.held_stack
+      if h and h.valid_for_read then back({name = h.name, count = h.count}); h.clear() end
     end
     c.recipe = job.item
   end
