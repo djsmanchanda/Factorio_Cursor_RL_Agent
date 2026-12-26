@@ -67,8 +67,17 @@ Submissions copy the mod and save immediately. A name already on disk is refused
 A failed or timed-out game keeps its run folder. Check stdout.txt and the last event for the actual outcome, especially for fixture games.
 
 One operator starts one worker per lab from a frozen copy of forge.py and fifo.py. Use a user unit with a deadline long enough for the queue, e.g.
-`systemd-run --user --collect --unit forge-fifo -p RuntimeMaxSec=8h --setenv=FORGE_LAB="$FORGE_LAB" /usr/bin/python3 "$PWD/forge/fifo.py" work`
-with FORGE_LAB set to an absolute path. It keeps accepting jobs until the unit deadline. The default worker leaves 60+ seconds between starts,
+`systemd-run --user --collect --unit forge-fifo -p RuntimeMaxSec=8h --setenv=FORGE_LAB="$FORGE_LAB" /usr/bin/python3 "$PWD/forge/fifo.py" work --drain`
+with FORGE_LAB set to an absolute path. With `--drain`, the worker reads the user service's finite `RuntimeMaxSec` and
+monotonic start time via `busctl` on startup. When the next ticket's full `--seconds`
+allowance plus cleanup (15 seconds per slot and 10 seconds polling margin) no longer fits,
+the worker finishes active games and exits. That ticket and all successors stay queued.
+Start the next bounded worker to continue. Use a realistic timeout per job and a unit
+long enough to fit the largest one. An oversized timeout can leave a tail of idle time.
+A manual stop or a shortened service deadline can still interrupt games.
+Omit `--drain` to retain the original behavior of accepting work up to the deadline.
+
+The default worker leaves 90 seconds between starts,
 requires 7 GiB available and counts all Factorio processes against the lower of seven and at_once. The default game timeout is three hours after admission.
 Older forge.run jobs share the launch lock but have no ticket. Submit all new Starship games through the FIFO for ordering.
 After an interrupted worker, inspect any .running tickets and their logs before resubmitting unfinished work under new names.
