@@ -1335,7 +1335,7 @@ local function refill(st)
   local s, dry, full = E.surface(), defines.entity_status.no_minable_resources, defines.entity_status.waiting_for_space_in_destination
   local lines = {}
   for _, d in ipairs(st.designs) do
-    for key, L in pairs(d.lines) do if L.drawn then lines[#lines + 1] = {key = key, line = L, strip = L.strip} end end
+    for key, L in pairs(d.lines) do if L.drawn then lines[#lines + 1] = {key = key, line = L, strip = L.strip, second = d == st.D2} end end
     for i, b in ipairs(d.steam or {}) do if b.mod == 0 or b.drawn == b.modules then lines[#lines + 1] = {key = "steam", line = b, strip = b.strip, i = i} end end
   end
   table.sort(lines, function(p, q) if p.key ~= q.key then return p.key < q.key end return (p.i or 0) < (q.i or 0) end)
@@ -1346,6 +1346,9 @@ local function refill(st)
     for _, e in pairs(u.ents) do local m = e.e; if m and m.valid and m.type == "furnace" then o[1] = o[1] + 1; if m.status == defines.entity_status.no_ingredients then o[2] = o[2] + 1 end end end
   end end
   local rate = 0.5 * (1 + E.force().mining_drill_productivity_bonus)
+  -- Structures are what rockets wait for, and those are copper: that line of the second factory is dug at once. (Eight drills fed the twenty furnaces behind them. Every rocket waited for its structures
+  -- from 1,030,000 to 1,310,000, with four hundred blue chips lying ready and half of all other furnaces standing full.)
+  local thin = st.hand and st.silo and st.silo.valid and st.crew_up and (st.stock_seen["low-density-structure"] or 0) < 50 and (st.stock_seen["processing-unit"] or 0) > 2 * (st.stock_seen["low-density-structure"] or 0) + 20
   for _, x in ipairs(lines) do
     local L = x.line
     do
@@ -1373,7 +1376,7 @@ local function refill(st)
       L.hungry = o and o[2] >= 3 and o[2] >= o[1] / 3 and idle == 0 and live > 0 and (L.hungry or 0) + 1 or 0
       -- (an electric furnace takes five ore in eight seconds)
       -- (once the engineer has left: until then the freighter needs the belts, drills and hands more. One factory got twenty-four strips before that and landed a hundred thousand ticks later)
-      local more = st.hand and st.hand.away and L.hungry >= 5 and min(16, ceil(o[2] * 0.625 / rate)) or 0
+      local more = st.hand and (st.hand.away or thin and x.second and L.item == "copper-plate") and L.hungry >= 5 and min(16, ceil(o[2] * 0.625 / rate)) or 0
       -- (one strip after the other: the furnaces are hungry until it digs, and one mine was given sixteen drills more every half hour while the first of them still lay in the pockets. If
       -- one cannot be built at all, the next may be tried after a while)
       local short = ripe and L.peak > 0 and (due == 0 or game.tick - (L.dug or 0) > 150000) and (live <= 0.8 * L.peak and idle < 0.3 * live + 1 or more > 0)
