@@ -362,6 +362,8 @@ what only that ground can make; the pad also hands the parts for the next rocket
 | Works | four foundries on lava, coal, calcite and tungsten by belt | eight biochambers along one belt that never stops |
 | Trouble | demolishers: nothing stands on their rounds, belts across them are mended | everything rots, and eggs hatch: what nobody takes is burnt |
 | Packs a second | 0.37 | 0.2 to 0.35 |
+The two short bioflux belts on Gleba end at filtered inserters. If spoilage blocks the pickup tile, the colony plans a second inserter and a steel chest opposite the original arm, where land and space allow. The new arm removes only spoilage.
+
 
 [Fulgora](FULGORA.md) is available as an additional destination. Its scrap belt feeds local rocket parts and electromagnetic science. The return path currently ends at the Nauvis pad.
 

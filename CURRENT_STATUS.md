@@ -402,3 +402,6 @@ Count partial stacks and enable the pad's automatic removal of unrequested items
 
 ## 2026-12-26 08:45 IST — Local campaign integration
 The session branch combines the edge ship, exoskeleton, cargo cache, research, freight reservations, lab outlets, Fulgora refills, pad storage, FIFO and profiler. The optional courier, scarce-pack and liner experiments remain separate. Lua syntax, 49 non-game Forge tests, fast gate (939 passed, one skipped) and rich plan check passed. The integrated kit reload restored mining and reached 606 electromagnetic packs by 7,550,400. The nine-bay edge fixture won on three more maps, six overall. A campaign victory from scratch remains open. Start a fresh scratch itinerary with all four planets and edge enabled for the complete set.
+
+## 2026-12-26 09:04 IST — Keep spoiled bioflux off Gleba’s ingredient feeds
+Four spoiled items blocked the science inserter while both egg chambers ran. The new filtered outlet was ordered at 9,252,000 and built by 9,325,200. From the 9.25M rich checkpoint to 10.3M, agricultural production increased by 5,383 packs vs zero for control. Aquilo research reached 51.84% vs 16.791%. All 49 non-game Forge tests, the rich plan check and the fast gate passed. Update the mod on existing colonies. Construction needs two free tiles and the chest has finite capacity.
