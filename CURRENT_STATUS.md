@@ -408,3 +408,6 @@ Four spoiled items blocked the science inserter while both egg chambers ran. The
 
 ## 2026-12-26 09:13 IST — Collect a partial shipment when no replacement seam is available
 A depleted colony uses the first-load minimum of 200 packs. From the 10.3M rich checkpoint lastload26-rich collected the remaining 231 electromagnetic packs at 10,357,860, bringing Aquilo research to 60.156% vs 51.84% in push26-rich. The local landmass had 62,626 scrap left in the survey. No campaign win. All 49 non-game Forge tests and the fast gate passed. Update the mod on existing colonies.
+
+## 2026-12-26 17:10 IST — Gleba starts on four wild eggs and its own
+The engineer robs only nests with turret ground, guarded ones last, and the first egg chamber supplies the eggs for the other five. In rich305 replays to 2.3M, packs went from none to 555 (from the 1.5M save, no death) and 456 (from 1.8M, two deaths against nine). Four short Gleba maps passed: two clearly faster, two level. Fast gate and planet tests passed. Tick-zero games are still running. A yumako shortage that can starve a working colony is not solved. New colonies get the whole fix; existing ones need the mod update and keep their old build order.
