@@ -21,6 +21,9 @@ F.MADE = {
   recycler = {[PU] = 6, [STEEL] = 20, ["iron-gear-wheel"] = 40, concrete = 20},
   ["rocket-silo"] = {pipe = 100, ["electric-engine-unit"] = 200}
 }
+-- Drains past the accumulators, which take whatever is left over there. (With one, all the iron and batteries nobody wants went through a single recycler: drills waited for room on the
+-- belt for 85 of 100 ticks. Three make 156 to 168 packs in a hundred thousand ticks instead of 83 to 95, two make 132 to 135.)
+F.TAIL = 3
 local function key(x, y) return x * 4096 + y end
 local function dist(a, b) return (a.x - b.x)^2 + (a.y - b.y)^2 end
 local function heading(d) return d / 4 + 1 end
@@ -28,6 +31,7 @@ local function heading(d) return d / 4 + 1 end
 -- A single belt passes all the consumers. Nothing is sorted into a branch that has to keep moving.
 -- The second row eats the gears, cables and surplus circuits and side-loads the other lane.
 function F.line(G, n, sinks)
+  sinks = sinks + F.TAIL - 1
   local all, groups, fluids = {}, {}, {}
   local function put(kind, name, x, y, d, w, h, opt)
     local e = G:ent(name, x, y, d, w, h, opt)
@@ -124,7 +128,7 @@ function F.line(G, n, sinks)
 
   -- Independent drains. Each recycler discharges into its own input store. The input arm stops
   -- accepting overflow well before any stack fills. Its two return arms never stop.
-  local last = cells + 2
+  local last = cells + 2 + 4 * (F.TAIL - 1)
   for i = 1, sinks do
     local x = last - 4 * (i - 1)
     arm(x, 1, N, nil, "drain").role = "in"..i
@@ -345,7 +349,7 @@ local function draw(col, site, n, sinks)
   local G, s = site.G, E.surface()
   local all, groups, fluids, width = F.line(G, n, sinks)
   local cx, cy = G:at(width / 2, 0)
-  col.hub, col.vault, col.sinks = {x = cx, y = cy}, site.vault, sinks
+  col.hub, col.vault, col.sinks, col.tail = {x = cx, y = cy}, site.vault, sinks + F.TAIL - 1, F.TAIL
   -- Ancient attractors aren't simple rocks and protect the initial drop before the first craft.
   local ancient = s.find_entities_filtered{name = "fulgoran-ruin-attractor", position = col.hub, radius = 110}
 
@@ -502,7 +506,7 @@ function F.tend(col)
     local arm, box = col.role["in"..i], col.role["hamper"..i]
     -- The accumulators stand last on the belt. Overflow arms above them (all but the first) leave what those need: they took the batteries and the iron, science waited for
     -- accumulators, and three ore in five went into the recyclers meanwhile. (Set here, not in the drawing, so that a colony that stands already gets it too.)
-    if i > 1 and arm and arm.valid and arm.inserter_filter_mode ~= "blacklist" then
+    if i > (col.tail or 1) and arm and arm.valid and arm.inserter_filter_mode ~= "blacklist" then
       arm.inserter_filter_mode, arm.use_filters = "blacklist", true
       for k, item in ipairs(prototypes.recipe.accumulator.ingredients) do arm.set_filter(k, item.name) end
     end

@@ -66,7 +66,7 @@ local function check(rot, count)
       assert(p == e, "recycler does not return to its own input")
     end
   end
-  assert(n == 3 and #groups.scrap == count and #groups.plants == 4)
+  assert(n == 3 + F.TAIL - 1 and #groups.scrap == count and #groups.plants == 4)
   for fluid, mouths in pairs(fluids) do for _, p in ipairs(mouths) do
     assert(not occ[key(p[1], p[2])], fluid)
     local d = vectors[(p[3] - 1) * 4]
