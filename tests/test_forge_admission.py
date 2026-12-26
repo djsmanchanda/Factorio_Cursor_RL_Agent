@@ -1,10 +1,7 @@
 # Path: tests/test_forge_admission.py | Purpose: Protect RAM reservations and cooperation between direct and queued games.
-import fcntl
 import importlib.util
-import json
 from pathlib import Path
 import sys
-from types import SimpleNamespace
 
 import pytest
 
@@ -46,45 +43,10 @@ def test_reserve_growth_without_double_charging_resident_pages(runner, tmp_path,
     assert runner.capacity() is None
 
 
-def test_direct_launch_yields_gate_to_fifo_and_honors_live_limits(runner, tmp_path, monkeypatch):
-    queue = load("fifo")
-    jobs = tmp_path / "fifo"
-    ticket = jobs / "01.waiting"
-    ticket.write_text('{"name":"a"}')
-    now = 10
-    games = 2
-    free = 7
-    monkeypatch.setattr(runner, "game_load", lambda _: (games, 1, 0))
-    monkeypatch.setattr(runner, "available", lambda: free)
-    monkeypatch.setattr(queue.subprocess, "run", lambda *args, **kw: None)
-    monkeypatch.setattr(queue, "start", lambda d, job: object())
-
-    def wait(seconds):
-        nonlocal now, games, free
-        assert now < 24
-        # A direct caller must release the gate while sleeping. First the cap,
-        # then RAM, then the queued game's startup gap prevent a direct launch.
-        with (tmp_path / ".gate").open("a") as gate:
-            fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if now == 10:
-            assert queue.admit(ticket, 2, 8) is None
-            games = 1
-        elif now == 12:
-            assert queue.admit(ticket, 2, 8) is None
-            free = 9
-        elif now == 14:
-            assert queue.admit(ticket, 2, 8)
-        now += seconds
-
-    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: now, sleep=wait))
-    with (jobs / ".worker").open("w") as worker:
-        fcntl.flock(worker, fcntl.LOCK_EX)
-        json.dump(dict(limit=2, memory=8, gap=6), worker)
-        worker.flush()
-        with runner.turn():
-            assert now == 20
-        assert runner.cooling_down("fifo")
-    assert runner.fifo_policy() is None  # a stopped worker's policy is stale
+def test_no_direct_launch_when_manager_is_absent(runner, tmp_path):
+    with pytest.raises(RuntimeError, match="worker"):
+        runner.run("bare", {})
+    assert not (tmp_path / "runs").exists()
 
 
 def test_direct_job_cannot_replace_a_frozen_ticket(runner, tmp_path):

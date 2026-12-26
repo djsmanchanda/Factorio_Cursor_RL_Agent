@@ -432,3 +432,6 @@ The engineer robs only nests with turret ground, guarded ones last, and the firs
 
 ## 2026-12-26 17:52 IST — Forge compute audit
 The [capacity audit](forge/COMPUTE.md) records per-game growth, FIFO delays and shared launch checks. A disposable parallel opening pair peaked at 4.03 vs 1.95 GiB with shared survey rows. Combined offline checks passed 64 Forge tests and 939 fast tests with one fast skip. Freeze the new runner and worker together for future work. The terrain change requires the new belt mod in disposable games. No active campaign was changed.
+
+## 2026-12-26 19:14 IST — Forge Operations
+[Forge Operations](forge/OPERATIONS.md) routes runs through one bounded worker with adaptive or exclusive scheduling and frozen source identity. The PR base passed 81 offline Forge tests and 939 fast tests with one skip. On the local redesign build, four 360k-tick games had identical event logs and the save/reload check passed. Drain existing launchers before starting the new worker on each host. No campaign or installed mod changed.

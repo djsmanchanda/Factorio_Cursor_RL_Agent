@@ -19,7 +19,7 @@ def test_frozen_fifo(tmp_path):
 
     def add(name):
         return subprocess.run([sys.executable, str(ROOT / "forge/fifo.py"), "add", name, "100",
-                               "--mod", str(mod), "--resume", str(save)],
+                               "--mod", str(mod), "--resume", str(save), "--owner", "test-agent"],
                               env={**os.environ, "FORGE_LAB": str(tmp_path)}, capture_output=True)
 
     add("z").check_returncode()

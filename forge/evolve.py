@@ -118,12 +118,12 @@ def survivors(pop, size, niche=5):
     return out
 
 
-def evaluate(name, g, ticks, mod_dir):
-    r = forge.run(name, decode(g, ticks), mod_dir=mod_dir, timeout=1200)
+def evaluate(name, g, ticks, mod_dir, origin):
+    r = forge.run(name, decode(g, ticks), mod_dir=mod_dir, timeout=1200, origin=origin)
     c = cost(r, ticks)
     reps = [x for x in r["rows"] if x["event"] == "report"]
     out = {"cost": c, "g": g, "wall": r["wall"], "miles": forge.milestones(r), "res": reps[-1]["research"] if reps else None, "err": r["error"][:300]}
-    shutil.rmtree(r["dir"], ignore_errors=True)
+    out["run"] = r["name"]
     return out
 
 
@@ -134,10 +134,10 @@ def main():
     ap.add_argument("--phases", help="JSON list of [px, py] to start fresh genomes from"); ap.add_argument("--seed", type=int, default=1); ap.add_argument("--resume", nargs="*", default=[]); ap.add_argument("--heat", type=float, default=1.0)
     a = ap.parse_args()
     rng = random.Random(a.seed)
-    root = forge.LAB / "evolve" / a.run
-    root.mkdir(parents=True, exist_ok=True)
+    root = forge.LAB / "evolve" / forge.validate_name(a.run)
+    root.mkdir(parents=True)
     mod = root / "mod"
-    if mod.exists(): shutil.rmtree(mod)
+    origin = forge.provenance(forge.ROOT / "forge/mod")
     shutil.copytree(forge.ROOT / "forge/mod", mod)   # freeze the code under test
     log = open(root / "archive.jsonl", "a")
     pop, start, n, best = [], time.monotonic(), 0, 9e9
@@ -164,14 +164,14 @@ def main():
                 g = cross(pick(), pick(), rng) if rng.random() < 0.3 else pick()
                 g = mutate(g, rng, a.heat)
             n += 1
-            live[ex.submit(evaluate, f"ev-{a.run}-{n}", g, a.ticks, mod)] = n
+            live[ex.submit(evaluate, f"ev-{a.run}-{n}", g, a.ticks, mod, origin)] = n
         for _ in range(a.workers): spawn()
         while live:
             done, _ = cf.wait(live, return_when=cf.FIRST_COMPLETED)
             for f in done:
                 live.pop(f)
                 try: x = f.result()
-                except Exception as err: print('worker failed:', err, flush=True); spawn(); continue
+                except Exception as err: raise RuntimeError("evaluation worker failed") from err
                 log.write(json.dumps(x) + "\n"); log.flush()
                 pop = survivors(pop + [x], a.pop)
                 if x["cost"] < best:
