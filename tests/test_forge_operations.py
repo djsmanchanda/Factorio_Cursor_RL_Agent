@@ -40,6 +40,50 @@ def test_starship_pressure_limits_existing_load_and_recovers(ops, monkeypatch):
     assert b.decide(44, {}, True, "single", 4, dict(h, memory_psi=4))[0] == 0
 
 
+def test_desktop_reopens_only_one_throttled_slot_after_heat(ops, monkeypatch):
+    m = ops.manager
+    m.worker.update(desktop=True, unit="test.service")
+    m.control = ops.fifo.balance.Balance(True)
+    quotas = []
+    monkeypatch.setattr(ops.fifo, "apply_quota", lambda unit, cores: quotas.append(cores))
+    h = ops.fifo.balance.sample(20)
+    monkeypatch.setattr(ops.fifo.balance, "sample", lambda free: h)
+    ops.add("first")
+    ops.add("second")
+    for now, temp in enumerate([85, 79, 78, 81, 78, 79, 77, 76]):
+        ops.clock.now = now * 2
+        h["temperature"] = temp
+        m.step()
+        assert len(ops.calls) == int(now >= 6)
+        assert quotas[-1] == 0.65
+    ops.clock.now = 32
+    m.step()
+    assert quotas[-1] > 1
+
+
+def test_desktop_thermal_recovery_respects_other_blocks(ops):
+    b = ops.fifo.balance.Balance(True)
+    h = ops.fifo.balance.sample(20)
+
+    def slots(now, limit=7, **changes):
+        return b.decide(now, {}, True, "many", limit, dict(h, **changes))[0]
+
+    assert slots(0, temperature=81) == 1 and b.pressured
+    assert b.decide(2, {"a": 100}, True, "many", 7, dict(h, temperature=81))[0] == 1 and b.pressured
+    assert slots(4, temperature=81) == 0
+    assert slots(6, memory_psi=3) == 0
+    assert slots(8, temperature=85) == 0
+    for now in range(10, 36, 2):
+        assert slots(now) == 0
+    assert slots(36, cpu_psi=10) == 0
+    assert slots(38, temperature=84) == 0
+    for now in (40, 42, 44):
+        assert slots(now, cpu_psi=None) == 0
+    assert slots(46) == 0 and slots(48) == 0
+    assert slots(50, limit=0) == 0
+    assert slots(52) == 1 and b.pressured
+
+
 def test_single_ticket_waits_for_exclusivity_then_releases_queue(ops):
     m = ops.manager
     m.control.target = 3
@@ -205,6 +249,7 @@ def test_history_keeps_owner_and_revision_and_rejects_wrong_receipt(ops, monkeyp
     console = load("ops")
     data = ops.fifo.snapshot(ops.jobs, history=True, search="t3:test")
     lines = console.render(data, True, console.timeline(ops.jobs, 5), 0, 24)
+    assert "1 target / 4 worker cap" in lines[0]
     assert any("topic" in line and "a"*40 in line for line in lines)
     assert any("t3:test" in line for line in lines)
     assert not ops.fifo.snapshot(ops.jobs, history=True, search="other")["jobs"]

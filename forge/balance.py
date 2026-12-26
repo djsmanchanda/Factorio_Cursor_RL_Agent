@@ -45,7 +45,8 @@ class Balance:
         self.snapshot = None
         self.until = self.grow_after = 0
         self.trial_members = set()
-        self.warn = 0
+        self.warn = self.cool = 0
+        self.resource_until = 0
         self.total = None
         self.rates = {}
         self.pressured = False
@@ -71,28 +72,42 @@ class Balance:
         complete = self.observe(now, ticks)
         active = len(ticks)
         cpu, mem, temp = (health[k] for k in ("cpu_psi", "memory_psi", "temperature"))
-        if self.desktop and None in (cpu, mem, temp):
+        sensors = None not in (cpu, mem, temp)
+        if self.desktop and not sensors:
             limit = min(1, limit)
         ceiling = min(limit, 1 if mode == "single" else max(1, len(os.sched_getaffinity(0)) - 2))
         if self.target > ceiling:
             self.target, self.baseline = ceiling, None
         hot = 80 if self.desktop else 89
-        hard = health["available_gib"] < (6 if self.desktop else 3) or (mem or 0) >= 2 or (temp or 0) >= hot + 4
-        warning = (cpu or 0) >= (8 if self.desktop else 25) or (temp or 0) >= hot or (mem or 0) >= 0.5
+        low_ram = health["available_gib"] < (6 if self.desktop else 3)
+        busy = (cpu or 0) >= (8 if self.desktop else 25) or (mem or 0) >= 0.5
+        hard = low_ram or (mem or 0) >= 2 or (temp or 0) >= hot + 4
+        warning = busy or (temp or 0) >= hot
+        self.cool = self.cool + 1 if sensors and not (warning or low_ram) else 0
         self.warn = self.warn + 1 if warning else 0
-        self.pressured = hard or self.warn >= 3 or now < self.until
+        self.pressured = hard or self.warn >= 3 or now < self.until or (self.desktop and warning and self.pressured)
         if hard or self.warn >= 3:
             if active <= self.target and now >= self.until:
                 self.target = max(1, self.target - 1)
             self.baseline = None
             self.until = now + self.window
-            return 0, "host pressure"
+            if busy or low_ram:
+                self.resource_until = self.until
+                return 0, "host pressure"
+            return 0, "thermal pause"
         if not ceiling:
             return 0, "paused"
         self.target = max(1, self.target)
         if active > self.target:
             return self.target, "draining"
         if warning or now < self.until:
+            # Desktop boost spikes can repeat faster than the recovery window.
+            # Keep the quota and block expansion, but let one game make progress.
+            if self.desktop and not active and sensors and not busy and now >= self.resource_until:
+                if now >= self.until or self.cool >= 3:
+                    self.pressured = self.pressured or waiting
+                    return 1, "thermal limit, one slot"
+                return 0, "thermal cooldown"
             return min(active, self.target), "settling"
         if mode == "single":
             self.baseline = None

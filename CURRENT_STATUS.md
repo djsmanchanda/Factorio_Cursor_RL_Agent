@@ -438,3 +438,6 @@ The [capacity audit](forge/COMPUTE.md) records per-game growth, FIFO delays and 
 
 ## 2026-12-26 22:06 IST — Host-specific long-game reservations
 [Forge Operations](forge/COMPUTE.md#what-the-launch-check-does) now budgets at least 4 GiB per long game on Miniship and 6 GiB on Starship. Host reserves stay at 3 and 6 GiB. Both admission boundaries, short backfills and larger operator overrides passed. Drain games and freeze a new worker to activate the policy.
+
+## 2026-12-27 00:47 IST — Desktop slot recovery
+[Forge Operations](forge/OPERATIONS.md) allows one CPU-limited desktop start after three cool readings during thermal recovery. CPU and memory holds still apply. The console separates the adaptive target from the worker cap. Verified with 85 offline Forge tests and 939 fast passes, one skip. Freeze the worker at idle and open the updated console to see the cap.
