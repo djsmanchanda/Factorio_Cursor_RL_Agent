@@ -289,6 +289,7 @@ local function requests(col, have)
   if not next(stay) then for n, q in pairs(P.STOCK or {}) do soon[n] = col.cfg.export_kit and q or ceil(q / 2) end end
   local function lacks(want, stay)
     for n, q in pairs(P.SPARE) do want[n] = (want[n] or 0) + q end
+    if P.reserve then for n, q in pairs(P.reserve(col)) do want[n] = (want[n] or 0) + q end end
     for n in pairs(stay) do want[n] = want[n] or 0 end
     local names, ask, miss = {}, {}, {}
     for n in pairs(want) do names[#names + 1] = n end

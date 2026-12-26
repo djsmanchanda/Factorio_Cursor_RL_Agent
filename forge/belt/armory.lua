@@ -1,0 +1,134 @@
+-- Path: forge/belt/armory.lua | Purpose: Supply a finite run of quantum processors and railguns on Aquilo.
+local E = require("engine")
+local M = {EMP = "electromagnetic-plant", CHIP = "quantum-processor", GUN = "railgun-turret", COUNT = 4}
+local CRYO, PLATE, COLD = "cryogenic-plant", "lithium-plate", "fluoroketone-cold"
+local ceil, min, max = math.ceil, math.min, math.max
+local function live(x) return x and x.valid end
+local function count(x, n) return live(x) and x.get_item_count(n) or 0 end
+
+-- Reserve and pave both footprints with the works. Neither machine belongs
+-- in the landing manifest or the engineer's unfinished work before it exists.
+function M.reserve(col)
+  local keep = {}
+  for _, id in ipairs(col.queue) do
+    local u = col.units[id]
+    if u.kind == "armory" then col.armory.waiting[u.ents[1].n] = id
+    else keep[#keep + 1] = id end
+  end
+  col.queue = keep
+end
+
+-- One rocket per tonne. Count the parts of the next rocket separately
+-- from the rocket already standing, and only goods the silo can reach.
+local function launch(col, net)
+  local silo, gap = col.silo, {}
+  if not (net and live(silo) and silo.use_transitional_requests) then return false, gap end
+  local ready = silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready
+  local unpaid = max(0, M.COUNT * 50 - silo.rocket_parts - (ready and 50 or 0))
+  local inside = silo.get_inventory(defines.inventory.crafter_input)
+  for _, g in ipairs(prototypes.recipe["rocket-part"].ingredients) do
+    local q = unpaid * g.amount - inside.get_item_count(g.name) - net.get_item_count(g.name) - count(col.role.launchFeed, g.name)
+    if q > 0 then gap[g.name] = q end
+  end
+  return ready and not next(gap), gap
+end
+
+-- The requester and machine contain stock not available to the rest of
+-- the network. Reserve only the remaining batches, including the last one.
+local function feed(col, recipe, box, crafts, imports, batch)
+  local m, req = col.role[recipe], col.role[box]
+  local on = live(m) and m.get_recipe() and live(req)
+  local left = max(0, crafts - (on and m.crafting_progress > 0 and 1 or 0))
+  local point = on and req.get_requester_point()
+  if point then point.trash_not_requested = true end
+  local section = point and (point.sections[1] or point.add_section())
+  local slot = 0
+  for _, g in ipairs(prototypes.recipe[recipe].ingredients) do
+    if g.type == "item" then
+      local n = g.name
+      local need = left * g.amount - count(m, n)
+      if imports and n ~= PLATE and n ~= M.CHIP then
+        imports[n] = (imports[n] or 0) + max(0, need - count(req, n))
+      end
+      slot = slot + 1
+      if section then
+        if need > 0 then
+          section.set_slot(slot, {value = {type = "item", name = n, quality = "normal"}, min = min(need, batch * g.amount)})
+        elseif slot <= section.filters_count then section.clear_slot(slot) end
+      end
+    end
+  end
+end
+
+local function diagnostic(m)
+  if not live(m) then return end
+  local state = {cold = m.get_fluid_count(COLD), status = m.status, inputs = {}}
+  for _, i in pairs(m.get_inventory(defines.inventory.crafter_input).get_contents()) do state.inputs[i.name] = i.count end
+  return state
+end
+
+function M.tend(col)
+  local a, r = col.armory, col.role
+  local shop, chip, gun = r[CRYO], r[M.CHIP], r[M.GUN]
+  local net = live(col.silo) and col.silo.surface.find_logistic_network_by_position(col.silo.position, "player")
+  local base = live(r["cryogenic-science-pack"]) and live(shop) and shop.products_finished >= 3 and net
+  local research = E.force().recipes
+  -- The original three machines always get first call on the landing kit.
+  local extra = base and research[M.CHIP].enabled
+  local imports = {}
+  if live(shop) then feed(col, CRYO, "workshop", (extra and 4 or 3) - shop.products_finished, extra and imports, 1) end
+  if not base then
+    a.ready, a.home, a.imports, a.launch = false, nil, nil, nil
+    return
+  end
+  for name, id in pairs(a.waiting) do
+    if net.get_item_count(name) > 0 then
+      col.queue[#col.queue + 1] = id
+      a.waiting[name] = nil
+    end
+  end
+  if a.waiting[M.EMP] then imports[M.EMP] = 1 end
+
+  -- Production statistics include the EM plant's 50% bonus, even after
+  -- processors have been carried away or consumed by the gun plant.
+  local stats = E.force().get_item_production_statistics(col.silo.surface)
+  local made = stats.get_input_count(M.CHIP)
+  local guns = stats.get_input_count(M.GUN)
+  local target = 0
+  for _, g in ipairs(prototypes.recipe[M.GUN].ingredients) do
+    if g.name == M.CHIP then target = g.amount * M.COUNT end
+  end
+  feed(col, M.CHIP, "chipFeed", ceil((target - made) / 1.5), imports, 8)
+  feed(col, M.GUN, "gunFeed", M.COUNT - guns, imports, 1)
+  -- Only commit home supplies once the imported plant has been installed.
+  -- Keep the other planets' deficits advisory, separate from col.want.
+  a.home = {}
+  if extra and live(chip) then
+    for _, n in ipairs{"refined-concrete", "processing-unit"} do
+      if (imports[n] or 0) > 0 then a.home[n] = min(40, imports[n]) end
+    end
+  end
+  for n, q in pairs(imports) do
+    local gap = q - net.get_item_count(n)
+    imports[n] = gap > 0 and gap or nil
+  end
+  local rockets, parts = launch(col, net)
+  local available = net.get_item_count(M.GUN)
+  local step
+  if not research[M.CHIP].enabled then step = "quantum research"
+  elseif not live(chip) then step = "electromagnetic plant"
+  elseif made < target then step = "processors"
+  elseif not research[M.GUN].enabled then step = "railgun research"
+  elseif not live(gun) then step = "fourth cryogenic plant"
+  elseif available < M.COUNT then step = "turrets"
+  elseif not rockets then step = "launch supplies"
+  else step = "ready" end
+  a.imports, a.launch, a.ready = imports, parts, step == "ready"
+  if a.step ~= step or game.tick >= (a.report or 0) then
+    E.log{event = "armory", step = step, processors = made, guns = guns, available = available,
+      imports = imports, home = a.home, launch = parts, chip = diagnostic(chip), gun = diagnostic(gun)}
+    a.report, a.step = game.tick + 18000, step
+  end
+end
+
+return M

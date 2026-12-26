@@ -294,6 +294,9 @@ function step.arm(st, X, o)
     return "fly"
   end
   local miss = S.missing(s.p)
+  -- Aquilo can only replace the railguns. Damage elsewhere is reported by
+  -- readiness and cannot be repaired by ordering Nauvis parts here.
+  if st.cfg.aquilo_armory then miss = {[M.GUN] = miss[M.GUN]} end
   if next(miss) then order(st, X, o, miss, "aquilo") end
 end
 function step.fly(st, X, o)
@@ -314,7 +317,13 @@ end
 function M.tick(st, X)
   if not st.cfg.edge or not st.ship or not st.ship.polar or not E.force().technologies[M.TECH].researched then return false end
   if not st.edge then
-    for _, t in ipairs(st.trips or {}) do if t.step ~= "run" then return false end end
+    local supplied = not st.cfg.aquilo_armory
+    for _, t in ipairs(st.trips or {}) do
+      if t.step ~= "run" then return false end
+      if t.world == "aquilo" and t.col and t.col.armory then supplied = t.col.armory.ready end
+    end
+    -- Keep the supply ship working until the real colony can arm it.
+    if not supplied then return false end
     if not X.where(st) or st.ship.to then return false end
     st.edge = {step = "kit"}
   end
