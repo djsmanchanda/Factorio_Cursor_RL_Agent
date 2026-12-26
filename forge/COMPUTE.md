@@ -5,7 +5,7 @@
 
 1. Keep one update thread per Forge game. The [24 December measurements](../docs/overhaul/evidence/forge_threads_20261224.json) at tick 660,000 showed 2,457 ticks/s on one update thread and 2,004 on sixteen.
 2. Use one lab and one FIFO worker per host. Use the same absolute `FORGE_LAB` in every worktree. Start the [frozen operations worker](OPERATIONS.md) before using blocking clients. Queue short fixtures separately in time from long multi-planet games so the reservation can match the workload.
-3. Put a positive number of GiB per game in the lab's optional `game_gib` file. Size long runs from late-game measurements. The default 2.5 is the historic starting estimate. A 7 GiB reservation covers the larger of the two sampled games below by only a small margin. Use representative full runs before raising concurrency. `at_once` and the FIFO's `--limit` remain upper bounds.
+3. Put a positive number of GiB per game in the lab's optional `game_gib` file. The short-game default is 2.5 GiB. For older or unusually large builds, increase the allowance based on measured late-game peaks. `at_once` and the FIFO's `--limit` remain upper bounds.
 4. Compare completed games per hour and aggregate ticks/s at matched horizons. Track the service's memory and swap peaks, temperatures, failures and jobs still waiting. Increase by one slot at a time only while useful throughput improves and memory headroom holds.
 
 ### What the launch check does
@@ -22,8 +22,11 @@ The second already exceeds its allowance. This is an admission estimate, never a
 
 The worker counts all Factorio processes against the lower of its configured limit and
 `at_once`. A replay or a request for at least one million ticks raises the per-game floor
-to 7 GiB for the whole admission calculation while it is active or about to start.
-This conservative estimate can leave some capacity unused. A higher `game_gib` still applies.
+to **4 GiB on Miniship** or **6 GiB on Starship and other desktop hosts** for
+the whole admission calculation while it is active or about to start. A higher
+`game_gib` still applies. These estimates can be exceeded. Some older builds
+used over 6 GiB per game. Check `long_game_gib` in `fifo.py status --json`
+to verify which minimum the frozen worker uses.
 The worker checks these limits before admission and keeps reaping children while blocked.
 Use one lab and drain older launchers before switching. The worker cannot reclaim memory
 already allocated by a game or guarantee headroom after an unexpected increase.
