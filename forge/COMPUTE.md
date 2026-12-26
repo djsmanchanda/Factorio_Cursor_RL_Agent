@@ -43,6 +43,66 @@ of the window. Memory pressure was visible. No kernel OOM kill was established.
 - By 17:34 there were 66 FIFO starts, 59 done, five failed and two active. Of 62 logged finishes, 25 successes and three failures took less than the 150-second gap. The successful games left 2,426 seconds of unused gaps, an upper bound on removable waiting time. Twelve withdrawals and three holds were outside the 66 starts.
 - Among 22 successful scratch games reaching at least a million ticks the median was 1,379 ticks/s, ranging from 834 to 2,089. The maps and competing workloads differed. Compare failures separately before using throughput for a capacity decision.
 
+### Late replay capacity on 26 December 2026
+
+The Miniship test used Factorio 2.1.28 and frozen belt builds from the local
+Forge integration at `3c74f00c`. The control already shared unchanged rows.
+The candidate changed the survey and pump search. Each game used one update
+thread, glibc huge pages and the normal 3 GiB host reserve. Competing workloads
+changed during the test. Peak RSS is the highest sampled Linux `VmHWM` in MiB,
+read about once a second through the last live sample. Measurements include
+shared pages and can miss a final spike.
+
+Each run started on a disposable `forge-2100.zip` checkpoint from the
+`speed26-base-cargo` series with a relative tick horizon. Use matching input
+hashes, `start=scratch`, `report_every=600` and `stop_at=none` through the
+managed save test client. These checkpoints cross the first Fulgora build.
+The short window omits memory accumulated before the save.
+
+| Map and window | Original | Compact ore and pump search | With bulk water scan | Total saved |
+|---|---:|---:|---:|---:|
+| rich-4, 2,100,000–2,160,000 | 1,075.0 | 892.2 | 775.3 | 27.9% |
+| Playground, 2,100,000–2,172,000 | 1,273.0 | 1,098.1 | 946.6 | 25.6% |
+
+Each memory measurement is from one run. Complete event logs matched byte for byte within
+each row. A separate engine check compared every water coordinate in order
+against the original query on Gleba (305,526 tiles) and Fulgora (403,045).
+The placement search depends on this ordering. Repeat that check if the
+engine's tile enumeration changes.
+
+The save SHA-256 prefixes were `840f640f55f3` (rich-4) and `f8340622c4db`
+(Playground). The original and final mod digests were `c3c8ecc94d5f` and
+`46641e19bbca`. The same pair from tick zero on rich-4 with `dump=2` produced
+identical plans, step bills and event logs through tick 18,000. The plan
+checker passed. Opening peaks were 681.3 and 656.8 MiB.
+
+#### Parallel replay trial
+
+Forge Operations ran three original and four optimized Playground jobs
+through tick 2,214,000, each starting from the same 2,100,000 checkpoint.
+Both batches used the same private 1.5 GiB per-game allowance calibrated
+for this short replay, a 5.5 GiB admission floor, four seconds between
+eligible starts and a host process ceiling of nine. The worker could add
+one slot after a stable throughput measurement. Overlap comes from worker
+start and finish timestamps. Aggregate ticks/s includes startup and drain.
+
+| Build | Completed | Median peak MiB | Lowest available GiB | Seconds at three games | Batch ticks/s |
+|---|---:|---:|---:|---:|---:|
+| Original | 3/3 | 1,289.6 | 5.86 | 38.19 | 1,561 |
+| Optimized | 4/4 | 956.8 | 6.15 | 96.50 | 1,829 |
+
+All seven event files matched (SHA-256 prefix `b93ae4f01635`). No game had
+swap in the samples. Both batches peaked at three concurrent replays.
+The fourth ticket started after the first finished. Different batch sizes,
+host load and startup times prevent attributing the TPS difference to the
+mod. Median peak RSS fell 25.8%.
+
+For a memory-only estimate, the largest observed peaks plus 20% give about
+1.51 and 1.13 GiB per replay. A 5 GiB game budget would fit three and four
+respectively. That fourth simultaneous replay remains unverified. Keep the
+7 GiB long-game allowance until matched multi-planet runs from tick zero
+measure the high-water mark through the later planets.
+
 ### Experiments on the shared base
 
 In one paired opening test, rich-1 and plain-1716983420 ran concurrently for 18,000 ticks each
