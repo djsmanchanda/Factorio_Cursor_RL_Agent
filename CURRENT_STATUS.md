@@ -436,3 +436,9 @@ From the same saves at 500,000 the wait rule brings the first Vulcanus landing 3
 
 ## 2026-12-26 17:52 IST — First hours merged into the shared Forge base
 Merged the eleven commits through `8be13d35` onto `dff5b2b9`. The engineer keeps the safe turret approach and forgets rejected nests without losing unrelated dig targets. The regression failed before the cache fix and passed afterward. All 56 offline Forge checks and 939 fast tests passed with one legacy skip. Fresh playground, rich-4 and plain drawings passed the plan checker. Use new worlds for the opening changes. Landing time and campaign progress still need full games.
+
+## 2026-12-26 17:52 IST — Forge compute audit
+The [capacity audit](forge/COMPUTE.md) records per-game growth, FIFO delays and shared launch checks. A disposable parallel opening pair peaked at 4.03 vs 1.95 GiB with shared survey rows. Combined offline checks passed 64 Forge tests and 939 fast tests with one fast skip. Freeze the new runner and worker together for future work. The terrain change requires the new belt mod in disposable games. No active campaign was changed.
+
+## 2026-12-26 18:01 IST — Forge compute changes integrated with the redesign
+Combined the six compute PRs at `6a88cb3d` with `9022c57b`. All 68 offline Forge tests passed, with 939 fast passes including the checkout-only case check and one legacy skip. The five-map redesign round remains frozen at `9022c57b`. Use the new belt mod, cohort runner and FIFO worker together for future runs. Keep existing limits until late-game memory is measured. Deadline draining and early refill are opt-in.

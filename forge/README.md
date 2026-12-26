@@ -26,6 +26,7 @@ python3 forge/events.py demo milestone,step --last 10      # a few rows of it, c
 `FORGE_LAB` (default `data/forge-lab` in the main checkout) holds the private engine copy under `runtime/`, one
 directory per run and the evolution archives. `--cfg '{"px":18,"py":18}'` overrides any value in
 [config.lua](mod/config.lua).
+If several arms request the same new seed, one creates it under a per-map lock and the rest reuse the completed zip.
 
 To watch it, load `saves/mod_playground.zip` in a 2.1.28 client with this mod enabled and type `/forge` (or
 `/forge {"band_halves":2}`). Without that command, or a test argument, the mod does nothing.
@@ -48,12 +49,17 @@ very large bases. (`max-threads` in the game's settings is about drawing the pic
 | Mode | Games at once | Each game | All together |
 |---|---|---|---|
 | `single` | 2 | about 90% of its speed alone | 4,400 ticks a second |
-| `many` (default) | as many as fit into memory (2.5 GB each), 12 at most | half of it | 12,000 to 14,000 |
+| `many` (default) | initial estimate from available RAM and game_gib, up to 12 on this host | half of it | 12,000 to 14,000 |
+
+The cohort worker [streams completed game logs](result-collection.md) and retains one summary per arm.
 
 All games get large memory pages from Linux (`forge.env`): 13% faster, same results.
 
-**A limit for one machine.** A file `at_once` in the lab folder with a number in it, such as `2`, holds back every game started with `forge.run` until fewer than that many run there (`forge.turn`),
-whoever started them, a visible one included. Without the file there is no limit. Starship, the user's desktop, has one.
+**Launch limits.** `at_once` still caps the number of lab games, including visible ones.
+The runner now rechecks memory before launching, even without this file. The lab's optional
+`game_gib` file sets a per-game reservation in GiB. The default of 2.5 is a starting estimate.
+Long games on wide maps have exceeded 6 GiB each. See the [compute audit](COMPUTE.md)
+for the admission calculation and the limits of the measurements.
 
 ### One queue for Starship
 
@@ -65,10 +71,23 @@ Submissions copy the mod and save immediately. A name already on disk is refused
 A failed or timed-out game keeps its run folder. Check stdout.txt and the last event for the actual outcome, especially for fixture games.
 
 One operator starts one worker per lab from a frozen copy of forge.py and fifo.py. Use a user unit with a deadline long enough for the queue, e.g.
-`systemd-run --user --collect --unit forge-fifo -p RuntimeMaxSec=8h --setenv=FORGE_LAB="$FORGE_LAB" /usr/bin/python3 "$PWD/forge/fifo.py" work`
-with FORGE_LAB set to an absolute path. It keeps accepting jobs until the unit deadline. The default worker leaves 60+ seconds between starts,
+`systemd-run --user --collect --unit forge-fifo -p RuntimeMaxSec=8h --setenv=FORGE_LAB="$FORGE_LAB" /usr/bin/python3 "$PWD/forge/fifo.py" work --drain`
+with FORGE_LAB set to an absolute path. With `--drain`, the worker reads the user service's finite `RuntimeMaxSec` and
+monotonic start time via `busctl` on startup. When the next ticket's full `--seconds`
+allowance plus cleanup (15 seconds per slot and 10 seconds polling margin) no longer fits,
+the worker finishes active games and exits. That ticket and all successors stay queued.
+Start the next bounded worker to continue. Use a realistic timeout per job and a unit
+long enough to fit the largest one. An oversized timeout can leave a tail of idle time.
+A manual stop or a shortened service deadline can still interrupt games.
+Omit `--drain` to retain the original behavior of accepting work up to the deadline.
+
+The default worker leaves 90 seconds between starts,
 requires 7 GiB available and counts all Factorio processes against the lower of seven and at_once. The default game timeout is three hours after admission.
 Older forge.run jobs share the launch lock but have no ticket. Submit all new Starship games through the FIFO for ordering.
+For a queue of short fixtures, `work --refill` allows the next admission check as soon as the **most recently started**
+game finishes successfully. Older completions, crashes and timeouts leave the start gap in effect. The ordering, available
+memory floor, process cap and any deadline guard still apply. Leave this off to keep a strict gap between starts.
+
 After an interrupted worker, inspect any .running tickets and their logs before resubmitting unfinished work under new names.
 
 ### Tracing a belt run

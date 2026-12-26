@@ -539,6 +539,29 @@ With the test base and less research at the start, full starting chest unless no
 MP4 is from runs that stop there; the last two columns are from runs that go on to space, one line of code earlier. From nothing, the other layouts reach MP4 at 2,232,840 (rate 0.7), 2,607,060 (0.6) and 3,109,020 (0.5, an earlier version of the code). Red and nothing
 run their first labs from robots at 64,260 and 25,140.
 
+## Survey memory
+
+Terrain queries use cumulative counts and ore amounts. A row with no new tiles has the
+same cumulative values as its predecessor. The grids expose those rows to the router
+and strip search by reference, so readers must treat **all grid rows as immutable**.
+Each survey still scans the current surface and builds fresh grids.
+
+On Miniship on 26 December 2026, one game per build per map from tick 0 through 18,000
+with `{"start":"scratch","dump":2,"stop_at":"none","report_every":600}` gave these
+Factorio process peaks. The control was `dff5b2b9`, one update thread, glibc huge pages.
+Only the terrain module differed. Plans, step bills and complete event files matched
+byte for byte within each pair, and all three plans passed the checker.
+
+| Map | Control peak MiB | Shared rows MiB | CPU seconds, control → shared |
+|---|---:|---:|---:|
+| Playground | 1,182 | 728 | 22.87 → 20.51 |
+| rich-1 | 2,008 | 1,082 | 44.37 → 36.66 |
+| plain-1716983420 | 2,855 | 988 | 54.03 → 48.94 |
+
+The separate `liner27-base-rich` save replay reported ticks 3,303,600 through
+3,339,000. Its 73 event records matched and peak RSS barely changed (512 → 506 MiB).
+Other jobs shared the host. Opening peaks cannot size a full campaign.
+
 ## Checks
 
 `check_plan.py` follows every belt from drill to consumer, every pipe from well or pump to machine and every wire from the start grid.
