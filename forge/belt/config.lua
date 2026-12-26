@@ -223,6 +223,10 @@ function M.load(arg)
   if type(cfg.kit) == "string" then cfg.kit = cfg.kits[cfg.kit] or error("forge: no such kit: " .. cfg.kit) end
   return cfg
 end
+-- Repeatable technologies stay unresearched at the next level. Only the last goal is meant to repeat.
+function M.past_goal(t, goals)
+  return t.name ~= goals[#goals] and t.level > t.prototype.level
+end
 function M.research_goals(st)
   local cfg = st.cfg
   if cfg.polar_pending then
