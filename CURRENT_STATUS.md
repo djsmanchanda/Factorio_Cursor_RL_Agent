@@ -429,3 +429,6 @@ The engineer robs only nests with turret ground, guarded ones last, and the firs
 
 ## 2026-12-26 17:24 IST — Shared Forge base
 `codex/forge-session-1226` keeps the Fulgora, Gleba and landing-pad fixes at `b9269693` and adds only the started-job repair from `f275b756` to the playing mod. The [consolidation record](forge/BASELINE.md) covers the diagnostics, seven reports and parked work. Offline checks passed on two saved plans, all 52 quick Forge cases and 939 fast cases with one known legacy skip. No new games or deployment. The held five-map round predates the repair. Testing all four fixes together requires a new frozen copy.
+
+## 2026-12-26 17:52 IST — Forge compute audit
+The [capacity audit](forge/COMPUTE.md) records per-game growth, FIFO delays and shared launch checks. A disposable parallel opening pair peaked at 4.03 vs 1.95 GiB with shared survey rows. Combined offline checks passed 64 Forge tests and 939 fast tests with one fast skip. Freeze the new runner and worker together for future work. The terrain change requires the new belt mod in disposable games. No active campaign was changed.

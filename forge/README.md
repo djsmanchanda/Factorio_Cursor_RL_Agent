@@ -48,12 +48,15 @@ very large bases. (`max-threads` in the game's settings is about drawing the pic
 | Mode | Games at once | Each game | All together |
 |---|---|---|---|
 | `single` | 2 | about 90% of its speed alone | 4,400 ticks a second |
-| `many` (default) | as many as fit into memory (2.5 GB each), 12 at most | half of it | 12,000 to 14,000 |
+| `many` (default) | initial estimate from available RAM and game_gib, up to 12 on this host | half of it | 12,000 to 14,000 |
 
 All games get large memory pages from Linux (`forge.env`): 13% faster, same results.
 
-**A limit for one machine.** A file `at_once` in the lab folder with a number in it, such as `2`, holds back every game started with `forge.run` until fewer than that many run there (`forge.turn`),
-whoever started them, a visible one included. Without the file there is no limit. Starship, the user's desktop, has one.
+**Launch limits.** `at_once` still caps the number of lab games, including visible ones.
+The runner now rechecks memory before launching, even without this file. The lab's optional
+`game_gib` file sets a per-game reservation in GiB. The default of 2.5 is a starting estimate.
+Long games on wide maps have exceeded 6 GiB each. See the [compute audit](COMPUTE.md)
+for the admission calculation and the limits of the measurements.
 
 ### One queue for Starship
 
