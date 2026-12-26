@@ -30,7 +30,15 @@ run(function(st, col, t)
   local aboard = st.p and st.p.hub.get_inventory(defines.inventory.hub_main).get_item_count(M.GUN) or 0
   local done = aboard >= M.COUNT
   if done or t % 3600 == 0 then
-    E.log{event = "pickup", aboard = aboard, packs = stats.get_input_count(A.PACK), processors = stats.get_input_count(M.CHIP),
+    local r, status = col.role, {}
+    for k,v in pairs(defines.entity_status) do status[v] = k end
+    local function inspect(x)
+      if not (x and x.valid) then return "absent" end
+      return {status = status[x.status], energy = x.energy, heat = x.type == "reactor" and x.temperature or nil,
+        fuel = x.type == "reactor" and x.get_fuel_inventory().get_item_count() or nil}
+    end
+    E.log{event = "pickup", reactors = {inspect(r.core0),inspect(r.core1)}, ice = inspect(r.melt),
+      lab = inspect(r[A.PACK]), chip = inspect(r[M.CHIP]), gun = inspect(r[M.GUN]), aboard = aboard, packs = stats.get_input_count(A.PACK), processors = stats.get_input_count(M.CHIP),
       guns = stats.get_input_count(M.GUN), plants = stats.get_input_count("cryogenic-plant"), sent = st.sent,
       pending = st.cargo, queue = #col.queue, active = #col.active, step = col.armory.step}
   end
