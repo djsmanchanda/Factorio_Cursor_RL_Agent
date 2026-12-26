@@ -76,22 +76,15 @@ def admit(ticket, limit, memory):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        cap = forge.LAB / "at_once"
-        if cap.exists():
-            limit = min(limit, int(cap.read_text()))
-        free = next(int(x.split()[1]) for x in Path("/proc/meminfo").read_text().splitlines() if x.startswith("MemAvailable")) / 2**20
-        games = 0
-        for path in Path("/proc").glob("[0-9]*/comm"):
-            try:
-                games += path.read_text().strip() == "factorio"
-            except OSError:
-                continue
-        if games >= limit or free < memory:
+        room = forge.capacity(limit, memory)
+        if room is None or forge.cooling_down("fifo"):
             return
+        games, free = room
         subprocess.run(["systemctl", "--user", "list-units", "forge-*", "laya-*", "--state=running", "--no-legend"],
                        stdout=subprocess.DEVNULL, check=True)
         job = json.loads(ticket.read_text())
         d = forge.LAB / "runs" / job["name"]
+        forge.mark_start("fifo")
         running = ticket.rename(ticket.with_suffix(".running"))
         print(time.ctime(), "start", d.name, games, "already running,", round(free, 1), "GiB free", flush=True)
         try:
@@ -128,7 +121,12 @@ def work(limit, memory, gap, drain=False, refill=False):
     cleanup = 15 * limit + 10
     draining = False
     with (jobs / ".worker").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with (forge.LAB / ".gate").open("a") as gate:
+            fcntl.flock(gate, fcntl.LOCK_EX)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock.truncate(0)
+            json.dump(dict(limit=limit, memory=memory, gap=gap), lock)
+            lock.flush()
         while True:
             for row in active.copy():
                 ticket, d, job, p, began = row

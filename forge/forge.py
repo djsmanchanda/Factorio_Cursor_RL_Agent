@@ -51,43 +51,125 @@ def world(name):
 #   "single" the soonest end of one game: two at a time, so that they hardly slow each other down
 # Either way a Forge world gets ONE update thread. Its time goes into the mod's script and the inserters, which Factorio runs on one thread; a second thread
 # only waits (2 threads -3%, 16 threads -18%). A base of tens of thousands of belts and machines is different: pass threads=4 to 8 there (+33%).
-GAME_GB, KEEP_GB = 2.5, 3   # what a late world needs, and what is left to the rest of the machine
+GAME_GB, KEEP_GB = 2.5, 3   # minimum per game and reserve for the rest of the host (GiB)
+
+
+def game_budget():
+    """A floor for each game's growth, not a prediction of its final size."""
+    path = LAB / "game_gib"
+    if not path.exists():
+        return GAME_GB
+    value = float(path.read_text())
+    if not 0 < value < float("inf"):
+        raise ValueError("game_gib must be a positive finite number")
+    return value
+
+
+def available():
+    return next(int(line.split()[1]) for line in Path("/proc/meminfo").read_text().splitlines()
+                if line.startswith("MemAvailable:")) / 2**20
 
 
 def workers(mode="many"):
     if mode == "single":
         return 2
-    try:
-        free = next(int(x.split()[1]) for x in open("/proc/meminfo") if x.startswith("MemAvailable")) / 2**20
-    except (OSError, StopIteration):
-        free = 16
-    return max(1, min(int((free - KEEP_GB) / GAME_GB), (os.cpu_count() or 4) * 3 // 4))
+    return max(1, min(int((available() - KEEP_GB) / game_budget()), (os.cpu_count() or 4) * 3 // 4))
+
+
+def game_load(budget):
+    """Count all games for the FIFO, reserving unallocated memory only for this lab."""
+    games = own = 0
+    growth = 0
+    exe = os.fsencode(LAB / "runtime/bin/x64/factorio")
+    for comm in Path("/proc").glob("[0-9]*/comm"):
+        try:
+            if comm.read_text(errors="replace").strip() != "factorio":
+                continue
+            games += 1
+            if (comm.parent / "cmdline").read_bytes().split(b"\0", 1)[0] != exe:
+                continue
+            own += 1
+            status = (comm.parent / "status").read_text().splitlines()
+            private = next((int(s.split()[1]) for s in status if s.startswith("RssAnon:")), 0) / 2**20
+            growth += max(0, budget - private)
+        except OSError:
+            continue  # A process may have exited during the scan.
+    return games, own, growth
 
 
 def running():
-    """How many games of the lab's own engine run on this machine, whoever started them."""
-    exe, n = str(LAB / "runtime/bin/x64/factorio"), 0
-    for p in Path("/proc").glob("[0-9]*/cmdline"):
-        try:
-            n += p.read_bytes().split(b"\0")[0].decode(errors="replace") == exe
-        except OSError:
-            pass
-    return n
+    return game_load(0)[1]
+
+
+def capacity(limit=None, memory=0):
+    """Called with .gate held. Leave space for this launch and existing small games."""
+    budget = game_budget()
+    games, own, growth = game_load(budget)
+    cap = LAB / "at_once"
+    if cap.exists() and (own if limit is None else games) >= int(cap.read_text()):
+        return
+    free = available()
+    if (limit is not None and games >= limit) or free < max(memory, KEEP_GB + budget + growth):
+        return
+    return games, free
+
+
+def fifo_policy():
+    """Only a worker holding the exclusive lock owns the limits on disk."""
+    path = LAB / "fifo/.worker"
+    if path.exists():
+        with path.open() as worker:
+            try:
+                fcntl.flock(worker, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                # An old or starting worker has not published a policy. Yield to it.
+                try:
+                    return json.load(worker)
+                except ValueError:
+                    return {}
+
+
+def mark_start(source):
+    # The gate serializes writers. An interrupted write must not strand a worker.
+    tmp = LAB / ".last_start.tmp"
+    tmp.write_text(json.dumps([source, time.monotonic()]))
+    tmp.replace(LAB / ".last_start")
+
+
+def cooling_down(source):
+    path = LAB / ".last_start"
+    if not path.exists():
+        return False
+    previous, started = json.loads(path.read_text())
+    if source == previous == "fifo":
+        return False  # The worker already enforces its own gap between tickets.
+    policy = fifo_policy()
+    return bool(policy) and 0 <= time.monotonic() - started < policy["gap"]
 
 
 @contextlib.contextmanager
 def turn():
-    """Start a game inside this: with a number in LAB/at_once no more than that many run at once here, a visible one included. Without the file there is no limit."""
-    try:
-        most = int((LAB / "at_once").read_text())
-    except (OSError, ValueError):
-        yield
-        return
-    with open(LAB / ".gate", "w") as gate:
-        fcntl.flock(gate, fcntl.LOCK_EX)
-        while running() >= max(1, most):
-            time.sleep(1)
-        yield
+    """Direct launches share a live worker's limits and yield to its waiting tickets."""
+    warned = False
+    while True:
+        with (LAB / ".gate").open("a") as gate:
+            fcntl.flock(gate, fcntl.LOCK_EX)
+            policy = fifo_policy()
+            if policy is None:
+                ready = capacity()
+            elif policy and not any((LAB / "fifo").glob("*.waiting")) and not cooling_down("direct"):
+                ready = capacity(policy["limit"], policy["memory"])
+            else:
+                ready = None
+            if ready:
+                if policy:
+                    mark_start("direct")
+                yield
+                return
+        if not warned:
+            print("Waiting for Forge capacity. Check available RAM, game_gib, at_once and the FIFO worker.", file=sys.stderr)
+            warned = True
+        time.sleep(2)  # Never hold the gate while waiting for a ticket or memory.
 
 
 def env():
@@ -99,6 +181,8 @@ def env():
 def stage(name, mod_dir, save, threads=1, *, replace=True):
     d = LAB / "runs" / name
     if replace and d.exists():
+        if (d / "job.json").exists():
+            raise FileExistsError(f"FIFO job already owns {d}")
         shutil.rmtree(d)
     d.mkdir(parents=True)
     (d / "mods").mkdir()
