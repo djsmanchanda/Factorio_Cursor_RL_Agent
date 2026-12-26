@@ -22,8 +22,30 @@ local function pair(put, x, from, y, k)
   put("inserter", x - 1, y, EA, 1, 1, {filter = M.SHELL}); put(M.GUN, x - 4, y - 2, N, 3, 5)
   put("inserter", x + 1, y, W, 1, 1, {filter = M.SHELL}); put(M.GUN, x + 2, y - 2, N, 3, 5)
 end
--- Each bay is twenty slots more and has to touch the hub or another bay (its middle on even coordinates, see ship.lua).
-M.BAYS = {{6, 0}, {10, 0}, {14, 0}, {14, 4}, {14, 8}, {14, 12}}
+-- Grow the hold from the starboard face of the hub. Each bay adds twenty slots. Prefer length over width
+-- (drag and gun coverage), but go around the solar panels at the stern. Check the whole footprint before refitting.
+local function hold(ents, put, count)
+  local sites = {{6, 0}}
+  local function fits(x, y)
+    for _, e in ipairs(ents) do
+      local w, h = E.size(e.n, e.d)
+      if math.abs(e.x - x) < w / 2 + 2 and math.abs(e.y - y) < h / 2 + 2 then return false end
+    end
+    return true
+  end
+  for i = 1, count do
+    local best
+    for _, q in ipairs(sites) do
+      if (not best or q[1] < best[1] or q[1] == best[1] and q[2] < best[2]) and fits(q[1], q[2]) then best = q end
+    end
+    if not best then return false end
+    local x, y = best[1], best[2]
+    put("cargo-bay", x - 2, y - 2, N, 4, 4)
+    sites[#sites + 1] = {x, y + 4}
+    sites[#sites + 1] = {x + 4, y}
+  end
+  return true
+end
 -- Adds railguns and hold to the hull `ents`. The flight takes more shells and magazines than the hub has room for, so on the starboard side bays and a second machine for ammunition stand where
 -- the furnaces made magazines from ore, a fifth of what the guns use. Shells share the belt of the rockets on the port side, a lane each: rockets come in from the right, so shells
 -- have to come from the left, and only a belt that also runs straight on keeps the lanes apart.
@@ -34,11 +56,11 @@ function M.arm(ents)
   local gone = {{9, 1, 16, 13}, {8, 1, 9, 5}, {4, 1, 8, 2}, {4, -3, 7, 1}, {7, -2, 11, 1}}
   for i = #ents, 1, -1 do
     local e = ents[i]
+    if e.recipe == Ship.AMMO then e.n, e.mods = "assembling-machine-3", 4 end
     if e.n == "transport-belt" and e.x == -13.5 and e.y < top then top = e.y end
     for _, q in ipairs(gone) do if e.x >= q[1] and e.y >= q[2] and e.x < q[3] and e.y < q[4] then table.remove(ents, i); break end end
   end
   put("fast-inserter", 4, 2, W, 1, 1, {filter = "iron-plate", gate = "iron-plate", above = 0})
-  for _, q in ipairs(M.BAYS) do put("cargo-bay", q[1] - 2, q[2] - 2, N, 4, 4) end
   put("fast-inserter", 4, -3, W, 1, 1, {filter = M.SHELL, stream = "right"})
   put("transport-belt", 5, -3, EA)
   put("fast-underground-belt", 6, -3, EA, 1, 1, {io = "input"}); put("fast-underground-belt", 11, -3, EA, 1, 1, {io = "output"})
@@ -51,12 +73,14 @@ function M.arm(ents)
   pair(put, -14, math.floor(top) - 1, math.floor(top) - 4, "left")
   -- every shot takes ten megajoules out of the net at once
   for x = 13, 15, 2 do for y = -9, -5, 2 do put("accumulator", x, y, N, 2, 2) end end
+  if not hold(ents, put, 9) then return nil, "no room for cargo bays" end
   return ents
 end
 function M.plan()
-  local ents, why = Polar.plan(true)
+  local ents, why = Polar.plan(true, 5)
   if not ents then return nil, why end
-  M.arm(ents)
+  ents, why = M.arm(ents)
+  if not ents then return nil, why end
   local tiles = Ship.deck(ents)
   -- what runs underground needs deck above it: under empty space the two ends do not find each other, and nothing says so
   for _, a in ipairs(ents) do if a.io == "input" then for _, b in ipairs(ents) do
@@ -92,10 +116,9 @@ function M.tend(p, ents)
   end
   return open, roles
 end
-M.stores = {[M.SHELL] = 800, rocket = 1300, [Ship.AMMO] = 5600, ["uranium-fuel-cell"] = 18, ["repair-pack"] = 50}
--- The way to Aquilo and the wait there take about 400 rockets and 1,000 magazines of it. This much the last leg uses, with a tenth over: with less it stays.
--- Measured in flight; more magazines than the hold takes besides the rest, so for now it does not leave (EDGE.md, "The ship").
-M.need = {[M.SHELL] = 760, rocket = 800, [Ship.AMMO] = 5200, ["uranium-fuel-cell"] = 5, ["repair-pack"] = 20}
+M.stores = {[M.SHELL] = 900, rocket = 1300, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 18, ["repair-pack"] = 50}
+-- Allow for the first leg and the wait at Aquilo. Beyond it the measured burn is about 750 shells, 630 rockets and 5,100 magazines.
+M.need = {[M.SHELL] = 820, rocket = 800, [Ship.AMMO] = 6000, ["uranium-fuel-cell"] = 5, ["repair-pack"] = 20}
 -- It may leave when it is whole, every gun is loaded, what the last leg uses is aboard and the reactor runs with cells for the way.
 function M.ready(p, ents, roles)
   local hub = p.hub.get_inventory(defines.inventory.hub_main)
@@ -133,11 +156,14 @@ function M.recipe(item)
 end
 -- What has to be carried so that the stores can be made: ingredients for what is not there yet. `made`: which stores the ship makes itself.
 M.made = {M.SHELL, "rocket"}
+-- Keep inputs for a batch at a time. All the raw materials together can fill the last slot
+-- before the final ingredient arrives, leaving neither assembler able to put its product back.
+M.BATCH = 100
 function M.materials(want, holds)
   local list = {}
   for n, q in pairs(want) do list[n] = q end
   for _, n in ipairs(M.made) do
-    local k = (want[n] or 0) - holds(n)
+    local k = math.min(M.BATCH, (want[n] or 0) - holds(n))
     list[n] = nil
     if k > 0 then
       local parts, gives = M.recipe(n)
@@ -199,7 +225,9 @@ end
 -- What the refit takes, as items: the new hull less the old one.
 function M.kit(ship)
   local plan, tiles = M.plan()
+  if not plan then return nil end
   local want, old, n = S.bill(plan), S.bill(ship.ents), 0
+  for _, e in ipairs(plan) do if e.mods then want["speed-module"] = (want["speed-module"] or 0) + e.mods end end
   for k, q in pairs(want) do want[k] = q > (old[k] or 0) and q - (old[k] or 0) or nil end
   for k in pairs(tiles) do if not ship.tiles[k] then n = n + 1 end end
   want["space-platform-foundation"] = n
@@ -220,7 +248,11 @@ local function order(st, X, o, list, from) if game.tick >= (o.ask or 0) then o.a
 -- The parts first, and the refit over home: only then is there room for the stores.
 function step.kit(st, X, o)
   if not at_home(st, X) then return end
-  if not o.kit then o.kit = M.kit(st.ship); o.kit[M.GUN] = nil end
+  if not o.kit then
+    o.kit = M.kit(st.ship)
+    if not o.kit then return end
+    o.kit[M.GUN] = nil
+  end
   local list = lack(st, X, o.kit)
   if list then return order(st, X, o, list, storage.world or "nauvis") end
   if not M.refit(st.ship) then return end
@@ -269,7 +301,9 @@ function step.fly(st, X, o)
   M.tend(s.p, s.ents)
   M.brew(s.p, s.ents, M.stores)
   if game.tick % 300 < 60 then S.lay(s.p, s.ents, s.tiles) end
-  if X.where(st) ~= M.PLACE then return end
+  -- The location changes while the ship is still approaching. Freeplay awards victory on the visit.
+  local visited = s.p.last_visited_space_location
+  if X.where(st) ~= M.PLACE or not visited or visited.name ~= M.PLACE or s.p.speed > 0 then return end
   s.to = nil
   E.log{event = "edge", step = "reached", ticks = game.tick - o.left, shells = X.holds(st, M.SHELL), rockets = X.holds(st, "rocket"), magazines = X.holds(st, Ship.AMMO)}
   E.log{event = "milestone", name = "edge"}

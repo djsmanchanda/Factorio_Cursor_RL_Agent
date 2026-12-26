@@ -30,6 +30,7 @@ assert(not tick(), "not while a colony is still to be founded"); st.trips[2].ste
 st.ship.to = "gleba"; assert(not tick(), "not in the middle of a delivery"); st.ship.to = nil
 assert(tick() and st.edge.step == "kit" and asked.from == "nauvis" and not st.ship.edge, "the parts come first, from home")
 assert(not asked.list[M.GUN], "railguns are not made at home")
+assert(asked.list["assembling-machine-3"] == 2 and asked.list["speed-module"] == 8, "both ammunition machines are refitted")
 assert(st.edge.kit["space-platform-foundation"] > 50)
 for n, q in pairs(st.edge.kit) do assert(q > 0, n); hub[n] = q end
 tick(); assert(st.edge.step == "stock" and st.ship.edge, "refit over home: only the new hull has room for the stores")
@@ -37,8 +38,8 @@ missing = {[M.GUN] = 4, ["cargo-bay"] = 1}
 tick(); assert(asked.list["cargo-bay"] == 1 and not asked.list[M.GUN] and not asked.list["steel-plate"], "nothing for the hold before it is built")
 missing = {[M.GUN] = 4}; tick()
 local shells, rockets = M.stores[M.SHELL], M.stores.rocket
-assert(asked.from == "nauvis" and not asked.list[M.SHELL] and not asked.list.rocket and asked.list["steel-plate"] == 5 * shells
-  and asked.list.explosives == 2 * shells + rockets, "what they are made of instead of the finished ammunition")
+assert(asked.from == "nauvis" and not asked.list[M.SHELL] and not asked.list.rocket and asked.list["steel-plate"] == 5 * M.BATCH
+  and asked.list.explosives == 3 * M.BATCH and asked.list["iron-plate"] == 2 * M.BATCH, "one batch of each recipe, sharing explosives")
 for n, q in pairs(M.stores) do hub[n] = q end
 hub[M.SHELL], hub["steel-plate"], hub["copper-cable"], hub.explosives = shells - 1, 5, 10, 2
 tick(); assert(st.edge.step == "stock" and not next(asked.list), "waits for the last of them, with nothing more to ask for")
@@ -49,7 +50,13 @@ tick(); assert(st.ship.edge and st.edge.step == "arm" and asked.from == "aquilo"
 ready, missing = true, {}
 tick(); assert(st.edge.step == "fly" and st.ship.to == M.PLACE)
 tick(); assert(not st.miles)
-at = M.PLACE; tick(); assert(st.miles.edge and st.edge.step == "done" and log[#log - 1] == "milestone:edge")
+at = M.PLACE; st.ship.p.last_visited_space_location = {name = "aquilo"}
+tick(); assert(not st.miles, "the location changed before the platform completed the trip")
+st.ship.p.last_visited_space_location = {name = M.PLACE}
+st.ship.p.speed = 1
+tick(); assert(not st.miles, "wait until the ship is stationary")
+st.ship.p.speed = 0
+tick(); assert(st.miles.edge and st.edge.step == "done" and log[#log - 1] == "milestone:edge")
 assert(not tick(), "the ship is free again")
 -- The machine beside the hub: what is lacking most first, one kind to its end, then back to magazines.
 defines.inventory.hub_main = 1

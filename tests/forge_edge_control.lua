@@ -19,7 +19,10 @@ local function known(f, extra)
   for _, n in ipairs(extra) do learn(n) end
 end
 local Polar = require("polar")
+-- The headless engine can continue immediately instead of showing the victory screen.
+local function finished() return game.finished or game.finished_but_continuing end
 local function start(cfg)
+  assert(not finished(), "a victory fixture must start on an unfinished map")
   local f = E.force()
   known(f, cfg.known or {"physical-projectile-damage-7", "weapon-shooting-speed-3", "repair-pack"})
   local p = f.create_space_platform{name = "Edge", planet = cfg.journey and "nauvis" or "aquilo", starter_pack = "space-platform-starter-pack"}
@@ -95,8 +98,8 @@ local function state(st, event)
   end
   local r = st.roles or {}
   E.log{event = event, t = game.tick - st.t0, at = p.space_location and p.space_location.name, way = p.distance, speed = p.speed * 60, weight = p.weight, hub = stock(st), guns = shots,
-    charge = charge, peak = st.peak, water = r.water and r.water.get_fluid_count("water"), steam = r.turbine0 and r.turbine0.get_fluid_count("steam"), reach = Ship.reach(p), stands = left, of = #st.ents,
-    killed = killed(st), died = st.died, used = st.used, wait = st.wait, hits = st.hits, holes = #p.damaged_tiles, won = game.finished}
+    charge = charge, peak = st.peak, water = r.water and r.water.valid and r.water.get_fluid_count("water"), steam = r.turbine0 and r.turbine0.valid and r.turbine0.get_fluid_count("steam"), reach = Ship.reach(p), stands = left, of = #st.ents,
+    killed = killed(st), died = st.died, used = st.used, wait = st.wait, hits = st.hits, holes = #p.damaged_tiles, won = finished(), continued = game.finished_but_continuing}
   st.peak = 0
 end
 script.on_event(defines.events.on_entity_died, function(e)
@@ -116,7 +119,7 @@ script.on_event(defines.events.on_tick, function()
   local st = storage.F
   local t, p, cfg = game.tick - st.t0, st.p, st.cfg
   if not p.valid then E.log{event = "lost", died = st.died}; script.finish_test(false); return end
-  if t % 10 == 0 and st.roles then local w = 0; for i = 0, 1 do local x = st.roles["turbine" .. i]; if x then w = w + x.energy_generated_last_tick * 60 / 1e6 end end; st.peak = math.max(st.peak or 0, w) end
+  if t % 10 == 0 and st.roles then local w = 0; for i = 0, 1 do local x = st.roles["turbine" .. i]; if x and x.valid then w = w + x.energy_generated_last_tick * 60 / 1e6 end end; st.peak = math.max(st.peak or 0, w) end
   if t % 60 ~= 0 then return end
   if cfg.journey then
     if not st.loaded then
@@ -157,7 +160,7 @@ script.on_event(defines.events.on_tick, function()
     if st.ship.edge and not st.seen and t > (st.armed or t) + 6000 then st.seen = true; shells(st) end
     if st.ship.edge and not st.armed then st.armed = t end
     if t % 3000 == 0 then state(st, "way") end
-    if st.miles then E.log{event = "sent", items = storage.sent}; state(st, "edge"); script.finish_test(true); return end
+    if st.miles and finished() then E.log{event = "sent", items = storage.sent}; state(st, "edge"); script.finish_test(true); return end
     if t + 60 > cfg.max_ticks then state(st, "late"); script.finish_test(false) end
     return
   end

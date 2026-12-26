@@ -26,5 +26,10 @@ g, at = goals({planets = {"vulcanus", "gleba"}, edge = true}, true)
 assert(not at[EDGE], "without Aquilo there are no packs for it")
 -- With goals of its own a campaign keeps their order; what it leaves out is added.
 g, at = goals({planets = all, edge = true, goals = {"planet-discovery-aquilo", "mining-productivity-3"}}, true)
-assert(at[EDGE] == 2 and #g == 3)
+assert(at[EDGE] == #g - 1 and at["planet-discovery-aquilo"] == 1)
+for _, name in ipairs{"automation-3", "inserter-capacity-bonus-2", "weapon-shooting-speed-6", "stronger-explosives-5"} do
+  assert(at[name] and at[name] < at[EDGE], name .. " before the last journey")
+end
+g, at = goals({planets = all, edge = true, goals = {"weapon-shooting-speed-6", "mining-productivity-3"}}, true)
+assert(at["weapon-shooting-speed-6"] == 1 and at[EDGE] == #g - 1)
 print("edge goals: ok")

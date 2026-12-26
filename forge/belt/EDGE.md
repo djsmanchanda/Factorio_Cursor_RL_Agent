@@ -49,18 +49,35 @@ A finished shell weighs 200 kg, five to a rocket. A rocket for the launcher weig
 
 | # | Step | State | Check |
 |---|---|---|---|
-| 1 | Packs of all four planets in the labs at home | Metallurgic on all maps, agricultural on one. Electromagnetic and cryogenic: code, only tested one planet at a time | events `milestone` with the name of the pack |
+| 1 | Packs of all four planets in the labs at home | Metallurgic, agricultural and electromagnetic reached home in campaigns. Cryogenic has an isolated test | events `milestone` with the name of the pack |
 | 2 | The labs go on to the last technology | done, `config.lua` | `tests/forge_edge_goals.lua` |
 | 3 | Enough packs: about one a second of each | **missing** | packs a minute in the reports of the colonies |
 | 4 | Aquilo makes quantum processors and railguns | **missing** | fixture game on Aquilo: 4 railguns in orbit |
-| 5 | A ship that survives the way | **not on its own stores**: arrives with stores topped up, runs out of magazines at about 91% without | `tests/forge_edge.lua`, flight test (expected to fail) |
-| 6 | Its journey: parts and refit at home, stores, railguns over Aquilo, flight | works in the fixture game, as far as the ship lasts | `tests/forge_edge_journey.lua`, flight test |
+| 5 | A ship that survives the way | Three of three nine-bay fixture flights won | `tests/forge_edge.lua` and `test_journey_from_home_to_the_edge` |
+| 6 | Refit, supplies, arm at Aquilo, fly | Works with simulated ground deliveries | `tests/forge_edge_journey.lua` and flight test |
 | 7 | Shells and rockets made on board | works in the fixture game (one shell in about 2,000 ticks a machine); nothing at home makes the explosives for them yet | stores aboard before it leaves |
 
 ## The ship
 
-The Aquilo ship is refitted over Nauvis: four railguns, six cargo bays, a second ammunition machine and six more accumulators instead of the ore line and three guns. All flights are fixture games with
-`tests/forge_edge_control.lua`: finished ammunition put aboard, parts delivered 3,000 ticks after an order, `physical-projectile-damage-7`, `weapon-shooting-speed-6`, `stronger-explosives-5`.
+The refit adds nine connected bays, checking all four by four tiles before placing each one. The port guns move five tiles toward the bow.
+Two assembling machine 3s with four speed modules each make railgun ammo and rockets. The hub orders inputs for at most 100 of each at a time.
+The earlier bulk order filled every slot before steel arrived. The ship leaves Nauvis with 900 shells, 1,300 rockets and 7,400 magazines.
+The research list includes the machines, inserter capacity 2, weapon shooting speed 6 and stronger explosives 5. The standard scratch path also studies projectile damage 7.
+
+On 2026-12-26 the `edge-nine26` journeys started from a completed polar ship. The fixture supplies research, initial stores, incoming parts and four Aquilo railguns.
+It delivers what is ordered after 3,000 ticks. It does not fill the finished ammunition inventory or top up in flight. The ship must be stationary at its last visited location
+and the game must transition to finished or finished and continuing. These ticks measure the fixture, excluding the campaign that would supply it.
+
+| World | Win tick | Pieces standing | Magazines | Shells | Rockets |
+|---|---:|---:|---:|---:|---:|
+| playground | 576,060 | 194/199 | 1,312 | 144 | 96 |
+| rich-1 | 572,820 | 199/199 | 1,242 | 148 | 114 |
+| rich-4 | 572,880 | 199/199 | 1,182 | 140 | 134 |
+
+The earlier two-machine tier 2 fixtures won in 1,429,800 and 1,429,140 ticks and lost rich-4. The nine-bay configuration saves 853,740 and 856,320 ticks respectively.
+It changes both manufacturing and defense. Eight and ten bays with the speed modules each lost at least one map. Three successes do not establish reliability on other maps.
+
+### Earlier flights
 
 | Flight, 2026-12-26 | Result |
 |---|---|
@@ -70,14 +87,11 @@ The Aquilo ship is refitted over Nauvis: four railguns, six cargo bays, a second
 | `k2`: new hull, 1,300 rockets, 5,600 magazines, no topping up | left Aquilo with 785 shells, 905 rockets, 4,591 magazines; at 91% 130, 207 and 17 were left; **lost** 3,985 ticks later. 13 hits, one railgun lost near 30% |
 | `k3`: a seventh bay at (14, 16), 7,000 magazines | never left home: the bay has no free place there |
 
-The last leg takes about 5,100 magazines and the way to Aquilo about 1,000. The hold was full with 5,200 aboard at the start. `M.need` therefore asks for 5,200 at Aquilo, and until there is more room or less use
-**the ship waits at Aquilo**. Ways out, none tried: bays at free places the planner finds itself; the ore line back beside the bays; fewer slots for leftovers of the old hull (ore, carbon, furnaces, belts).
-
 ## What would stop a game from tick 0
 
-Largest first, beside the ship's hold (above).
+These gaps remain outside the flight fixture.
 
-1. **No game has reached Fulgora.** Two games stood still at its freight: the standing order of the liner kept back the iron the load needed (`CURRENT_STATUS.md`, 2026-12-26 04:34).
+1. **Sustained Fulgora output.** Freight experiments reached electromagnetic science but local scrap ran out. The seven-map integration baseline had stalled earlier at freight.
 2. **Nothing flies from one colony to another.** What a colony lacks is ordered at home. Aquilo takes superconductors and holmium plates from Fulgora all the time, and its rocket turrets carbon fiber from Gleba,
    which home cannot make. Quantum processors add tungsten and more carbon fiber. The colonies have to export goods beside their packs, and one ship has to collect them on its way.
 3. **Too few packs** (see "Research"): cryogenic ones would take 3.3 million ticks. Aquilo needs several science plants, Fulgora and Gleba several times what they make, and the ships room for them.

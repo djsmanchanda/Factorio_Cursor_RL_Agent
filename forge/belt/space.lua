@@ -283,7 +283,7 @@ function S.tend(p, ents)
         end
       end
     end
-    if e.mods and e.e and not K.locked("speed-module") and not fast(e) then open = open + 1 end
+    if e.mods and e.e and e.e.valid and not K.locked("speed-module") and not fast(e) then open = open + 1 end
   end
   return open
 end

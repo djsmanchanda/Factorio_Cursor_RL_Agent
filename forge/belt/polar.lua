@@ -9,7 +9,7 @@ local N, EAST, SOUTH, W = 0, 4, 8, 12
 -- A new hull may exchange its port gun bank for fission. Two long arms reach
 -- directly between hub and core. Its water comes from a second outlet of the
 -- melter; the preferred flow goes to the steam generator.
-local function fission(ents)
+local function fission(ents, advance)
   -- Use the grown planner's melter and propellant inlets as the datum. The
   -- exchanger faces away from the reactor; size the return around the turbines.
   local melt, fuel
@@ -38,10 +38,13 @@ local function fission(ents)
     ents[#ents + 1] = g:ent(n, x, y, d, w, h, opt)
   end
   -- (the last tile turns away: straight on it would run into the side of the rocket belt, and magazines that no launcher takes would fill its lane)
-  for x = -13, -8 do put("transport-belt", x, -6, x == -13 and N or W) end
+  -- Follow a longer bow with the fragment guns. A railgun too far ahead is exposed even with a full magazine belt.
+  local row = -6 - (advance or 0)
+  for y = -6, row + 1, -1 do put("transport-belt", -8, y, N) end
+  for x = -13, -8 do put("transport-belt", x, row, x == -13 and N or W) end
   for x = -13, -9, 2 do
-    put("fast-inserter", x, -7, SOUTH, {filter = Ship.AMMO})
-    put("gun-turret", x, -9, N)
+    put("fast-inserter", x, row - 1, SOUTH, {filter = Ship.AMMO})
+    put("gun-turret", x, row - 3, N)
   end
   put("nuclear-reactor", -12, -4, N, {role = "reactor"})
   put("long-handed-inserter", -6, -2, EAST, {filter = "uranium-fuel-cell", role = "feed"})
@@ -73,9 +76,9 @@ end
 
 -- Keep every existing entity. Find a free arm on the hub with a straight exit through
 -- the gun belt. Rockets get a separate stream so they cannot plug the magazine feed.
-function P.plan(nuclear)
+function P.plan(nuclear, advance)
   local ents = Ship.plan(true)
-  if nuclear then return fission(ents) end
+  if nuclear then return fission(ents, advance) end
   local used, half, bottom = {}, 4, 0
   local function occupy(e)
     local w, h = E.size(e.n, e.d)

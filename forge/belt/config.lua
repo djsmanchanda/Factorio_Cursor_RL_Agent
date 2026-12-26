@@ -240,7 +240,16 @@ function M.research_goals(st)
   -- The end of the game: every technology on the way there is found from this one.
   if cfg.edge_pending and not cfg.polar_pending then
     local goals, old = {}, cfg.goals
-    for i, tech in ipairs(old) do if i == #old then goals[i] = "stellar-discovery-solar-system-edge" end; goals[#goals + 1] = tech end
+    local present = {}
+    for i, tech in ipairs(old) do
+      present[tech] = true
+      if i < #old then goals[i] = tech end
+    end
+    -- The prerequisite tree alone leaves the ship without the weapon and feed rates used in flight tests.
+    for _, tech in ipairs{"automation-3", "inserter-capacity-bonus-2", "weapon-shooting-speed-6", "stronger-explosives-5", "stellar-discovery-solar-system-edge"} do
+      if not present[tech] then goals[#goals + 1] = tech end
+    end
+    goals[#goals + 1] = old[#old]
     if st.study_i == #old then st.study_i = #goals end
     cfg.goals, cfg.edge_pending = goals, nil
   end

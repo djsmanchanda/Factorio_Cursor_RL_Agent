@@ -372,3 +372,6 @@ Lifecycle: nothing.
 
 - With `edge` on, the Aquilo ship is refitted at home, makes shells and rockets on board, takes railguns over Aquilo and flies to the solar system edge. In fixture games it arrived with stores topped up on the way (98,340 ticks, no hit). On its own stores it was lost at about 95%: the magazines ran out. It now waits at Aquilo instead of leaving short. Chain, flights and gaps: `forge/belt/EDGE.md`.
 - Lifecycle: `edge` is off by default; needs new worlds and a mod update. No game from tick 0 has come near it.
+
+## 2026-12-26 08:19 IST — Confirmed headless edge victories from the polar flight fixture
+Nine bays, batch orders, two upgraded ammunition machines with speed modules, forward fragment guns and matching research. The fixture requires a stationary ship and a game finish. Without the shortcut filling ammunition, edge-nine26 won on playground, rich-1 and rich-4 at 576,060 / 572,820 / 572,880. Four edge tests, the rich plan check and the fast gate passed (939 passed, one skipped). Update the mod before the refit and enable edge on a fresh itinerary. Ground deliveries and research are simulated in this test. No full campaign victory yet.
