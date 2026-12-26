@@ -534,7 +534,7 @@ function H.plan(st)
   end end
   -- what the ground of another planet has to give first
   for n, q in pairs(st.wish or {}) do want(n, q) end
-  if (st.wish or {})["pentapod-egg"] and not (h.dig and h.dig.guns) then want("gun-turret", GUNS); want("firearm-magazine", 10 * GUNS) end
+  if (st.wish or {})["pentapod-egg"] and not st.breeds and not (h.dig and h.dig.guns) then want("gun-turret", GUNS); want("firearm-magazine", 10 * GUNS) end
   -- coal in the pockets for a round of refuelling, bounded so coal never clogs 20+ inventory slots
   local low, burn = 0, h.burn
   for i = 1, #burn do local q = burn[i]; if not q.boiler and not (q._lit or lit(st, q)) then low = low + 1 end end
@@ -1131,6 +1131,42 @@ local ROTS                               -- trees that give spoilage (a boompuff
 -- What was out of reach, behind lava or a lake, is not tried for ever.
 local function tough(h, x) return h.tough and h.tough[floor(x.position.x) .. "," .. floor(x.position.y)] end
 local function spare_it(h, x, y) h.tough = h.tough or {}; h.tough[floor(x) .. "," .. floor(y)] = true end
+-- What defends a nest. (`find_enemy_units` knows only wrigglers: stompers and strafers walk on legs, which is another type. It called a nest with a stomper beside it quiet, and the
+-- engineer walked in and died.)
+local FOES = {"unit", "spider-unit"}
+local function foes(x, y, r) return E.surface().find_entities_filtered{type = FOES, force = "enemy", position = {x, y}, radius = r} end
+-- Turrets stand on dry ground only, and nests lie in the marsh. The best place for them beside the nest at (x, y): within gun range (18 tiles), with room for several. Nil: there is none.
+function H.firm(s, x, y, cx, cy)
+  local dry, best = {}, nil
+  for i = -14, 14, 2 do for j = -14, 14, 2 do
+    local d = (i * i + j * j) ^ 0.5
+    if d >= 8 and d <= 14 and s.can_place_entity{name = "gun-turret", position = {x + i, y + j}, force = E.force()} then dry[#dry + 1] = {i, j} end
+  end end
+  for _, p in ipairs(dry) do
+    local room = 0
+    for _, q in ipairs(dry) do if abs(p[1] - q[1]) <= 3 and abs(p[2] - q[2]) <= 3 then room = room + 1 end end
+    local v = min(room, GUNS + 1) * 20 - ((x + p[1] - cx) ^ 2 + (y + p[2] - cy) ^ 2) ^ 0.5
+    if room >= 3 and (not best or v > best.v) then best = {x = x + p[1], y = y + p[2], v = v} end
+  end
+  return best
+end
+-- The nest that costs least: near by, small, and nobody at home who takes five turrets apart.
+function H.nest(st, h)
+  local s, c, best, bv = E.surface(), h.c.position, nil, nil
+  local list = {}
+  for _, x in pairs(s.find_entities_filtered{type = "unit-spawner", force = "enemy", position = c, radius = 800}) do if not tough(h, x) then
+    local p, legs = x.position, 0
+    for _, u in pairs(foes(p.x, p.y, 40)) do if u.type == "spider-unit" then legs = legs + 1 end end
+    list[#list + 1] = {x = x, v = ((p.x - c.x) ^ 2 + (p.y - c.y) ^ 2) ^ 0.5 + 200 * legs + (x.name:find("small") and 0 or 200), k = p.x * 4096 + p.y}
+  end end
+  table.sort(list, function(a, b) if a.v ~= b.v then return a.v < b.v end return a.k < b.k end)
+  for _, q in ipairs(list) do
+    local p = q.x.position
+    local at = H.firm(s, p.x, p.y, c.x, c.y)
+    if at then h.stand_at = at; return q.x end
+    spare_it(h, p.x, p.y)
+  end
+end
 local function dig_site(st, h, n)
   local s, c = E.surface(), h.c
   if st.outpost and (WILD[n] or n == "spoilage" or n == "pentapod-egg") then
@@ -1139,14 +1175,15 @@ local function dig_site(st, h, n)
       for k, q in pairs(prototypes.entity) do if q.type == "tree" and k ~= "boompuff" then for _, r in pairs(q.mineable_properties.products or {}) do if r.name == "spoilage" then ROTS[#ROTS + 1] = k end end end end
     end
     local near, bd
-    for _, r in ipairs{30, 80, 200, 400, 800} do if not near then
-      local f = n == "pentapod-egg" and {type = "unit-spawner", force = "enemy"} or {name = WILD[n] or ROTS}
+    if n == "pentapod-egg" then near = H.nest(st, h)
+    else for _, r in ipairs{30, 80, 200, 400, 800} do if not near then
+      local f = {name = WILD[n] or ROTS}
       f.position, f.radius = c.position, r
       for _, x in pairs(s.find_entities_filtered(f)) do
         local d = away(c, x.position.x, x.position.y)
         if (not bd or d < bd) and not tough(h, x) then near, bd = x, d end
       end
-    end end
+    end end end
     -- no nest left in the known land: a look further out, and those that were too much once get another try
     if not near and n == "pentapod-egg" and (h.scout_t or 0) < game.tick then
       h.scout_t, h.tough = game.tick + 18000, nil
@@ -1182,6 +1219,9 @@ local function dig_site(st, h, n)
   end
   return best
 end
+-- Killed: the nest whose guards did it is left alone, and nobody goes back for what lies among them.
+function H.fell(h) if h.dig and h.dig.guns then spare_it(h, h.dig.x, h.dig.y) end end
+function H.guarded(x, y) return #foes(x, y, 36) > 0 end
 -- Where demolishers are right now: a point every few tiles of each body. Nobody works within forty tiles of one.
 local function beasts(h)
   if not h.beast_t or game.tick - h.beast_t >= 60 then
@@ -1437,7 +1477,8 @@ local function decide(st, h, hx, hy)
     local lack = (h.need[n] or 0) - count(h, n)
     -- with drills on it, coal is only dug by hand when the pockets are empty
     if n == "coal" and (h.pits or 0) >= 2 then lack = (coal < 3 or h.dry and coal < 8) and min(lack, 8) or 0 end
-    if n == "pentapod-egg" and not armed then lack = 0 end
+    -- (nor are nests robbed while a chamber of our own lays)
+    if n == "pentapod-egg" and (st.breeds or not armed) then lack = 0 end
     if lack > 0 and (seen[n] or 0) < min(lack, 10) then
       local spot = h.sites and h.sites[n]
       if not (spot and spot.valid) then h.sites = h.sites or {}; spot = dig_site(st, h, n); h.sites[n] = spot end
@@ -1673,17 +1714,24 @@ function H.tick(st)
     local x, s = h.dig_e, E.surface()
     local d = h.dig
     if not d.guns then
-      if not (x and x.valid) or now - d.t > 7200 then h.dig, h.dig_e, h.goal = nil, nil, nil; return end
-      -- (a turret reaches 18 tiles, and may end up a few tiles behind)
-      if away(c, d.x, d.y) > 11.5 then
-        if not h.goal then go(st, h, d.x, d.y, 10.5) end
+      d.at = d.at or h.stand_at or H.firm(s, d.x, d.y, c.position.x, c.position.y)
+      if not (x and x.valid) or not d.at or now - d.t > 7200 then
+        -- (no way there, or no ground for a turret: another one next time)
+        if x and x.valid then spare_it(h, d.x, d.y) end
+        h.sites["pentapod-egg"] = nil
+        h.dig, h.dig_e, h.goal = nil, nil, nil
+        return
+      end
+      if away(c, d.at.x, d.at.y) > 4 then
+        if not h.goal then go(st, h, d.at.x, d.at.y, 2.5) end
         walk(st, h)
         return
       end
       if h.goal then halt(h); h.goal = nil end
-      d.guns, d.quiet = {}, now
+      d.guns, d.quiet, d.had = {}, now, count(h, "pentapod-egg")
       for _ = 1, min(GUNS, count(h, "gun-turret")) do
-        local p = s.find_non_colliding_position("gun-turret", {c.position.x + (d.x - c.position.x) * 0.15, c.position.y + (d.y - c.position.y) * 0.15}, 8, 0.5)
+        local p = s.find_non_colliding_position("gun-turret", {d.at.x, d.at.y}, 6, 0.5)
+        if p and ((p.x - d.x) ^ 2 + (p.y - d.y) ^ 2) ^ 0.5 > 17 then p = nil end
         local q = min(10, count(h, "firearm-magazine"))
         local g = p and q > 0 and s.create_entity{name = "gun-turret", position = p, force = E.force()}
         if g then give(h, "gun-turret", 1); g.insert{name = "firearm-magazine", count = q}; give(h, "firearm-magazine", q); d.guns[#d.guns + 1] = g end
@@ -1695,13 +1743,15 @@ function H.tick(st)
     -- deployed through a quiet interval and check again before retrieval.
     if not d.check or now >= d.check then
       d.check = now + 15
-      if x and x.valid or #s.find_enemy_units(c.position, 36, E.force()) > 0 then d.safe = nil
+      if x and x.valid or #foes(c.position.x, c.position.y, 30) > 0 then d.safe = nil
       else d.safe = d.safe or now end
     end
     if not d.safe or now - d.safe < 180 then
       if now - d.quiet < 5400 then return end
       -- Do not walk into a defended nest just because the timer expired.
       spare_it(h, d.x, d.y)
+      h.sites["pentapod-egg"] = nil
+      for _, g in ipairs(d.guns) do if g.valid then c.mine_entity(g, true) end end
       h.dig, h.dig_e, h.flee = nil, nil, true
       go(st, h, st.base.x + 6, st.base.y + 8, 5)
       return
@@ -1711,10 +1761,11 @@ function H.tick(st)
     for _, i in pairs(s.find_entities_filtered{type = "item-entity", position = {d.x, d.y}, radius = 14}) do
       if i.valid and i.stack.valid_for_read and i.stack.name == "pentapod-egg" then
         local q = c.insert{name = i.stack.name, count = i.stack.count}
-        d.got = (d.got or 0) + q
         if q >= i.stack.count then i.destroy() elseif q > 0 then i.stack.count = i.stack.count - q end
       end
     end
+    -- (what lies at the feet has been picked up on the way)
+    d.got = count(h, "pentapod-egg") - d.had
     for _, g in ipairs(d.guns) do if g.valid then c.mine_entity(g, true) end end
     h.stats.nests = (h.stats.nests or 0) + 1
     E.log{event = "nest", n = d.n, eggs = d.got or 0, took = now - d.t}
