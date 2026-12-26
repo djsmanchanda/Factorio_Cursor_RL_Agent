@@ -723,6 +723,8 @@ end
 
 ---------------------------------------------------------------- doing
 local function give(h, n, q) return h.c.remove_item{name = n, count = q} end
+-- what lies in the chest of a bench, nil while there is none
+local function held(f) local x = alive(f); return x and x.get_item_count(f.item) or nil end
 local function count(h, n) return h.c.get_main_inventory().get_item_count(n) end
 local function put(h, x, n, q)
   q = min(q, count(h, n))
@@ -982,7 +984,8 @@ local function work_here(st, h, moving, px, py)
   end end end
   if st.benches then for _, b in ipairs(st.benches) do for _, f in ipairs(b.fill) do if f.lack and near(f) then
     local x = alive(f)
-    if x and qput(x, f.item, f.lack) > 0 then f.lack = nil; h.cool = now + 6; return true end
+    local q = x and H.share(b, f, count(h, f.item), held) or 0
+    if q > 0 and qput(x, f.item, q) > 0 then f.lack = nil; h.cool = now + 6; return true end
   end end end end
   local gx0, gx1 = floor((px - REACH) / 16), floor((px + REACH) / 16)
   local gy0, gy1 = floor((py - REACH) / 16), floor((py + REACH) / 16)
@@ -1216,6 +1219,13 @@ local function refuge(h)
   end end
   return best
 end
+-- How much of `mine` goes into the chest `f`: machines side by side get the same. (All went into the first chest: one of two machines for blue chips had six hundred green circuits and no
+-- red one, the other red ones only. Each stood still for two thirds of the time, and the silo waited a hundred thousand ticks for its chips.)
+function H.share(b, f, mine, held)
+  local n, sum = 0, mine
+  for _, q in ipairs(b.fill) do if q.item == f.item then local k = held(q); if k then n, sum = n + 1, sum + k end end end
+  return min(f.lack or 0, mine, max(0, ceil(sum / max(1, n)) - (held(f) or 0)))
+end
 -- An errand that comes to nothing: arrived, and there is nothing to put down or take. For ten seconds that can be a matter of waiting; then the same place is left alone for a minute.
 -- (The nearest errand always won again: one engineer stood for two hundred thousand ticks before a full chest of the mall with parts for it, and a half loaded rocket waited.)
 -- What the engineer builds and fetches for before all that merely lies nearer: a camp, a rocket's load, and whatever was moved to the front of the queue (`promote`, control.lua).
@@ -1313,10 +1323,10 @@ local function decide(st, h, hx, hy)
     if d and count(h, n) >= min(d, max(20, d / 10)) then offer(p.at.x, p.at.y, 15000, "silo"); break end
   end end end end
   -- (an empty chest counts for more the longer it is empty: fifty engines once went for a walk of half an hour while the silo waited for what is made of them)
-  for _, b in ipairs(st.benches or {}) do for _, f in ipairs(b.fill) do if f.lack and count(h, f.item) >= min(20, f.lack) then
+  for _, b in ipairs(st.benches or {}) do for _, f in ipairs(b.fill) do if f.lack and H.share(b, f, count(h, f.item), held) >= min(20, f.lack) then
     local x = alive(f)
     if x then
-      offer(f.x, f.y, H.feed(st, b, f, x.get_item_count(f.item), count(h, f.item), now), "bench")   -- (every one of them: a hundred engines in the chest once hid that there was not one circuit)
+      offer(f.x, f.y, H.feed(st, b, f, x.get_item_count(f.item), H.share(b, f, count(h, f.item), held), now), "bench")   -- (every one of them: a hundred engines in the chest once hid that there was not one circuit)
     end
   end end end
   for _, l in ipairs(st.pilot and st.pilot.labs or {}) do

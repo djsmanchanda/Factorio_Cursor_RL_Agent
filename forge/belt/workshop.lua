@@ -92,7 +92,8 @@ function M.plan(F, deep)
     for x = 14, 18 do pipe("pipe", x, 4) end
     put("assembling-machine-2", 17, 1, SO, 3, 3, {recipe = "processing-unit", fixed = true}); put("assembling-machine-2", 17, 5, N, 3, 3, {recipe = "processing-unit", fixed = true})
     put("medium-electric-pole", 20, 4)
-    for _, y in ipairs{3, 7} do put("inserter", 20, y, EA, 1, 1, {fixed = true}); chest(21, y, {["electronic-circuit"] = 800, ["advanced-circuit"] = 80}) end
+    -- (twenty-two pieces for every chip: a plain inserter moves half of that. Both machines stood still every other minute beside full chests, and two hundred chips took a hundred and sixty thousand ticks)
+    for _, y in ipairs{3, 7} do put("fast-inserter", 20, y, EA, 1, 1, {fixed = true}); chest(21, y, {["electronic-circuit"] = 800, ["advanced-circuit"] = 80}) end
     -- (their acid takes iron too. With engines and batteries enough nobody brought any, and sixteen hundred green circuits lay here for three hundred thousand ticks without a drop)
     o.fill[#o.fill + 1] = {ent = acid, x = acid.x, y = acid.y, item = "iron-plate", keep = 40}
     for _, y in ipairs{1, 5} do put("inserter", 20, y, W, 1, 1, {fixed = true}); put("passive-provider-chest", 21, y, nil, 1, 1) end
@@ -156,7 +157,7 @@ function M.frames(F)
   local e, fill = {}, {}
   for x = 0, 6, 3 do
     e[#e + 1] = F:ent("assembling-machine-2", x, 2, N, 3, 3, {recipe = "low-density-structure", fixed = true})
-    e[#e + 1] = F:ent("inserter", x, 1, N, 1, 1, {fixed = true}); e[#e + 1] = F:ent("inserter", x + 2, 1, SO, 1, 1, {fixed = true})
+    e[#e + 1] = F:ent("fast-inserter", x, 1, N, 1, 1, {fixed = true}); e[#e + 1] = F:ent("inserter", x + 2, 1, SO, 1, 1, {fixed = true})
     local c = F:ent("requester-chest", x, 0, nil, 1, 1, {role = "hamper"})
     e[#e + 1] = c; e[#e + 1] = F:ent("passive-provider-chest", x + 2, 0, nil, 1, 1)
     for _, q in ipairs{{"copper-plate", 1000}, {"steel-plate", 100}, {"plastic-bar", 250}} do fill[#fill + 1] = {ent = c, x = c.x, y = c.y, item = q[1], keep = q[2]} end
