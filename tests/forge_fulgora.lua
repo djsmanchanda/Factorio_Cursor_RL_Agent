@@ -46,6 +46,16 @@ local function check(rot, count)
       end
     end
   end
+  -- The upper overflow arms leave only what accumulators are made of. Whatever else is taken from the belt has to be taken above them.
+  if rot == 0 then
+    local top = 1e9
+    for _, e in ipairs(groups.drain) do if e.role and e.role:find("^in") then top = math.min(top, e.x) end end
+    for _, e in ipairs(all) do
+      if e.n == "fast-inserter" and e.filter and e.x >= top and occ[key(e.x, e.y + vectors[e.d][2])].n == "transport-belt" and vectors[e.d][1] == 0 then
+        assert(e.filter == "iron-plate" or e.filter == "battery", e.filter .. " is taken below an overflow arm")
+      end
+    end
+  end
   local n = 0
   for _, e in ipairs(groups.drain) do
     if e.n == "recycler" then
