@@ -117,11 +117,12 @@ def service_deadline():
     return (began + limit) / 1_000_000
 
 
-def work(limit, memory, gap, drain=False):
+def work(limit, memory, gap, drain=False, refill=False):
     jobs = forge.LAB / "fifo"
     jobs.mkdir(exist_ok=True)
     active = []
     next_start = 0
+    newest = None
     deadline = service_deadline() if drain else None
     # A timed-out replay may take up to 15 seconds to reap. Workers reap serially.
     cleanup = 15 * limit + 10
@@ -148,6 +149,10 @@ def work(limit, memory, gap, drain=False):
                 print(time.ctime(), status, d.name, "exit", p.returncode, "last tick", latest(d), flush=True)
                 ticket.rename(ticket.with_suffix("." + status))
                 active.remove(row)
+                # The gap protects a starting game. An older child exiting says
+                # nothing about the newest launch, and a crash must not speed up retries.
+                if refill and p is newest and status == "done":
+                    next_start = 0
             if draining:
                 if not active:
                     return
@@ -166,6 +171,7 @@ def work(limit, memory, gap, drain=False):
                 row = admit(ticket, limit, memory)
                 if row:
                     active.append(row)
+                    newest = row[3]
                     next_start = time.monotonic() + gap
             time.sleep(2)
 
@@ -186,6 +192,7 @@ if __name__ == "__main__":
     worker.add_argument("--memory", type=float, default=7, help="minimum available GiB")
     worker.add_argument("--gap", type=int, default=90, help="seconds between starts")
     worker.add_argument("--drain", action="store_true", help="leave jobs queued if their timeout would exceed this service's RuntimeMaxSec")
+    worker.add_argument("--refill", action="store_true", help="end the gap early when the newest game finishes successfully")
     commands.add_parser("status")
     args = vars(parser.parse_args())
     action = args.pop("action")
