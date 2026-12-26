@@ -56,10 +56,11 @@ function L.serves(st, t) return st.liner and st.liner.step == "run" and st.trips
 local function has(n, q, how) return {type = "item_count", compare_type = how or "and", condition = {first_signal = {type = "item", name = n}, comparator = ">=", constant = q}} end
 local function after(ticks) return {type = "time", ticks = ticks, compare_type = "or"} end
 -- (`or` begins a new group of conditions. One thing home cannot make must not hold the ship for ever, and over the colony its guns eat what its furnaces make)
+-- (at home it stays a minute at least: with nothing to load it left in the moment it came, and carried the same packs to and fro for two million ticks)
 function L.schedule(world, X)
   local all = {type = "all_requests_satisfied", compare_type = "and"}
   return {
-    {station = home(), wait_conditions = {all, has(Ship.AMMO, X.OUT), has("carbon", 40), has("iron-ore", 40), has("ice", 20), after(60000), has(Ship.AMMO, X.FULL), has("carbon", 40), has("iron-ore", 40), has("ice", 20)}},
+    {station = home(), wait_conditions = {{type = "time", ticks = 3600, compare_type = "and"}, all, has(Ship.AMMO, X.OUT), has("carbon", 40), has("iron-ore", 40), has("ice", 20), after(60000), has(Ship.AMMO, X.FULL), has("carbon", 40), has("iron-ore", 40), has("ice", 20)}},
     {station = world, wait_conditions = {{type = "time", ticks = 7200, compare_type = "and"}, all, has(Ship.AMMO, X.BACK), after(60000), has(Ship.AMMO, 350), after(120000)}},
   }
 end
@@ -136,8 +137,9 @@ local function serve(st, o, t, X)
   -- (a thousand plates before anything else: the magazines take longest, and the silo picks as it likes among what stands on one list)
   if here == home() and X.holds(view, Ship.AMMO) + (X.holds(view, "iron-plate") - own) / 4 < 250 then list = {["iron-plate"] = list["iron-plate"]} end
   order(st, view, o.out, busy(st) and {} or list, home(), nil, X)
-  local n = pickup and 0 or min(PACKS, t.col.stock_seen[pack] or 0)
-  order(st, view, o.back, n >= FEW and {[pack] = n} or {}, t.world, FEW, X)
+  -- (a hold that is all but full asks for no more: less than a rocket's smallest load never comes, and it waited its whole time for that)
+  local held, there = X.holds(view, pack), pickup and 0 or t.col.stock_seen[pack] or 0
+  order(st, view, o.back, there >= FEW and PACKS - held >= FEW and {[pack] = min(PACKS, held + there)} or {}, t.world, FEW, X)
 end
 
 function L.tick(st, X)

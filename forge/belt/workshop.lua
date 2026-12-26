@@ -92,7 +92,8 @@ function M.plan(F, deep)
     for x = 14, 18 do pipe("pipe", x, 4) end
     put("assembling-machine-2", 17, 1, SO, 3, 3, {recipe = "processing-unit", fixed = true}); put("assembling-machine-2", 17, 5, N, 3, 3, {recipe = "processing-unit", fixed = true})
     put("medium-electric-pole", 20, 4)
-    for _, y in ipairs{3, 7} do put("inserter", 20, y, EA, 1, 1, {fixed = true}); chest(21, y, {["electronic-circuit"] = 800, ["advanced-circuit"] = 80}) end
+    -- (twenty-two pieces for every chip: a plain inserter moves half of that. Both machines stood still every other minute beside full chests, and two hundred chips took a hundred and sixty thousand ticks)
+    for _, y in ipairs{3, 7} do put("fast-inserter", 20, y, EA, 1, 1, {fixed = true}); chest(21, y, {["electronic-circuit"] = 800, ["advanced-circuit"] = 80}) end
     -- (their acid takes iron too. With engines and batteries enough nobody brought any, and sixteen hundred green circuits lay here for three hundred thousand ticks without a drop)
     o.fill[#o.fill + 1] = {ent = acid, x = acid.x, y = acid.y, item = "iron-plate", keep = 40}
     for _, y in ipairs{1, 5} do put("inserter", 20, y, W, 1, 1, {fixed = true}); put("passive-provider-chest", 21, y, nil, 1, 1) end
@@ -156,12 +157,35 @@ function M.frames(F)
   local e, fill = {}, {}
   for x = 0, 6, 3 do
     e[#e + 1] = F:ent("assembling-machine-2", x, 2, N, 3, 3, {recipe = "low-density-structure", fixed = true})
-    e[#e + 1] = F:ent("inserter", x, 1, N, 1, 1, {fixed = true}); e[#e + 1] = F:ent("inserter", x + 2, 1, SO, 1, 1, {fixed = true})
+    e[#e + 1] = F:ent("fast-inserter", x, 1, N, 1, 1, {fixed = true}); e[#e + 1] = F:ent("inserter", x + 2, 1, SO, 1, 1, {fixed = true})
     local c = F:ent("requester-chest", x, 0, nil, 1, 1, {role = "hamper"})
     e[#e + 1] = c; e[#e + 1] = F:ent("passive-provider-chest", x + 2, 0, nil, 1, 1)
     for _, q in ipairs{{"copper-plate", 1000}, {"steel-plate", 100}, {"plastic-bar", 250}} do fill[#fill + 1] = {ent = c, x = c.x, y = c.y, item = q[1], keep = q[2]} end
   end
   e[#e + 1] = F:ent("medium-electric-pole", 1, 1); e[#e + 1] = F:ent("medium-electric-pole", 7, 1)
+  return e, fill
+end
+-- Tiles for the first platforms: a machine for cable between two for tiles, copper and steel in chests. (Twenty cables go into every tile, and one machine beside the loop of the mall
+-- makes them for everybody: four fifths of the time the one machine for tiles stood still for want of cable, with three thousand plates of copper in the chests. The
+-- first pack was ready up to a hundred thousand ticks after its silo.)
+M.TW, M.TH = 11, 5
+function M.tiles(F)
+  local e, fill = {}, {}
+  local function put(n, x, y, d, w, h, extra) local q = F:ent(n, x, y, d, w, h, extra); e[#e + 1] = q; return q end
+  local function chest(x, item, keep)
+    local c = put("requester-chest", x, 0, nil, 1, 1, {role = "hamper"})
+    fill[#fill + 1] = {ent = c, x = c.x, y = c.y, item = item, keep = keep}
+    put("fast-inserter", x, 1, N, 1, 1, {fixed = true})
+  end
+  for _, x in ipairs{0, 8} do
+    put("assembling-machine-2", x, 2, N, 3, 3, {recipe = "space-platform-foundation", fixed = true})
+    chest(x, "steel-plate", 400)
+    put("inserter", x + 2, 1, SO, 1, 1, {fixed = true}); put("passive-provider-chest", x + 2, 0, nil, 1, 1)
+  end
+  put("assembling-machine-2", 4, 2, N, 3, 3, {recipe = "copper-cable", fixed = true})
+  chest(5, "copper-plate", 800)
+  put("fast-inserter", 3, 3, EA, 1, 1, {fixed = true}); put("fast-inserter", 7, 3, W, 1, 1, {fixed = true})
+  put("medium-electric-pole", 3, 1); put("medium-electric-pole", 7, 1)
   return e, fill
 end
 -- The first closed slot of a tap's chest, from when somebody at a bench wants what is in it by the hundred. (Plastic closed at two hundred bars, forty structures, and stood full for
@@ -176,21 +200,25 @@ local function widen(st)
     end
   end
 end
-local function frames(st, promote)
-  if st.frames or K.locked("low-density-structure") then return end
-  st.frames = true
+local function open(st, promote, mark, item, w, h, draw, rate, cap)
+  if st[mark] or K.locked(item) then return end
+  st[mark] = true
   T.survey(E.surface())
   local mx, my = st.mall[1].x + 9, st.mall[1].y + 9
-  local F = D.find_block(st, M.FW, M.FH, 0, 0, mx, my, 150, function(F) local x, y = F:at(4, 2); return abs(x - mx) + abs(y - my) end)
-  E.log{event = "shop", item = "low-density-structure", why = not F and "no ground" or nil}
+  local F = D.find_block(st, w, h, 0, 0, mx, my, 150, function(F) local x, y = F:at(4, 2); return abs(x - mx) + abs(y - my) end)
+  E.log{event = "shop", item = item, why = not F and "no ground" or nil}
   if not F then return end
-  local e, fill = M.frames(F)
+  local e, fill = draw(F)
   local n0, ids = #st.units, {}
   E.emit(st, "shop", e)
   st.benches = st.benches or {}
-  st.benches[#st.benches + 1] = {give = {["low-density-structure"] = 0.11}, cap = 300, fill = fill}
+  st.benches[#st.benches + 1] = {give = {[item] = rate}, cap = cap, fill = fill}
   for i = n0 + 1, #st.units do ids[#ids + 1] = i end
   promote(st, ids)
+end
+local function frames(st, promote)
+  open(st, promote, "frames", "low-density-structure", M.FW, M.FH, M.frames, 0.11, 300)
+  open(st, promote, "tiles", "space-platform-foundation", M.TW, M.TH, M.tiles, 0.15, 300)
 end
 -- A chest beside the silo, filled by hand and later by robots with what lies in other chests. (Every tap takes half of what comes by until its own chest is full: rockets took twenty-nine thousand
 -- ticks each instead of nine, with three hundred and fifty blue chips and a hundred structures in those chests.) The robots' own two chests stand left and right of it.

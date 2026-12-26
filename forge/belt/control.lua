@@ -1335,7 +1335,7 @@ local function refill(st)
   local s, dry, full = E.surface(), defines.entity_status.no_minable_resources, defines.entity_status.waiting_for_space_in_destination
   local lines = {}
   for _, d in ipairs(st.designs) do
-    for key, L in pairs(d.lines) do if L.drawn then lines[#lines + 1] = {key = key, line = L, strip = L.strip} end end
+    for key, L in pairs(d.lines) do if L.drawn then lines[#lines + 1] = {key = key, line = L, strip = L.strip, second = d == st.D2} end end
     for i, b in ipairs(d.steam or {}) do if b.mod == 0 or b.drawn == b.modules then lines[#lines + 1] = {key = "steam", line = b, strip = b.strip, i = i} end end
   end
   table.sort(lines, function(p, q) if p.key ~= q.key then return p.key < q.key end return (p.i or 0) < (q.i or 0) end)
@@ -1346,6 +1346,9 @@ local function refill(st)
     for _, e in pairs(u.ents) do local m = e.e; if m and m.valid and m.type == "furnace" then o[1] = o[1] + 1; if m.status == defines.entity_status.no_ingredients then o[2] = o[2] + 1 end end end
   end end
   local rate = 0.5 * (1 + E.force().mining_drill_productivity_bonus)
+  -- Structures are what rockets wait for, and those are copper: that line of the second factory is dug at once. (Eight drills fed the twenty furnaces behind them. Every rocket waited for its structures
+  -- from 1,030,000 to 1,310,000, with four hundred blue chips lying ready and half of all other furnaces standing full.)
+  local thin = st.hand and st.silo and st.silo.valid and st.crew_up and (st.stock_seen["low-density-structure"] or 0) < 50 and (st.stock_seen["processing-unit"] or 0) > 2 * (st.stock_seen["low-density-structure"] or 0) + 20
   for _, x in ipairs(lines) do
     local L = x.line
     do
@@ -1373,7 +1376,7 @@ local function refill(st)
       L.hungry = o and o[2] >= 3 and o[2] >= o[1] / 3 and idle == 0 and live > 0 and (L.hungry or 0) + 1 or 0
       -- (an electric furnace takes five ore in eight seconds)
       -- (once the engineer has left: until then the freighter needs the belts, drills and hands more. One factory got twenty-four strips before that and landed a hundred thousand ticks later)
-      local more = st.hand and st.hand.away and L.hungry >= 5 and min(16, ceil(o[2] * 0.625 / rate)) or 0
+      local more = st.hand and (st.hand.away or thin and x.second and L.item == "copper-plate") and L.hungry >= 5 and min(16, ceil(o[2] * 0.625 / rate)) or 0
       -- (one strip after the other: the furnaces are hungry until it digs, and one mine was given sixteen drills more every half hour while the first of them still lay in the pockets. If
       -- one cannot be built at all, the next may be tried after a while)
       local short = ripe and L.peak > 0 and (due == 0 or game.tick - (L.dug or 0) > 150000) and (live <= 0.8 * L.peak and idle < 0.3 * live + 1 or more > 0)
@@ -1831,9 +1834,11 @@ local function plan(st)
       local rest_lim = post_silo and st.cfg.scratch.rest * 3 or st.cfg.scratch.rest
       for i, n in pairs(open) do if n > rest_lim then extra_steps = extra_steps or {}; extra_steps[i] = true; front = min(front or 1e9, i) end end
     end
-    -- Packs made by hand are the dearest thing of all: keep research ahead of construction so labs stay fed instead of stalling at tech walls.
-    if packs and front and (labs or 1e9) > front + (st.ring and st.ring.on and 5 or 2) then
-      if (left["iron-plate"] or 0) > (st.ring and st.ring.on and 150 or st.ring and 400 or 1200) and (left["copper-plate"] or 0) > (st.ring and st.ring.on and 80 or 300) then idle_packs = packs end
+    -- Packs made by hand are the dearest thing of all: they wait until a step close by cannot go on without the labs.
+    -- (unless plates lie about in heaps: then an idle mall makes some, after everything else. With the labs kept busy by hand instead, two hundred packs were made by tick 240,000,
+    -- a third less was built by 340,000, and robots came up to a hundred thousand ticks later)
+    if packs and front and (labs or 1e9) > front + 2 then
+      if (left["iron-plate"] or 0) > (st.ring and 400 or 1200) and (left["copper-plate"] or 0) > 300 then idle_packs = packs end
       packs = nil
     end
     st.labs_for = labs
@@ -1921,11 +1926,14 @@ local function plan(st)
   -- A rocket or two wait for their load, and with them everybody who wants to leave: what was put off until there is time, solar fields and furnaces that burn
   -- no more coal take none of it. (Batteries, steel and red circuits went into those, and the first kit was a hundred thousand ticks late.)
   local pressed = st.hand and st.wanting and game.tick - st.wanting < 1200
+  -- (the same from the day the labs know the silo until the first platform is ordered: its thousand plates of steel and the twelve hundred for the first pack went into furnaces and
+  -- solar fields as well. Held back until the platform works it gained nothing more)
+  local eager = pressed or st.hand and st.orbit and st.orbit.step == "cargo" and not st.orbits and not K.locked("rocket-silo")
   local function yields(u)
     -- (never what makes electricity while blocks are held back for want of it: the rocket waited for a load, that for new lines, those for power, and four poles for the boilers
     -- waited for the rocket. A third of one game went by like that)
     if st.held_t and u.kind:find("^steam") then return false end
-    return pressed and ((u.stage or 0) >= E.LATER or u.kind == "solar" and not st.held_t or u.kind == "up-prod" or u.kind == "up-tier" and u.bom["electric-furnace"]) and true or false
+    return eager and ((u.stage or 0) >= E.LATER or u.kind == "solar" and not st.held_t or u.kind == "up-prod" or u.kind == "up-tier" and u.bom["electric-furnace"]) and true or false
   end
   local spill = front and st.cfg.scratch.spill and game.tick - (st.front_t or 0) > st.cfg.scratch.spill
   -- Electric furnaces are the dearest part of a line, and without its belts they do nothing. (Fifty-six stood in the second factory without a piece of ore, with
@@ -2010,7 +2018,7 @@ local function plan(st)
         near = rich
       end
     end
-    if near and pressed and yields(u) then near = false end
+    if near and eager and yields(u) then near = false end
     if not near and ukind ~= "freight" or wall and not front and ustage > wall + ahead then
       if looked < look and not wall and not pressed and not (strict_focus and ustage > front + 1) then
         looked = looked + 1

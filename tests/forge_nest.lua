@@ -42,7 +42,12 @@ local big, small = nest(60, 0, true), nest(150, 0)
 assert(H.nest({}, fresh()) == small)
 -- after a death that nest is left alone
 h = fresh(); h.dig = {x = 150, y = 0, guns = {}}
-H.fell(h); assert(H.nest({}, h) == big)
+local tree = {valid = true, position = {x = 4, y = 7}}
+h.sites = {["pentapod-egg"] = small, wood = tree}
+H.fell(h)
+assert(not h.sites["pentapod-egg"], "a cached nest must not bypass the exclusion")
+assert(h.sites.wood == tree, "a different dig may already have won this decision")
+assert(H.nest({}, h) == big)
 assert(H.guarded(60, 0) and not H.guarded(150, 0))
 -- none left
 world.dry = function() return false end

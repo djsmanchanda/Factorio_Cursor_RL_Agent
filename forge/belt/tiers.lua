@@ -18,14 +18,13 @@ for _, l in pairs(M.FAMILY) do for i, n in ipairs(l) do RANK[n] = i end end
 -- Knowing how is not enough: a better furnace takes steel or advanced circuits by the hundred, a logistic chest only helps robots.
 local function can(st, n)
   if K.locked(n) then return false end
-  -- (in a new game steel is the scarcest thing of all before blue science: poles, pumpjacks, refineries and engines wait for it.
-  -- Steel-line furnaces still upgrade early below; once blue science runs and steel is plentiful, new Bus-1 smelters use steel furnaces too.)
+  -- (in a new game steel is the scarcest thing of all: poles, pumpjacks, refineries and robots wait for it. Furnaces get what is left over)
   if n == "steel-furnace" and st.hand then
-    if not st.miles.blue then return false end
+    -- (once blue science is known the electric ones are next: a furnace changed twice is a walk and a machine wasted)
+    if not K.locked("chemical-science-pack") then return false end
     local s = st.stock_seen and st.stock_seen["steel-plate"] or 0
-    local b = st.stock_seen and st.stock_seen["stone-brick"] or 0
-    st.steely = s > (st.steely and 80 or 160)
-    return st.steely and st.tapped["steel-plate"] ~= nil and (st.tapped["stone-brick"] ~= nil or b >= 60) or false
+    st.steely = s > (st.steely and 200 or 600)
+    return st.steely and st.robots_up and st.tapped["stone-brick"] ~= nil or false
   end
   if n == "steel-furnace" then return st.tapped["steel-plate"] ~= nil and st.tapped["stone-brick"] ~= nil end
   -- (two plates of steel each: with none being made, every machine still in line would wait for ever)
@@ -160,19 +159,13 @@ function M.upgrade(st)
   -- waits for steel: those go first. Electric ones follow as soon as their steel and red circuits are there: every one is a fire less to walk to, and stone
   -- furnaces, which are also half as quick, go before steel ones.
   local plenty, steel = true, st.stock_seen and st.stock_seen["steel-plate"] or 0
-  local brick = st.stock_seen and st.stock_seen["stone-brick"] or 0
-  local red_c = st.stock_seen and st.stock_seen["advanced-circuit"] or 0
-  local lines = st.hand and st.designs[1].lines or {}
-  local function unlit(u) local L = lines[u.kind:match("^(.*)%-smelt$") or ""]; return L and L.coal and not L.lit end
   if st.hand then
-    plenty = steel >= 100 and red_c >= 40
-    -- Fast-replace stone -> steel furnaces on steel lines (same 2x2 footprint, 2x steel output, ~96s payback, 0 red circuits, 0 power)
-    -- until electric furnaces are actually buildable. Avoid hand-upgrading 80+ iron/copper furnaces pre-blue so the engineer stays on oil/blue.
-    local elec_ready = not K.locked("electric-furnace") and st.tapped["advanced-circuit"] ~= nil
-    if #list == 0 and not busy["steel-furnace"] and not K.locked("steel-furnace") and not elec_ready and steel >= 18 and brick >= 40 then
+    plenty = steel >= 100 and (st.stock_seen["advanced-circuit"] or 0) >= 40
+    -- (never again once electric ones are near: that is a new fire in the place of an old one)
+    if #list == 0 and not busy["steel-furnace"] and not K.locked("steel-furnace") and K.locked("chemical-science-pack") and steel >= 12 and (st.stock_seen["stone-brick"] or 0) >= 40 then
       what = "steel-furnace"
-      for _, id in ipairs(cand) do local u = st.units[id]; if u.done and u.kind:find("steel") and #list < 8 then for _, e in ipairs(better(u)) do
-        if e.n == "stone-furnace" and e.want and not e.fixed and not e.up and not e.dead and #list < 8 then list[#list + 1] = e end
+      for _, id in ipairs(cand) do local u = st.units[id]; if u.done and u.kind:find("steel") and #list < 4 then for _, e in ipairs(better(u)) do
+        if e.n == "stone-furnace" and e.want and not e.fixed and not e.up and not e.dead and #list < 4 then list[#list + 1] = e end
       end end end
     end
   end
@@ -180,20 +173,15 @@ function M.upgrade(st)
     what = M.best(st, want)
     -- (as many as lie ready, a whole smelter in one visit: a hundred new furnaces once lay in the chests while they were put up by eights)
     local most = st.hand and what == "electric-furnace" and max(8, min(24, st.stock_seen and st.stock_seen[what] or 0)) or 8
-    -- Pass 0: unlit smelters (eliminates manual coal carrying). Pass 1: remaining stone furnaces (doubles speed).
-    -- Pass 2: lit steel furnaces already run at 2.0 speed with zero electric draw and zero manual fueling, so defer their electric swap
-    -- until bots fly and steel/red circuits are genuinely plentiful (still unlocks coal-belt sweep() late game without starving rockets/bots).
-    local swap_lit = not st.hand or (st.crew_up and steel >= 400 and red_c >= 150 and not (st.wanting and game.tick - st.wanting < 1200))
-    for pass = st.hand and want == "electric-furnace" and 0 or 2, 2 do
-      if #list == 0 and not busy[what] and (plenty or want ~= "electric-furnace") and (pass < 2 or want ~= "electric-furnace" or swap_lit) then
-        for _, id in ipairs(cand) do
-          local u = st.units[id]
-          if u.done and #list < most then for _, e in ipairs(better(u)) do
-            if e.want == want and (pass == 2 or pass == 1 and e.n == "stone-furnace" or pass == 0 and unlit(u)) and not e.fixed and not e.up and not e.dead and #list < most and RANK[what] > (RANK[e.n] or 0) then list[#list + 1] = e end
-          end end
-        end
-      end
-    end
+    -- (first of all those no coal belt found its way to, or that were drawn after the last one was)
+    local lines = st.hand and st.designs[1].lines or {}
+    local function unlit(u) local L = lines[u.kind:match("^(.*)%-smelt$") or ""]; return L and L.coal and not L.lit end
+    for pass = st.hand and want == "electric-furnace" and 0 or 2, 2 do if #list == 0 and not busy[what] and (plenty or want ~= "electric-furnace") then for _, id in ipairs(cand) do
+      local u = st.units[id]
+      if u.done and #list < most then for _, e in ipairs(better(u)) do
+        if e.want == want and (pass == 2 or pass == 1 and e.n == "stone-furnace" or pass == 0 and unlit(u)) and not e.fixed and not e.up and not e.dead and #list < most and RANK[what] > (RANK[e.n] or 0) then list[#list + 1] = e end
+      end end
+    end end end
     if #list > 0 then break end
   end end
   if #list == 0 then return end

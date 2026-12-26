@@ -467,12 +467,12 @@ function H.plan(st)
       -- (a camp that comes up one errand sooner has fifty robots building in the meantime, and a rocket that waits for its load keeps the next from being built)
       -- (so does all that was moved to the front of the queue because something waits for it: once marked on the ground it was one among a thousand pieces again, and the two machines
       -- for the blue chips of the silo stood sixty-seven thousand ticks after their technology, with four hundred red circuits and a thousand green ones lying ready)
-      local uhot = H.urgent(u)
+      local uhot, uvital = H.urgent(u), H.vital(u)
       local uroc = u.kind == "freight" or nil
       local upl = u.placed
       for i = n0 + 1, #todo do
         local q = todo[i]
-        q.old = upl; q.hot = uhot; q.rocket = uroc
+        q.old = upl; q.hot = uhot; q.rocket = uroc; q.vital = uvital
         if uhot and q.item then hot_map[q.item] = (uroc or hot_map[q.item] == 2) and 2 or 1 end
       end
       -- (twenty robots went for a walk of half an hour in the bag, while six did all the work at home)
@@ -723,6 +723,8 @@ end
 
 ---------------------------------------------------------------- doing
 local function give(h, n, q) return h.c.remove_item{name = n, count = q} end
+-- what lies in the chest of a bench, nil while there is none
+local function held(f) local x = alive(f); return x and x.get_item_count(f.item) or nil end
 local function count(h, n) return h.c.get_main_inventory().get_item_count(n) end
 local function put(h, x, n, q)
   q = min(q, count(h, n))
@@ -911,8 +913,9 @@ end
 -- that chest was swapped for a better one.)
 -- Nor can they see a chest that no roboport reaches. (Two crushers lay in one, half a tile too far out, for a hundred thousand ticks beside a full rocket.)
 local function blind(x) return x.type == "container" or x.type == "logistic-container" and not x.logistic_network end
+-- (Nor one that was put down in a plain chest for odds and ends: two packs lay there for six hundred thousand ticks, with a rocket ready and nothing else left to do.)
 local function stranded(h, q, x, i, mine)
-  local want = not q.store and blind(x) and h.ship and h.ship[i.name]
+  local want = not q.camp and blind(x) and h.ship and h.ship[i.name]
   return want and min(i.count, want - mine) or 0
 end
 -- One thing within reach, or nothing. Called again as soon as the hands are free.
@@ -975,13 +978,14 @@ local function work_here(st, h, moving, px, py)
       local inv = x.get_inventory(defines.inventory.lab_input)
       for n, q in pairs(st.pilot.feed or {}) do
         local d = q - inv.get_item_count(n)
-        if d > 0 and qput(x, n, d) > 0 then h.cool = now + 6; return true end
+        if d > 0 and d >= min(q, 3) and qput(x, n, d) > 0 then h.cool = now + 6; return true end
       end
     end
   end end end
   if st.benches then for _, b in ipairs(st.benches) do for _, f in ipairs(b.fill) do if f.lack and near(f) then
     local x = alive(f)
-    if x and qput(x, f.item, f.lack) > 0 then f.lack = nil; h.cool = now + 6; return true end
+    local q = x and H.share(b, f, count(h, f.item), held) or 0
+    if q > 0 and qput(x, f.item, q) > 0 then f.lack = nil; h.cool = now + 6; return true end
   end end end end
   local gx0, gx1 = floor((px - REACH) / 16), floor((px + REACH) / 16)
   local gy0, gy1 = floor((py - REACH) / 16), floor((py + REACH) / 16)
@@ -1075,12 +1079,13 @@ local function work_here(st, h, moving, px, py)
               end
             end
           end
+          -- Immediately return space items and ship items to logistic/store chests whenever passing by
+          -- (any chest that robots see will do where every store is a plain one)
+          if not q.camp and (q.store or h.no_store) and not blind(x) and h.ship then for n in pairs(h.ship) do
+            local rest = qcount(n) - (h.need[n] or 0)
+            if rest > 0 and qput(x, n, rest) > 0 then q.look = now; h.cool = now + 6; return true end
+          end end
           if q.store and not q.camp then
-            -- Immediately return space items and ship items to logistic/store chests whenever passing by
-            if not blind(x) and h.ship then for n in pairs(h.ship) do
-              local rest = qcount(n) - (h.need[n] or 0)
-              if rest > 0 and qput(x, n, rest) > 0 then q.look = now; h.cool = now + 6; return true end
-            end end
             for _, i in pairs(main_inv.get_contents()) do
               local n = i.name
               local keep_n = max(h.need[n] or 0, h.ahead and h.ahead[n] or 0, carry_cap(st, h, n))
@@ -1093,7 +1098,8 @@ local function work_here(st, h, moving, px, py)
                 or ((n == "iron-ore" or n == "copper-ore") and not h.melt and st.tapped and st.tapped["iron-plate"])
                 or (not blind(x) and st.robots_up and carry_cap(st, h, n) == 0)
                 or (free < 20)
-              if dump and i.count > keep_n then
+              -- (never what a rocket waits for into a chest that no robot sees)
+              if dump and i.count > keep_n and not (blind(x) and h.ship and h.ship[n]) then
                 local k = qput(x, n, i.count - keep_n)
                 if k > 0 then q.look = now; h.cool = now + 6; return true end
               end
@@ -1134,7 +1140,14 @@ local WILD = {["iron-ore"] = "iron-stromatolite", ["copper-ore"] = "copper-strom
 local ROTS                               -- trees that give spoilage (a boompuff blows up in the face of whoever cuts it)
 -- What was out of reach, behind lava or a lake, is not tried for ever.
 local function tough(h, x) return h.tough and h.tough[floor(x.position.x) .. "," .. floor(x.position.y)] end
-local function spare_it(h, x, y) h.tough = h.tough or {}; h.tough[floor(x) .. "," .. floor(y)] = true end
+local function spare_it(h, x, y)
+  h.tough = h.tough or {}
+  h.tough[floor(x) .. "," .. floor(y)] = true
+  -- A cached site bypasses the next search. Keep other sites already offered in this decision.
+  for item, site in pairs(h.sites or {}) do
+    if not site.valid or tough(h, site) then h.sites[item] = nil end
+  end
+end
 -- What defends a nest: wrigglers, and on legs (another type) stompers and strafers, which take five turrets apart.
 local FOES = {"unit", "spider-unit"}
 local function foes(x, y, r) return E.surface().find_entities_filtered{type = FOES, force = "enemy", position = {x, y}, radius = r} end
@@ -1255,10 +1268,22 @@ local function refuge(h)
   end end
   return best
 end
+-- How much of `mine` goes into the chest `f`: machines side by side get the same. (All went into the first chest: one of two machines for blue chips had six hundred green circuits and no
+-- red one, the other red ones only. Each stood still for two thirds of the time, and the silo waited a hundred thousand ticks for its chips.)
+function H.share(b, f, mine, held)
+  local n, sum = 0, mine
+  for _, q in ipairs(b.fill) do if q.item == f.item then local k = held(q); if k then n, sum = n + 1, sum + k end end end
+  return min(f.lack or 0, mine, max(0, ceil(sum / max(1, n)) - (held(f) or 0)))
+end
 -- An errand that comes to nothing: arrived, and there is nothing to put down or take. For ten seconds that can be a matter of waiting; then the same place is left alone for a minute.
 -- (The nearest errand always won again: one engineer stood for two hundred thousand ticks before a full chest of the mall with parts for it, and a half loaded rocket waited.)
 -- What the engineer builds and fetches for before all that merely lies nearer: a camp, a rocket's load, and whatever was moved to the front of the queue (`promote`, control.lua).
 function H.urgent(u) return u.kind == "camp" or u.kind == "freight" or u.first or nil end
+-- What the rest of the factory runs on: a well that is not joined up, or its pipe.
+function H.vital(u) return u.kind:find("crude$") ~= nil or u.kind:find("jack$") ~= nil end
+-- What such a place is worth once its parts have lain in the bag for five minutes, `way` ticks off: more than anything that merely lies nearer. (Three pipes to a well three hundred and seventy
+-- tiles off were never worth the walk. Without its oil the workshop made no engine and no battery for four hundred thousand ticks, and there was not one robot.)
+function H.overdue(age, way) return age > 18000 and 6 * (way + 60) or 0 end
 -- Does the factory lack what a bench makes (`short`: mrp.lua)?
 function H.wanted(st, b)
   for n in pairs(b.give) do if (st.short and st.short[n] or 0) > 0 then return true end end
@@ -1353,31 +1378,16 @@ local function decide(st, h, hx, hy)
     if d and count(h, n) >= min(d, max(20, d / 10)) then offer(p.at.x, p.at.y, 15000, "silo"); break end
   end end end end
   -- (an empty chest counts for more the longer it is empty: fifty engines once went for a walk of half an hour while the silo waited for what is made of them)
-  for _, b in ipairs(st.benches or {}) do for _, f in ipairs(b.fill) do if f.lack and count(h, f.item) >= min(20, f.lack) then
+  for _, b in ipairs(st.benches or {}) do for _, f in ipairs(b.fill) do if f.lack and H.share(b, f, count(h, f.item), held) >= min(20, f.lack) then
     local x = alive(f)
     if x then
-      offer(f.x, f.y, H.feed(st, b, f, x.get_item_count(f.item), count(h, f.item), now), "bench")   -- (every one of them: a hundred engines in the chest once hid that there was not one circuit)
+      offer(f.x, f.y, H.feed(st, b, f, x.get_item_count(f.item), H.share(b, f, count(h, f.item), held), now), "bench")   -- (every one of them: a hundred engines in the chest once hid that there was not one circuit)
     end
   end end end
-  local p_dry = false
   for _, l in ipairs(st.pilot and st.pilot.labs or {}) do
     local x = alive({ent = l})
-    if x then
-      local linv = x.get_inventory(defines.inventory.lab_input)
-      for n, q in pairs(st.pilot.feed or {}) do
-        if count(h, n) > 0 and q > 0 then
-          local has = linv.get_item_count(n)
-          if has < 2 then
-            p_dry = true
-            st.pilot.dry_t = st.pilot.dry_t or now
-            offer(l.x, l.y, (has == 0 and 900 or 450) + min(2500, (now - st.pilot.dry_t) / 2), "labs")
-            break
-          end
-        end
-      end
-    end
+    if x then for n, q in pairs(st.pilot.feed or {}) do if count(h, n) > 0 and x.get_inventory(defines.inventory.lab_input).get_item_count(n) < 1 and q > 0 then offer(l.x, l.y, 100, "labs"); break end end end
   end
-  if st.pilot and not p_dry then st.pilot.dry_t = nil end
   -- blueprints, marks and orders
   spots = {}
   local ready_t = st.silo and st.silo.valid and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready
@@ -1400,6 +1410,7 @@ local function decide(st, h, hx, hy)
       if o[3] < 200 then o[3] = o[3] + (q.k <= 3 and 12 or 5) end
     end
     if q.hot then o.hot = true end
+    if q.vital and usable then o.first = min(o.first or now, q.old or now) end
     if q.port then o.port = true end
     if q.t == "load" and q.l.rocket and laden then o.off = true end
   end end
@@ -1433,6 +1444,7 @@ local function decide(st, h, hx, hy)
     local old = min(3000, max(0, now - q[4] - 7200) / 15)
     if q.off then offer(q[1], q[2], 60000, "rocket")
     elseif q.port then offer(q[1], q[2], 15000, "port")
+    elseif q.first and H.overdue(now - q.first, 0) > 0 then offer(tx, ty, max(1500 + q[3], H.overdue(now - q.first, max(0, dist(tx, ty) - 7) / spd)), "build")
     elseif q.hot then offer(tx, ty, 1500 + q[3], "camp")
     elseif go_out or st.outpost or old > 0 or dist(tx, ty) < 45 then offer(tx, ty, (q[3] + 20) * (go_out and st.cfg.scratch.keen or 1) + old, "build") end
   end
@@ -1456,7 +1468,11 @@ local function decide(st, h, hx, hy)
   for _, q in pairs(spots) do offer(q[1], q[2], q[3], "fetch") end
   local ship = false
   for n in pairs(h.ship or {}) do ship = ship or count(h, n) > (h.need[n] or 0) end
-  if ship then for _, q in ipairs(h.out) do if q.store and not q.camp and not q.corpse then
+  if ship then
+    h.no_store = true
+    for _, q in ipairs(h.out) do local x = q.store and not q.camp and alive(q); if x and not blind(x) then h.no_store = nil; break end end
+  end
+  if ship then for _, q in ipairs(h.out) do if (q.store or h.no_store) and not q.camp and not q.corpse then
     local x = alive(q)
     if x and not blind(x) and x.get_inventory(CHEST).count_empty_stacks() > 0 then offer(q.x, q.y, h.ship["space-platform-starter-pack"] and count(h, "space-platform-starter-pack") > 0 and 15000 or 200, "ship") end
   end end end
@@ -1727,7 +1743,10 @@ function H.tick(st)
       d.at = d.at or h.stand_at or H.firm(s, d.x, d.y, c.position.x, c.position.y)
       if not (x and x.valid) or not d.at or now - d.t > 7200 then
         -- (no way there, or no ground for a turret: another one next time)
-        if x and x.valid then spare_it(h, d.x, d.y) end
+        if x and x.valid then
+          spare_it(h, d.x, d.y)
+          E.log{event = "nest", n = d.n, eggs = 0, took = now - d.t, why = "no way there"}
+        end
         h.sites["pentapod-egg"] = nil
         h.dig, h.dig_e, h.goal = nil, nil, nil
         return
@@ -1793,7 +1812,7 @@ function H.tick(st)
     if not (x and x.valid) or h.dig.until_ and count(h, h.dig.item) >= h.dig.until_ or now - h.dig.t > (h.dig.limit or 3600) then
       -- a minute's walk and still not there, though it is close by or nobody has moved: something lies in between
       if x and x.valid and not h.dig.limit and not h.dig.since and now - h.dig.t > 3600 and (away(c, h.dig.x, h.dig.y) < 40 or away(c, h.dig.from[1], h.dig.from[2]) < 10) then
-        spare_it(h, h.dig.x, h.dig.y); h.sites = {}
+        spare_it(h, h.dig.x, h.dig.y)
       end
       -- a tree boxed in by what was built round it: it falls from where the engineer stands, or it would hold up that place for ever
       if x and x.valid and h.dig.limit then

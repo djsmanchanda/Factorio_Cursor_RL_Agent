@@ -36,4 +36,16 @@ st.short = {["steel-plate"] = 50}
 assert(H.feed(st, bench, fill(800), 0, 600, 0) == 200)
 -- the chest beside the silo as before
 assert(H.feed(st, {give = {["rocket-part"] = 0}, silo = true}, {keep = 100, lack = 100}, 0, 20, 0) == 15000)
+-- two machines side by side share what the engineer brings, and one with plenty leaves it to the other
+local a, b2, r2 = {item = "green", lack = 800, has = 0}, {item = "green", lack = 700, has = 100}, {item = "red", lack = 80, has = 5}
+local two = {fill = {a, b2, r2}}
+local function held(f) return f.has end
+assert(H.share(two, a, 600, held) == 350 and H.share(two, b2, 600, held) == 250, "both end up with 350")
+b2.has = 700; assert(H.share(two, a, 600, held) == 600 and H.share(two, b2, 600, held) == 0)
+b2.has = nil; assert(H.share(two, a, 600, held) == 600, "a chest that does not stand yet gets no share")
+assert(H.share(two, r2, 300, held) == 80 and H.share(two, r2, 30, held) == 30)
+-- a well far off that waits for three pipes: after five minutes worth more than a cell full of work round the corner
+assert(H.vital{kind = "c-crude"} and H.vital{kind = "jack"} and not H.vital{kind = "c-iron-mine"})
+local far = 370 / 0.15
+assert(H.overdue(17000, far) == 0 and H.overdue(19000, far) / (far + 60) > 220 / (10 / 0.15 + 60))
 print("ok")
