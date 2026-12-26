@@ -53,6 +53,40 @@ All games get large memory pages from Linux (`forge.env`): 13% faster, same resu
 **A limit for one machine.** A file `at_once` in the lab folder with a number in it, such as `2`, holds back every game started with `forge.run` until fewer than that many run there (`forge.turn`),
 whoever started them, a visible one included. Without the file there is no limit. Starship, the user's desktop, has one.
 
+### One queue for Starship
+
+Use `python3 forge/fifo.py add NAME TICKS --cfg '{"start":"scratch","map":"rich-1","stop_at":"none"}'` from any worktree with this runner.
+For another worktree, supply `--mod PATH/TO/forge/belt`. Use an existing lab map or omit the map for the playground.
+To continue a Forge server save at its existing speed to an absolute tick, use `--resume PATH/TO/SAVE.zip` in place of `--cfg`.
+The replay watches the saved game's forge.jsonl reports and stops at the first poll past the requested tick. Choose a save with reporting enabled.
+Submissions copy the mod and save immediately. A name already on disk is refused. `python3 forge/fifo.py status` lists the tickets in submission order.
+A failed or timed-out game keeps its run folder. Check stdout.txt and the last event for the actual outcome, especially for fixture games.
+
+One operator starts one worker per lab from a frozen copy of forge.py and fifo.py. Use a user unit with a deadline long enough for the queue, e.g.
+`systemd-run --user --collect --unit forge-fifo -p RuntimeMaxSec=8h --setenv=FORGE_LAB="$FORGE_LAB" /usr/bin/python3 "$PWD/forge/fifo.py" work`
+with FORGE_LAB set to an absolute path. It keeps accepting jobs until the unit deadline. The default worker leaves 60+ seconds between starts,
+requires 7 GiB available and counts all Factorio processes against the lower of seven and at_once. The default game timeout is three hours after admission.
+Older forge.run jobs share the launch lock but have no ticket. Submit all new Starship games through the FIFO for ordering.
+After an interrupted worker, inspect any .running tickets and their logs before resubmitting unfinished work under new names.
+
+### Tracing a belt run
+
+Set `"trace_ticks":true` on a disposable game to record the state after every simulation tick. The recorder writes
+`script-output/ticks.tsv` on changes and every 600 ticks. Each row covers its tick through the tick before the next row.
+The last observation alone says nothing about subsequent ticks. The tab-separated columns are
+
+    tick  world  engineer  technology  lab_state  construction_total  available  silo_parts  silo_status  ship_location  queued  active  power_hold  research_wall  plan_tick
+
+The walking flag means commanded movement. Lab progress means an increase since the previous tick on the same research.
+Robot counts cover the home network. The last three flags mark a power constraint, a research constraint and a planner invocation.
+A resource can be busy in parallel with another. This optional trace adds I/O and does not measure CPU time.
+
+For campaign archives with the older 60-tick `script-output/trace.jsonl` and 600-tick `forge.jsonl` reports, use
+`python3 forge/critical.py OUTPUT RUN_DIR ...`. Open OUTPUT/index.html to select a run and target.
+Each stack follows the latest observed prerequisite back from that target. Its width is elapsed game time and its top
+frame is the resource state sampled during that interval. This is a partial dependency graph for the default itinerary.
+Missing dependencies, activity within a sample and alternative schedules cannot be recovered. Verify savings with paired games.
+
 ## Rules it keeps
 
 - Everything is a blueprint ghost, paid for with real items and built by robots. Nothing is spawned.
