@@ -58,7 +58,7 @@ def ops(tmp_path, monkeypatch):
     origin = dict(owner="t3:test", commit="a"*40, branch="topic", mod_sha256=runner.mod_digest(mod))
 
     def add(name, **kwargs):
-        return runner.submit(name, 100, mod, kwargs.pop("cfg", {}), save=save, origin=origin,
+        return runner.submit(name, kwargs.pop("ticks", 100), mod, kwargs.pop("cfg", {}), save=save, origin=origin,
                              seconds=kwargs.pop("seconds", 90), **kwargs)
 
     calls = []

@@ -40,6 +40,13 @@ Use `--mod PATH/TO/forge/belt` on `add` for another checkout. Use `--resume SAVE
 
 ## Control a running host
 
+A resumed game or a game of at least one million ticks reserves at least 4 GiB
+on Miniship and 6 GiB on Starship, including when the worker considers a short
+backfill alongside it. The separate host reserves stay at 3 and 6 GiB respectively.
+The lab's `game_gib` can raise the per-game budget. The worker reports its
+long-game minimum as `long_game_gib` in JSON status. Drain and re-freeze an
+older worker before using these defaults.
+
 ```sh
 python3 forge/fifo.py mode single --minutes 30
 python3 forge/fifo.py mode many

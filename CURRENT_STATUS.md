@@ -461,3 +461,6 @@ Removed dead branches and unused calculations, and shared script loading and Lua
 ## 2026-12-26 20:47 IST — Labs switch research when production science runs short
 When more than half the labs lack purple packs, they can switch to available research. The offline regression checks the switch, recovery and behavior without an alternative.
 In paired replays from 1.2M saves on `5844e772`, rich-1 discovered Gleba at 1,272k vs 1,457k and returned from Vulcanus at 1,672k vs 1,735k. Rich-4 returned at 1,711k vs 1,717k but discovered Fulgora 28k later. One pair per map, no game from tick zero. Use a new belt mod freeze for future games or continued saves.
+
+## 2026-12-26 22:06 IST — Host-specific long-game reservations
+[Forge Operations](forge/COMPUTE.md#what-the-launch-check-does) now budgets at least 4 GiB per long game on Miniship and 6 GiB on Starship. Host reserves stay at 3 and 6 GiB. Both admission boundaries, short backfills and larger operator overrides passed. Drain games and freeze a new worker to activate the policy.

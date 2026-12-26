@@ -5,25 +5,28 @@
 
 1. Keep one update thread per Forge game. The [24 December measurements](../docs/overhaul/evidence/forge_threads_20261224.json) at tick 660,000 showed 2,457 ticks/s on one update thread and 2,004 on sixteen.
 2. Use one lab and one FIFO worker per host. Use the same absolute `FORGE_LAB` in every worktree. Start the [frozen operations worker](OPERATIONS.md) before using blocking clients. Queue short fixtures separately in time from long multi-planet games so the reservation can match the workload.
-3. Put a positive number of GiB per game in the lab's optional `game_gib` file. Size long runs from late-game measurements. The default 2.5 is the historic starting estimate. A 7 GiB reservation covers the larger of the two sampled games below by only a small margin. Use representative full runs before raising concurrency. `at_once` and the FIFO's `--limit` remain upper bounds.
+3. Put a positive number of GiB per game in the lab's optional `game_gib` file. The short-game default is 2.5 GiB. For older or unusually large builds, increase the allowance based on measured late-game peaks. `at_once` and the FIFO's `--limit` remain upper bounds.
 4. Compare completed games per hour and aggregate ticks/s at matched horizons. Track the service's memory and swap peaks, temperatures, failures and jobs still waiting. Increase by one slot at a time only while useful throughput improves and memory headroom holds.
 
 ### What the launch check does
 
 Before each launch the runner takes the lab lock, reads Linux `MemAvailable`, and counts running games.
 For each process launched from this lab's engine path it reserves any positive difference between
-`game_gib` and current anonymous resident memory (`RssAnon`). The host has already charged the
+the effective per-game budget and current anonymous resident memory (`RssAnon`). The host has already charged the
 resident pages. Leave 3 GiB on Miniship or 6 GiB on desktop hosts for other work, plus one game reservation for the new job and the sum
 of those growth allowances. A worker's `--memory` floor also has to be met.
 
-For example, a 4 GiB reservation and games at 0.5 and 5 GiB require at least 10.5 GiB available
+For example, on Miniship a 4 GiB reservation and games at 0.5 and 5 GiB require at least 10.5 GiB available
 before starting another game. The first one can still grow by 3.5 GiB within its allowance.
 The second already exceeds its allowance. This is an admission estimate, never a hard memory limit.
 
 The worker counts all Factorio processes against the lower of its configured limit and
 `at_once`. A replay or a request for at least one million ticks raises the per-game floor
-to 7 GiB for the whole admission calculation while it is active or about to start.
-This conservative estimate can leave some capacity unused. A higher `game_gib` still applies.
+to **4 GiB on Miniship** or **6 GiB on Starship and other desktop hosts** for
+the whole admission calculation while it is active or about to start. A higher
+`game_gib` still applies. These estimates can be exceeded. Some older builds
+used over 6 GiB per game. Check `long_game_gib` in `fifo.py status --json`
+to verify which minimum the frozen worker uses.
 The worker checks these limits before admission and keeps reaping children while blocked.
 Use one lab and drain older launchers before switching. The worker cannot reclaim memory
 already allocated by a game or guarantee headroom after an unexpected increase.
@@ -96,9 +99,10 @@ mod. Median peak RSS fell 25.8%.
 
 For a memory-only estimate, the largest observed peaks plus 20% give about
 1.51 and 1.13 GiB per replay. A 5 GiB game budget would fit three and four
-respectively. That fourth simultaneous replay remains unverified. Keep the
-7 GiB long-game allowance until matched multi-planet runs from tick zero
-measure the high-water mark through the later planets.
+respectively. That fourth simultaneous replay remains unverified. The earlier
+recommendation of 7 GiB per long game predated the [host-specific
+minimums](#what-the-launch-check-does). These replays did not measure peak
+memory across a full multi-planet game from tick zero.
 
 ### Experiments on the shared base
 

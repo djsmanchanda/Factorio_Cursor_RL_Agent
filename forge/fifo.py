@@ -272,6 +272,10 @@ class Manager:
         self.newest = self.reason = self.quota = None
         self.draining = False
 
+    @property
+    def long_game_gib(self):
+        return 6 if self.worker["desktop"] else 4
+
     def reap(self):
         for game in self.active.copy():
             try:
@@ -316,7 +320,8 @@ class Manager:
         if self.active and self.active[-1].d.name not in ticks:
             self.control.rates, self.control.total = {}, None
         state = dict(time=time.time(), worker=worker, mode=mode, target=target, reason=reason, health=health,
-                     aggregate_tps=self.control.total, tps=self.control.rates, quota_cores=self.quota, available_seconds=round(self.deadline-now),
+                     long_game_gib=self.long_game_gib, available_seconds=round(self.deadline-now),
+                     aggregate_tps=self.control.total, tps=self.control.rates, quota_cores=self.quota,
                      active={g.d.name: dict(tick=g.tick, pid=g.p.pid, started=g.meta["started"]) for g in self.active},
                      waiting=len(list(self.jobs.glob("*.waiting"))))
         forge.atomic(self.jobs / "status.json", state)
@@ -352,7 +357,8 @@ class Manager:
             # while any long game is resident, including during short backfills.
             long_game = any(j["resume"] or j["ticks"] >= 1_000_000 for j in [job, *(g.job for g in self.active)])
             if not forge.capacity(self.worker["limit"], self.worker["memory"],
-                                  reserve=6 if self.worker["desktop"] else 3, minimum=7 if long_game else 0):
+                                  reserve=6 if self.worker["desktop"] else 3,
+                                  minimum=self.long_game_gib if long_game else 0):
                 return "memory reservation or process cap"
             if not ticket.exists() or read_ticket(ticket) != job:
                 return "queue changed"
