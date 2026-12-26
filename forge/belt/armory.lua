@@ -67,6 +67,27 @@ local function diagnostic(m)
   return state
 end
 
+-- Steam needs a continuous ice supply. Stop lower-priority requests before
+-- the last ice in the boiler hopper is used. A blackout also stops the bots
+-- and separator that would otherwise deliver the next batch.
+local function reserve_ice(a, r, net)
+  if not (live(r.hopper) and live(r.scienceIce) and live(r.floorIce)) then return end
+  local fuel = count(r.hopper, "ice")
+  local available = net.get_item_count("ice")
+  local hold = fuel < 16 or available < 25 or (a.conserve == true and (fuel < 32 or available < 100))
+  if hold == (a.conserve == true) then return end
+  for _, job in ipairs{{r.scienceIce, 12}, {r.floorIce, 50}} do
+    local sec = job[1].get_requester_point().sections[1]
+    if hold then
+      if sec and sec.filters_count > 0 then sec.clear_slot(1) end
+    else
+      E.ask(job[1], {ice = job[2]})
+    end
+  end
+  a.conserve = hold
+  E.log{event = "polar_ice", hold = hold, hopper = fuel, stock = available}
+end
+
 function M.tend(col)
   local a, r = col.armory, col.role
   local shop, chip, gun = r[CRYO], r[M.CHIP], r[M.GUN]
@@ -81,6 +102,7 @@ function M.tend(col)
     a.ready, a.home, a.imports, a.launch = false, nil, nil, nil
     return
   end
+  reserve_ice(a, r, net)
   for name, id in pairs(a.waiting) do
     if net.get_item_count(name) > 0 then
       col.queue[#col.queue + 1] = id

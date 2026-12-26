@@ -86,6 +86,19 @@ assert(asks(r.workshop, "superconductor") == 20)
 r[CRYO].products_finished, r["cryogenic-science-pack"] = 3, {valid = true}
 M.tend(col)
 assert(not next(r.workshop.ask) and a.step == "quantum research" and #col.queue == 1)
+r.hopper, r.scienceIce, r.floorIce = inventory(), requester(), requester()
+package.loaded.engine.ask = function(box, q) box.get_requester_point().sections[1].set_slot(1, {value={name="ice"},min=q.ice}) end
+package.loaded.engine.ask(r.scienceIce, {ice=12})
+package.loaded.engine.ask(r.floorIce, {ice=50})
+r.hopper.ice, stock.ice = 12, 55
+M.tend(col)
+assert(a.conserve and asks(r.scienceIce,"ice")==0 and asks(r.floorIce,"ice")==0)
+r.hopper.ice = 35
+M.tend(col)
+assert(a.conserve, "do not reopen both consumers before the ice reserve recovers")
+stock.ice = 110
+M.tend(col)
+assert(not a.conserve and asks(r.scienceIce,"ice")==12 and asks(r.floorIce,"ice")==50)
 force.recipes[CHIP].enabled = true
 M.tend(col)
 assert(a.step == "electromagnetic plant" and a.imports[M.EMP] == 1)

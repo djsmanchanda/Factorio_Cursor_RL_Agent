@@ -37,7 +37,8 @@ run(function(st, col, t)
       return {status = status[x.status], energy = x.energy, heat = x.type == "reactor" and x.temperature or nil,
         fuel = x.type == "reactor" and x.get_fuel_inventory().get_item_count() or nil}
     end
-    E.log{event = "pickup", reactors = {inspect(r.core0),inspect(r.core1)}, ice = inspect(r.melt),
+    E.log{event = "pickup", reactors = {inspect(r.core0),inspect(r["core-1"])}, ice = inspect(r.melt), hopper = r.hopper and r.hopper.valid and r.hopper.get_item_count("ice"),
+      separator = inspect(r["ammoniacal-solution-separation"]), reserve = col.stock_seen.ice or 0,
       lab = inspect(r[A.PACK]), chip = inspect(r[M.CHIP]), gun = inspect(r[M.GUN]), aboard = aboard, packs = stats.get_input_count(A.PACK), processors = stats.get_input_count(M.CHIP),
       guns = stats.get_input_count(M.GUN), plants = stats.get_input_count("cryogenic-plant"), sent = st.sent,
       pending = st.cargo, queue = #col.queue, active = #col.active, step = col.armory.step}
