@@ -370,3 +370,6 @@ Lifecycle: nothing.
 
 ## 2026-12-26 05:58 IST — Forge resumes pre-cargo saves
 Rebuild the cached materials forecast if a save predates the cargo field. The unmodified rich control crashed at ahead.lua:131 on the 1.2M save. The regression test reproduced it, the fast gate passed (939 passed, one skipped), and dry26brichctrl-1 advanced past 1.21M. Update the mod on older saves, no new world required.
+
+## 2026-12-26 06:02 IST — Shared Starship FIFO
+The lab now admits at most seven games. forge/fifo.py freezes each submission and counts live processes and available RAM before admission. Duplicate refusal and ordering test passed, fast gate passed (939 passed, one skipped). The first no-camp game started alongside six others and the next waited. Use the shared worker for new jobs. No game changes.

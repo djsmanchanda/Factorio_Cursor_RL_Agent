@@ -86,11 +86,12 @@ def env():
     return {**os.environ, "GLIBC_TUNABLES": (old + ":" if old else "") + "glibc.malloc.hugetlb=1"}
 
 
-def stage(name, mod_dir, save, threads=1):
+def stage(name, mod_dir, save, threads=1, *, replace=True):
     d = LAB / "runs" / name
-    if d.exists():
+    if replace and d.exists():
         shutil.rmtree(d)
-    (d / "mods").mkdir(parents=True)
+    d.mkdir(parents=True)
+    (d / "mods").mkdir()
     shutil.copytree(mod_dir, d / "mods" / "factorio_forge")
     (d / "mods/mod-list.json").write_text(json.dumps({"mods": [{"name": m, "enabled": True} for m in MODS]}))
     (d / "config.ini").write_text(f"[path]\nread-data={LAB}/runtime/data\nwrite-data={d}\n[other]\ncheck-updates=false\n"
