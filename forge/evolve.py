@@ -119,12 +119,12 @@ def survivors(pop, size, niche=5):
     return out
 
 
-def evaluate(name, g, ticks, mod_dir):
-    r = forge.run(name, decode(g, ticks), mod_dir=mod_dir, timeout=1200)
+def evaluate(name, g, ticks, mod_dir, origin):
+    r = forge.run(name, decode(g, ticks), mod_dir=mod_dir, timeout=1200, origin=origin)
     c = cost(r, ticks)
     reps = [x for x in r["rows"] if x["event"] == "report"]
     out = {"cost": c, "g": g, "code": r["code"], "wall": r["wall"], "miles": forge.milestones(r), "res": reps[-1]["research"] if reps else None, "err": r["error"][:300]}
-    shutil.rmtree(r["dir"], ignore_errors=True)
+    out["run"] = r.get("name", name)
     return out
 
 
@@ -135,10 +135,10 @@ def main():
     ap.add_argument("--phases", help="JSON list of [px, py] to start fresh genomes from"); ap.add_argument("--seed", type=int, default=1); ap.add_argument("--resume", nargs="*", default=[]); ap.add_argument("--heat", type=float, default=1.0)
     a = ap.parse_args()
     rng = random.Random(a.seed)
-    root = forge.LAB / "evolve" / a.run
-    root.mkdir(parents=True, exist_ok=True)
+    root = forge.LAB / "evolve" / forge.validate_name(a.run)
+    root.mkdir(parents=True)
     mod = root / "mod"
-    if mod.exists(): shutil.rmtree(mod)
+    origin = forge.provenance(forge.ROOT / "forge/mod")
     shutil.copytree(forge.ROOT / "forge/mod", mod)   # freeze the code under test
     pop, start, n, best = [], time.monotonic(), 0, 9e9
     failed = 0
@@ -168,7 +168,7 @@ def main():
             n += 1
             name = f"ev-{a.run}-{n}"
             submitted = time.monotonic()
-            live[ex.submit(evaluate, name, g, a.ticks, mod)] = (name, g, submitted)
+            live[ex.submit(evaluate, name, g, a.ticks, mod, origin)] = (name, g, submitted)
         for _ in range(a.workers): spawn()
         while live:
             done, _ = cf.wait(live, return_when=cf.FIRST_COMPLETED)

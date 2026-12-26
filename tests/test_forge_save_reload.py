@@ -3,9 +3,6 @@
 is skipped where that is missing. Takes about three minutes; most of it is the flight to the other planet."""
 import importlib.util
 import json
-import socket
-import subprocess
-import time
 from pathlib import Path
 
 import pytest
@@ -25,26 +22,10 @@ def reports(d):
 
 def serve(name, cfg, save_at=SAVE_AT, end=END, *, mod_dir=ROOT / "forge/belt", command="forge"):
     """Build with Forge on a server, save at `save_at`, carry on to `end`. Returns the run directory."""
-    d = forge.stage(name, mod_dir, ROOT / "saves/mod_playground.zip")
-    (d / "saves").mkdir(exist_ok=True)
-    (d / "server.json").write_text(json.dumps({"name": name, "description": "", "visibility": {"public": False, "lan": False}, "auto_pause": False,
-        "require_user_verification": False, "autosave_interval": 0, "non_blocking_saving": False}))
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    with open(d / "stdout.txt", "w") as out:
-        p = subprocess.Popen([str(forge.LAB / "runtime/bin/x64/factorio"), "-c", str(d / "config.ini"), "--mod-directory", str(d / "mods"), "--start-server",
-            str(d / "start.zip"), "--server-settings", str(d / "server.json"), "--bind", f"127.0.0.1:{port}"], stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT, cwd=d, text=True)
-        try:
-            p.stdin.write(f"/{command} " + json.dumps({"save_at": save_at, "speed": 1000, **cfg}) + "\n")
-            p.stdin.flush()
-            stop = time.time() + 420   # drawing two buses takes minutes on a busy machine
-            while time.time() < stop and p.poll() is None and max(reports(d), default=0) < end:
-                time.sleep(0.5)
-        finally:
-            p.terminate()
-            p.wait(30)
-    return d
+    result = forge.run(name, {"save_at": save_at, "speed": 1000, **cfg}, mod_dir=mod_dir,
+                       timeout=420, command=command, end=end, load_rows=False)
+    assert result["code"] == 0, result["error"]
+    return Path(result["dir"])
 
 
 @pytest.mark.parametrize("name, cfg", [("all", {"start": "base", "campus": True, "space": True}), ("no-research", {"start": "base", "known": "none"}),

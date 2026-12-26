@@ -4,8 +4,7 @@
 Start new work from `codex/forge-session-1226`. The [shared base and evidence](BASELINE.md) identify the merged fixes, the frozen comparison build and the experiments still on separate branches.
 
 Forge is a Factorio 2.1.28 mod that builds a factory by itself. The goal is to reach space and other planets in as
-little game time as possible. All planning runs **inside the game**. There is no Python
-controller, server, RCON or port. One world is one single-threaded process.
+little game time as possible. All planning runs **inside the game**. The [operations manager](OPERATIONS.md) schedules disposable games. Normal games need no server, RCON or port.
 
 It is the repository's current implementation. `factorio_mod/` and the Laya runner are the previous one and stay as they were.
 
@@ -15,6 +14,8 @@ one being developed, and plays a whole new game from hand-mined ore to white sci
 
 ## Run it
 
+First check the [shared worker](OPERATIONS.md). Use only Forge Operations to start games. These blocking clients require a healthy worker and a T3 thread or owner.
+
 ```bash
 python3 forge/forge.py demo --ticks 400000 --every 20      # one world, prints a timeline
 python3 forge/tl.py demo 20 -p                             # production rates and power flow of a finished run
@@ -23,10 +24,10 @@ python3 forge/events.py demo                               # which events the lo
 python3 forge/events.py demo milestone,step --last 10      # a few rows of it, cut short
 ```
 
-`FORGE_LAB` (default `data/forge-lab` in the main checkout) holds the private engine copy under `runtime/`, one
+`FORGE_LAB` (default `~/forge-lab`) holds the private engine copy under `runtime/`, one
 directory per run and the evolution archives. `--cfg '{"px":18,"py":18}'` overrides any value in
 [config.lua](mod/config.lua).
-If several arms request the same new seed, one creates it under a per-map lock and the rest reuse the completed zip.
+If several arms request the same new seed, the worker creates it once and the rest reuse the completed zip.
 
 To watch it, load `saves/mod_playground.zip` in a 2.1.28 client with this mod enabled and type `/forge` (or
 `/forge {"band_halves":2}`). Without that command, or a test argument, the mod does nothing.
@@ -44,58 +45,9 @@ One world is one process with one update thread, whichever factory it runs. Meas
 Factorio can share out belts, power and fluid networks, but not the mod's script nor the inserters, and those are most of a Forge tick. So more threads only help
 very large bases. (`max-threads` in the game's settings is about drawing the picture and does nothing without a window.)
 
-`cohort.py --mode` picks how many games run at once:
+Use a fresh name for each cohort. A malformed limit pauses new launches while the worker continues collecting finished games. The CLI returns the engine exit status, 124 for a timeout or 128 plus the signal number when killed.
 
-| Mode | Games at once | Each game | All together |
-|---|---|---|---|
-| `single` | 2 | about 90% of its speed alone | 4,400 ticks a second |
-| `many` (default) | initial estimate from available RAM and game_gib, up to 12 on this host | half of it | 12,000 to 14,000 |
-
-Use a fresh cohort name for each submission. The worker [streams completed game logs](result-collection.md)
-and retains one summary per arm, including crashes. Inspect `cohorts/NAME.partial` for progress.
-Only a complete sweep publishes `cohorts/NAME.json`. Use `--wait` to collect an existing run.
-
-Direct games lock their run name while staging and playing. A completed direct run can be replaced.
-FIFO names remain reserved by their job records. The direct CLI returns the engine exit status,
-124 for a timeout, or 128 plus the signal number when killed.
-
-All games get large memory pages from Linux (`forge.env`): 13% faster, same results.
-
-**Launch limits.** `at_once` still caps the number of lab games, including visible ones.
-The runner now rechecks memory before launching, even without this file. The lab's optional
-`game_gib` file sets a per-game reservation in GiB. The default of 2.5 is a starting estimate.
-A malformed limit pauses new launches while the worker continues collecting finished games.
-Long games on wide maps have exceeded 6 GiB each. See the [compute audit](COMPUTE.md)
-for the admission calculation and the limits of the measurements.
-
-### One queue for Starship
-
-Use `python3 forge/fifo.py add NAME TICKS --cfg '{"start":"scratch","map":"rich-1","stop_at":"none"}'` from any worktree with this runner.
-For another worktree, supply `--mod PATH/TO/forge/belt`. Use an existing lab map or omit the map for the playground.
-To continue a Forge server save at its existing speed to an absolute tick, use `--resume PATH/TO/SAVE.zip` in place of `--cfg`.
-The replay watches the saved game's forge.jsonl reports and stops at the first poll past the requested tick. Choose a save with reporting enabled.
-Submissions copy the mod and save immediately. A name already on disk is refused. `python3 forge/fifo.py status` lists the tickets in submission order.
-A failed or timed-out game keeps its run folder. Check stdout.txt and the last event for the actual outcome, especially for fixture games.
-
-One operator starts one worker per lab from a frozen copy of forge.py and fifo.py. Use a user unit with a deadline long enough for the queue, e.g.
-`systemd-run --user --collect --unit forge-fifo -p RuntimeMaxSec=8h --setenv=FORGE_LAB="$FORGE_LAB" /usr/bin/python3 "$PWD/forge/fifo.py" work --drain`
-with FORGE_LAB set to an absolute path. With `--drain`, the worker reads the user service's finite `RuntimeMaxSec` and
-monotonic start time via `busctl` on startup. When the next ticket's full `--seconds`
-allowance plus cleanup (15 seconds per slot and 10 seconds polling margin) no longer fits,
-the worker finishes active games and exits. That ticket and all successors stay queued.
-Start the next bounded worker to continue. Use a realistic timeout per job and a unit
-long enough to fit the largest one. An oversized timeout can leave a tail of idle time.
-A manual stop or a shortened service deadline can still interrupt games.
-Omit `--drain` to retain the original behavior of accepting work up to the deadline.
-
-The default worker leaves 90 seconds between starts,
-requires 7 GiB available and counts all Factorio processes against the lower of seven and at_once. The default game timeout is three hours after admission.
-Older forge.run jobs share the launch lock but have no ticket. Submit all new Starship games through the FIFO for ordering.
-For a queue of short fixtures, `work --refill` allows the next admission check as soon as the **most recently started**
-game finishes successfully. Older completions, crashes and timeouts leave the start gap in effect. The ordering, available
-memory floor, process cap and any deadline guard still apply. Leave this off to keep a strict gap between starts.
-
-After an interrupted worker, inspect any .running tickets and their logs before resubmitting unfinished work under new names.
+Use **single** for exclusive execution of one managed game. Use **many** for measured aggregate throughput with adaptive concurrency. Both use large memory pages and one update thread per game. The [operations guide](OPERATIONS.md) covers startup, submission, host protection, live controls, tracing and migration. See the [compute audit](COMPUTE.md) and [streaming results](result-collection.md) for measurements.
 
 ### Tracing a belt run
 

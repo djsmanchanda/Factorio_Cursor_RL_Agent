@@ -4,7 +4,7 @@
 ## How to run parallel work
 
 1. Keep one update thread per Forge game. The [24 December measurements](../docs/overhaul/evidence/forge_threads_20261224.json) at tick 660,000 showed 2,457 ticks/s on one update thread and 2,004 on sixteen.
-2. Use one lab and one FIFO worker per host. Use the same absolute `FORGE_LAB` in every worktree. Freeze the same runner revision for the worker and the cohorts. Queue short fixtures separately in time from long multi-planet games so the reservation can match the workload.
+2. Use one lab and one FIFO worker per host. Use the same absolute `FORGE_LAB` in every worktree. Start the [frozen operations worker](OPERATIONS.md) before using blocking clients. Queue short fixtures separately in time from long multi-planet games so the reservation can match the workload.
 3. Put a positive number of GiB per game in the lab's optional `game_gib` file. Size long runs from late-game measurements. The default 2.5 is the historic starting estimate. A 7 GiB reservation covers the larger of the two sampled games below by only a small margin. Use representative full runs before raising concurrency. `at_once` and the FIFO's `--limit` remain upper bounds.
 4. Compare completed games per hour and aggregate ticks/s at matched horizons. Track the service's memory and swap peaks, temperatures, failures and jobs still waiting. Increase by one slot at a time only while useful throughput improves and memory headroom holds.
 
@@ -13,23 +13,20 @@
 Before each launch the runner takes the lab lock, reads Linux `MemAvailable`, and counts running games.
 For each process launched from this lab's engine path it reserves any positive difference between
 `game_gib` and current anonymous resident memory (`RssAnon`). The host has already charged the
-resident pages. Leave 3 GiB for other work, plus one game reservation for the new job and the sum
+resident pages. Leave 3 GiB on Miniship or 6 GiB on desktop hosts for other work, plus one game reservation for the new job and the sum
 of those growth allowances. A worker's `--memory` floor also has to be met.
 
 For example, a 4 GiB reservation and games at 0.5 and 5 GiB require at least 10.5 GiB available
 before starting another game. The first one can still grow by 3.5 GiB within its allowance.
 The second already exceeds its allowance. This is an admission estimate, never a hard memory limit.
 
-A live FIFO worker publishes its process cap, memory floor and start gap under its worker lock.
-Direct `forge.run` callers yield to waiting tickets and obey these limits, even without `at_once`.
-With a worker, the process cap counts all Factorio processes. Without one, `at_once` counts this
-lab's engine. Sleeping callers release the gate. Direct runs never replace a frozen FIFO job.
-
-An older active worker with an empty policy makes new direct callers wait until it stops.
-Existing frozen callers, separate labs, scripts that invoke the engine themselves, and post-launch
-growth above the chosen budget are outside this coordination. Direct runs can wait through a long
-queue or a memory shortage. Keep the enclosing service deadline and check the lab's settings if
-no work is admitted. Changing a file cannot change the limits baked into an older runner.
+The worker counts all Factorio processes against the lower of its configured limit and
+`at_once`. A replay or a request for at least one million ticks raises the per-game floor
+to 7 GiB for the whole admission calculation while it is active or about to start.
+This conservative estimate can leave some capacity unused. A higher `game_gib` still applies.
+The worker checks these limits before admission and keeps reaping children while blocked.
+Use one lab and drain older launchers before switching. The worker cannot reclaim memory
+already allocated by a game or guarantee headroom after an unexpected increase.
 
 ## What happened on 24–26 December 2026
 
@@ -62,3 +59,20 @@ Earlier Laya work also showed why slot count alone is misleading. Agents reporte
 28 jobs queued on 21 November, and a December scheduler replay found repeated cuts before the
 original jobs had finished. Forge runs its planner in the game. Laya's RCON timings and slot
 counts are not estimates of Forge capacity.
+
+## Forge Operations smoke comparison, 26 December 2026
+
+On Miniship a frozen development controller on top of `5844e772` ran four playground
+games with `start=scratch`, `stop_at=none`, a 600-tick reporting interval and a
+360,000-tick horizon. The two exclusive games finished in 158.65 seconds together
+(4,538 ticks/s). The two adaptive games overlapped by 58.24 seconds and finished in
+132.57 seconds (5,431 ticks/s). This is a 19.7% gain in aggregate throughput in one
+sequential comparison. Mean per-game time was 79.32 seconds exclusive and 95.40
+seconds adaptive. All four event files had the same SHA-256 digest
+`a8c5b632a922d25138446e94b03c308293e84f26713f23508366e1515d3ddee1`.
+
+TPS here means total terminal ticks divided by the interval from first launch to last
+receipt in each pair. The measurements include startup and drain. Other services were
+running. The adaptive pair encountered a heat warning and the target dropped while
+both games finished. These short runs measure neither late-game capacity nor Starship
+responsiveness. Retest with matched maps and long horizons before raising limits.

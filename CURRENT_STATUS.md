@@ -443,5 +443,8 @@ The [capacity audit](forge/COMPUTE.md) records per-game growth, FIFO delays and 
 ## 2026-12-26 18:01 IST — Forge compute changes integrated with the redesign
 Combined the six compute PRs at `6a88cb3d` with `9022c57b`. All 68 offline Forge tests passed, with 939 fast passes including the checkout-only case check and one legacy skip. The five-map redesign round remains frozen at `9022c57b`. Use the new belt mod, cohort runner and FIFO worker together for future runs. Keep existing limits until late-game memory is measured. Deadline draining and early refill are opt-in.
 
+## 2026-12-26 19:14 IST — Forge Operations
+[Forge Operations](forge/OPERATIONS.md) routes runs through one bounded worker with adaptive or exclusive scheduling and frozen source identity. The PR base passed 81 offline Forge tests and 939 fast tests with one skip. On the local redesign build, four 360k-tick games had identical event logs and the save/reload check passed. Drain existing launchers before starting the new worker on each host. No campaign or installed mod changed.
+
 ## 2026-12-26 19:16 IST — First Forge audit fixes
 Protected active runs and frozen cohorts, corrected research and placement retries, and added a separate offline Forge CI job. All 126 offline Forge tests passed both here and in a Forge-only copy. The fast gate passed 939 with one known skip. Three earlier plans passed the checker. No new game ran with these changes. Use the updated belt mod, runner and FIFO worker together in the next disposable freeze. The five-game round remains on `9022c57b`.

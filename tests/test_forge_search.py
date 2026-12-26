@@ -15,6 +15,11 @@ import minkit  # noqa: E402
 pytestmark = pytest.mark.contracts
 
 
+@pytest.fixture(autouse=True)
+def search_owner(monkeypatch):
+    monkeypatch.setenv("FORGE_OWNER", "search-test")
+
+
 def result(points, miles=(), code=0, advanced=0):
     rows = [{"event": "milestone", "name": n, "tick": t} for n, t in miles]
     rows += [{"event": "report", "tick": t, "research": [4, p], "made": {"advanced-circuit": advanced}} for t, p in points]
