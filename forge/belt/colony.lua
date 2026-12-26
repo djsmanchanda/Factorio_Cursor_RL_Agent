@@ -352,6 +352,12 @@ local function plan(col)
       if made(col, l.n) then made_here(l.n, l.q - (have[l.n] or 0), 0) elseif P.DIG[l.n] then wish[l.n] = (wish[l.n] or 0) + l.q; dig = true end
     end
   end end
+  -- So is what a piece takes that has been ordered for a minute: belts for it went into underground ones, and one that nobody made again stopped all of Aquilo.
+  local gone = {}
+  for _, id in ipairs(col.active) do local u = col.units[id]; if game.tick - (u.placed or game.tick) > 3600 then
+    for _, e in pairs(u.ents) do local n = e.item or e.n; if C.LIGHT[n] and not (e.e and e.e.valid) then gone[n] = (gone[n] or 0) + 1 end end
+  end end
+  for n, q in pairs(gone) do if (have[n] or 0) < q and made(col, n) then made_here(n, q - (have[n] or 0), 0) end end
   for _, id in ipairs(col.queue) do
     local u = col.units[id]
     local ready, ok = not P.ready or P.ready(col, u), true
