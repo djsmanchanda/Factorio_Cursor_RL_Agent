@@ -393,3 +393,12 @@ The first spoiled stack on a shared science lane now calls for a filtered insert
 
 ## 2026-12-26 08:19 IST — Confirmed headless edge victories from the polar flight fixture
 Nine bays, batch orders, two upgraded ammunition machines with speed modules, forward fragment guns and matching research. The fixture requires a stationary ship and a game finish. Without the shortcut filling ammunition, edge-nine26 won on playground, rich-1 and rich-4 at 576,060 / 572,820 / 572,880. Four edge tests, the rich plan check and the fast gate passed (939 passed, one skipped). Update the mod before the refit and enable edge on a fresh itinerary. Ground deliveries and research are simulated in this test. No full campaign victory yet.
+
+## 2026-12-26 08:24 IST — Fulgora surveys again after exhausting a seam
+An idle colony with no working seam can connect a new strip to its existing belt. In the both26-rich replay with lab outlets, three additional strips brought scrap mined to 433,071 and electromagnetic packs to 1,158 by 7.2M. The strip-only 6.1M replay ordered one but waited for plates. Kit encountered a full pad. Local seams are finite. Fulgora unit checks, rich plan check and fast gate passed. Update the mod on existing saves.
+
+## 2026-12-26 08:26 IST — Make room for incoming colony freight
+Count partial stacks and enable the pad's automatic removal of unrequested items only while outstanding deliveries need more slots. In padcheck26-kit the full pad blocked five units through 7.32M. From the same 7.2M checkpoint, slots26-kit completed them by 7,209,600 and restored pack production. 43 non-game Forge tests and the fast gate passed. Update the mod on existing colonies with logistic robots and storage.
+
+## 2026-12-26 08:45 IST — Local campaign integration
+The session branch combines the edge ship, exoskeleton, cargo cache, research, freight reservations, lab outlets, Fulgora refills, pad storage, FIFO and profiler. The optional courier, scarce-pack and liner experiments remain separate. Lua syntax, 49 non-game Forge tests, fast gate (939 passed, one skipped) and rich plan check passed. The integrated kit reload restored mining and reached 606 electromagnetic packs by 7,550,400. The nine-bay edge fixture won on three more maps, six overall. A campaign victory from scratch remains open. Start a fresh scratch itinerary with all four planets and edge enabled for the complete set.

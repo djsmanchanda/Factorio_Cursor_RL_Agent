@@ -66,7 +66,6 @@ end
 for i = 0, 3 do check(i, 4); check(i, 6) end
 assert(F.covers({x = 0, y = 0}, {x = 10, y = 0}, 8, 8))
 assert(not F.covers({x = 0, y = 0}, {x = 11, y = 0}, 8, 8))
-print("ok")
 
 -- The return belt for perishable packs can join either secondary feed in either lab row.
 local B = require("blocks")
@@ -80,3 +79,17 @@ for rot = 0, 3 do for k = 1, 2 do
   assert(arm.x + v[1]*reach == end_tile.x and arm.y + v[2]*reach == end_tile.y)
   assert(arm.x - v[1]*reach == bin.x and arm.y - v[2]*reach == bin.y)
 end end
+
+-- A full landing pad can still take compatible partial stacks. Evict surplus only if freight needs new slots.
+defines = {inventory = {}}
+package.loaded.colony = nil
+for _, n in ipairs{"hand", "fleet", "manifest", "handoff"} do package.loaded[n] = {} end
+local C = require("colony")
+prototypes = {item = {drill = {stack_size = 50}, brick = {stack_size = 100}}}
+local free = 0
+local pad = {get_item_count = function(n) return n == "drill" and 42 or 0 end, count_empty_stacks = function() return free end}
+assert(not C.needs_room(pad, {}) and not C.needs_room(pad, {drill = 8}))
+assert(C.needs_room(pad, {drill = 9}) and C.needs_room(pad, {brick = 1}))
+free = 1
+assert(not C.needs_room(pad, {drill = 8, brick = 100}) and C.needs_room(pad, {drill = 9, brick = 100}))
+print("ok")
