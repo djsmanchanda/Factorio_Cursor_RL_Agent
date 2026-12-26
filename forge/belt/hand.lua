@@ -911,8 +911,9 @@ end
 -- that chest was swapped for a better one.)
 -- Nor can they see a chest that no roboport reaches. (Two crushers lay in one, half a tile too far out, for a hundred thousand ticks beside a full rocket.)
 local function blind(x) return x.type == "container" or x.type == "logistic-container" and not x.logistic_network end
+-- (Nor one that was put down in a plain chest for odds and ends: two packs lay there for six hundred thousand ticks, with a rocket ready and nothing else left to do.)
 local function stranded(h, q, x, i, mine)
-  local want = not q.store and blind(x) and h.ship and h.ship[i.name]
+  local want = not q.camp and blind(x) and h.ship and h.ship[i.name]
   return want and min(i.count, want - mine) or 0
 end
 -- One thing within reach, or nothing. Called again as soon as the hands are free.
@@ -1071,12 +1072,13 @@ local function work_here(st, h, moving, px, py)
               if k > 0 then inv.remove{name = i.name, count = k}; q.look = now; h.cool = now + 6; return true end
             end
           end
+          -- Immediately return space items and ship items to logistic/store chests whenever passing by
+          -- (any chest that robots see will do where every store is a plain one)
+          if not q.camp and (q.store or h.no_store) and not blind(x) and h.ship then for n in pairs(h.ship) do
+            local rest = qcount(n) - (h.need[n] or 0)
+            if rest > 0 and qput(x, n, rest) > 0 then q.look = now; h.cool = now + 6; return true end
+          end end
           if q.store and not q.camp then
-            -- Immediately return space items and ship items to logistic/store chests whenever passing by
-            if not blind(x) and h.ship then for n in pairs(h.ship) do
-              local rest = qcount(n) - (h.need[n] or 0)
-              if rest > 0 and qput(x, n, rest) > 0 then q.look = now; h.cool = now + 6; return true end
-            end end
             for _, i in pairs(main_inv.get_contents()) do
               local n = i.name
               local keep_n = max(h.need[n] or 0, h.ahead and h.ahead[n] or 0, carry_cap(st, h, n))
@@ -1089,7 +1091,8 @@ local function work_here(st, h, moving, px, py)
                 or ((n == "iron-ore" or n == "copper-ore") and not h.melt and st.tapped and st.tapped["iron-plate"])
                 or (not blind(x) and st.robots_up and carry_cap(st, h, n) == 0)
                 or (free < 20)
-              if dump and i.count > keep_n then
+              -- (never what a rocket waits for into a chest that no robot sees)
+              if dump and i.count > keep_n and not (blind(x) and h.ship and h.ship[n]) then
                 local k = qput(x, n, i.count - keep_n)
                 if k > 0 then q.look = now; h.cool = now + 6; return true end
               end
@@ -1406,7 +1409,11 @@ local function decide(st, h, hx, hy)
   for _, q in pairs(spots) do offer(q[1], q[2], q[3], "fetch") end
   local ship = false
   for n in pairs(h.ship or {}) do ship = ship or count(h, n) > (h.need[n] or 0) end
-  if ship then for _, q in ipairs(h.out) do if q.store and not q.camp and not q.corpse then
+  if ship then
+    h.no_store = true
+    for _, q in ipairs(h.out) do local x = q.store and not q.camp and alive(q); if x and not blind(x) then h.no_store = nil; break end end
+  end
+  if ship then for _, q in ipairs(h.out) do if (q.store or h.no_store) and not q.camp and not q.corpse then
     local x = alive(q)
     if x and not blind(x) and x.get_inventory(CHEST).count_empty_stacks() > 0 then offer(q.x, q.y, h.ship["space-platform-starter-pack"] and count(h, "space-platform-starter-pack") > 0 and 15000 or 200, "ship") end
   end end end
