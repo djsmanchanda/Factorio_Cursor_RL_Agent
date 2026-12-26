@@ -102,7 +102,7 @@ end
 -- `counter(run, item, n)` puts arms with chests along a belt, ahead of everything in line (control.lua).
 function A.tick(st, counter)
   if not st.hand or not st.miles.blue or not st.stock_seen or game.tick % 300 >= st.cfg.plan_every then return end
-  if not st.ahead or game.tick - st.ahead.t >= 1800 then
+  if not st.ahead or not st.ahead.fly or game.tick - st.ahead.t >= 1800 then
     local want, tiles = raw(st, known(st))
     local fly = cargo(st)
     st.ahead = {t = game.tick, want = want, tiles = tiles, fly = next(fly) and raw(st, fly) or {}}
