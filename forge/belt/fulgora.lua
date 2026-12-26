@@ -438,19 +438,20 @@ function F.design(col)
   return false, "no protected scrap plateau"
 end
 
--- Once the original seam runs out, feed a second strip into the side of a working scrap belt.
+-- When fewer than half as many drills still dig as the works were drawn for, feed a second strip into the side of a working scrap belt. (It used to wait for the very last one: on rich-4 two
+-- drills went on for four hundred thousand ticks with an eighth of the scrap, while everything behind them stood still.)
 -- Re-survey first, since the initial reserve map still includes the exhausted patch.
 local function refill(col)
   if not col.drills or col.no_strip or #col.queue > 0 or #col.active > 0 or game.tick < (col.scrap_check or 0) then return end
   col.scrap_check = game.tick + 3600
-  local seen = 0
+  local seen, live = 0, 0
   for _, u in ipairs(col.units) do if u.kind == "scrap-mine" then
     for _, e in ipairs(u.ents) do if e.n == "electric-mining-drill" and e.e and e.e.valid then
       seen = seen + 1
-      if e.e.status ~= defines.entity_status.no_minable_resources then return end
+      if e.e.status ~= defines.entity_status.no_minable_resources then live = live + 1 end
     end end
   end end
-  if seen == 0 then return end
+  if seen == 0 or live > col.drills / 2 then return end
   T.survey(E.surface())
   local first = #col.units + 1
   for _, u in ipairs(col.units) do if u.kind == "scrap-belt" then
@@ -469,6 +470,8 @@ local function refill(col)
       end
     end end
   end end
+  -- (what still digs is no last batch: another look when it is gone, or in ten minutes)
+  if live > 0 then col.scrap_check = game.tick + 36000; return end
   col.no_strip = true
   E.log{event = "scrap_refill", why = "no local strip"}
 end

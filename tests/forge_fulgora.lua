@@ -123,4 +123,29 @@ do
   local q = tend(); assert(q and q.n == 3 and q.item == "productivity-module")
   assert(not tend(), "once")
 end
+-- A new strip is looked for while less than half of the drills still dig, not only after the last one.
+do
+  local T, E = package.loaded.terrain, package.loaded.engine
+  local surveys, logs = 0, {}
+  T.survey = function() surveys = surveys + 1 end
+  E.surface = function() return {} end
+  E.log = function(e) logs[#logs + 1] = e end
+  defines = {entity_status = {no_minable_resources = 1, working = 2}}
+  game = {tick = 100000}
+  local lock = package.loaded.tech.locked; package.loaded.tech.locked = function() return true end
+  local function look(live, dry)
+    surveys, logs = 0, {}
+    local e = {}
+    for i = 1, live + dry do e[i] = {n = "electric-mining-drill", e = {valid = true, status = i <= live and 2 or 1}} end
+    local col = {role = {}, sinks = 0, process = {}, queue = {}, active = {}, drills = 12, units = {{kind = "scrap-mine", ents = e}}}
+    F.tend(col)
+    return surveys > 0, col
+  end
+  assert(not look(12, 0) and not look(7, 5), "a mine that feeds half of the line is enough")
+  local found, col = look(5, 7)
+  assert(found and not col.no_strip and #logs == 0 and col.scrap_check == game.tick + 36000, "nothing near by: what is left goes on")
+  found, col = look(0, 12)
+  assert(found and col.no_strip and logs[1].why == "no local strip", "and nothing at all is said once")
+  package.loaded.tech.locked = lock
+end
 print("ok")
