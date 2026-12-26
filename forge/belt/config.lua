@@ -36,8 +36,7 @@ M.defaults = {
     -- what the labs study first, with all it takes: whatever can start comes in this order. Lab speed fills the wait for the first blue pack
     path = {"automation-2", "fast-inserter", "oil-processing", "electric-energy-distribution-1", "plastics", "sulfur-processing", "chemical-science-pack",
       -- (electric furnaces before robots: two hundred fires take more of the engineer's time than the first twenty robots give back)
-      -- (research-speed-1/2, productivity-module and toolbelt are red+green only, filling the wait for blue packs without delaying robots or silo)
-      "advanced-material-processing-2", "construction-robotics", "research-speed-1", "research-speed-2", "productivity-module", "toolbelt", "rocket-silo",
+      "advanced-material-processing-2", "construction-robotics", "research-speed-1", "research-speed-2", "rocket-silo",
       -- (walking is three quarters of the engineer's day, and the exoskeleton makes it a third faster: the sooner the better, but the silo first)
       "battery-equipment", "exoskeleton-equipment",
       -- (ten red packs, and the freighter does not leave without turrets. Behind the white and military packs they came up to a hundred and seventy thousand ticks after its hub)

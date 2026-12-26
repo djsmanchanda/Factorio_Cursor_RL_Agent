@@ -976,7 +976,7 @@ local function work_here(st, h, moving, px, py)
       local inv = x.get_inventory(defines.inventory.lab_input)
       for n, q in pairs(st.pilot.feed or {}) do
         local d = q - inv.get_item_count(n)
-        if d > 0 and qput(x, n, d) > 0 then h.cool = now + 6; return true end
+        if d > 0 and d >= min(q, 3) and qput(x, n, d) > 0 then h.cool = now + 6; return true end
       end
     end
   end end end
@@ -1313,25 +1313,10 @@ local function decide(st, h, hx, hy)
       offer(f.x, f.y, H.feed(st, b, f, x.get_item_count(f.item), count(h, f.item), now), "bench")   -- (every one of them: a hundred engines in the chest once hid that there was not one circuit)
     end
   end end end
-  local p_dry = false
   for _, l in ipairs(st.pilot and st.pilot.labs or {}) do
     local x = alive({ent = l})
-    if x then
-      local linv = x.get_inventory(defines.inventory.lab_input)
-      for n, q in pairs(st.pilot.feed or {}) do
-        if count(h, n) > 0 and q > 0 then
-          local has = linv.get_item_count(n)
-          if has < 2 then
-            p_dry = true
-            st.pilot.dry_t = st.pilot.dry_t or now
-            offer(l.x, l.y, (has == 0 and 900 or 450) + min(2500, (now - st.pilot.dry_t) / 2), "labs")
-            break
-          end
-        end
-      end
-    end
+    if x then for n, q in pairs(st.pilot.feed or {}) do if count(h, n) > 0 and x.get_inventory(defines.inventory.lab_input).get_item_count(n) < 1 and q > 0 then offer(l.x, l.y, 100, "labs"); break end end end
   end
-  if st.pilot and not p_dry then st.pilot.dry_t = nil end
   -- blueprints, marks and orders
   spots = {}
   local ready_t = st.silo and st.silo.valid and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready

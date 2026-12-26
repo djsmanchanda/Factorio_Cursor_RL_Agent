@@ -1831,9 +1831,11 @@ local function plan(st)
       local rest_lim = post_silo and st.cfg.scratch.rest * 3 or st.cfg.scratch.rest
       for i, n in pairs(open) do if n > rest_lim then extra_steps = extra_steps or {}; extra_steps[i] = true; front = min(front or 1e9, i) end end
     end
-    -- Packs made by hand are the dearest thing of all: keep research ahead of construction so labs stay fed instead of stalling at tech walls.
-    if packs and front and (labs or 1e9) > front + (st.ring and st.ring.on and 5 or 2) then
-      if (left["iron-plate"] or 0) > (st.ring and st.ring.on and 150 or st.ring and 400 or 1200) and (left["copper-plate"] or 0) > (st.ring and st.ring.on and 80 or 300) then idle_packs = packs end
+    -- Packs made by hand are the dearest thing of all: they wait until a step close by cannot go on without the labs.
+    -- (unless plates lie about in heaps: then an idle mall makes some, after everything else. With the labs kept busy by hand instead, two hundred packs were made by tick 240,000,
+    -- a third less was built by 340,000, and robots came up to a hundred thousand ticks later)
+    if packs and front and (labs or 1e9) > front + 2 then
+      if (left["iron-plate"] or 0) > (st.ring and 400 or 1200) and (left["copper-plate"] or 0) > 300 then idle_packs = packs end
       packs = nil
     end
     st.labs_for = labs
