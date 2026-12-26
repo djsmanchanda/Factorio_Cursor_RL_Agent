@@ -38,6 +38,8 @@ A full filtered tap simply misses the next item. Barred providers reserve silo s
 
 ## Bootstrap and export
 
+When a landing pad lacks space for outstanding deliveries, its logistics point temporarily moves unrequested stacks to the colony storage chests. Existing partial stacks count toward available space. A colony still needs storage and working logistic robots.
+
 The engineer mines a vault for recycling, crafts rods and recyclers from the kit, and builds with robots. A first recovered ore unlocks solution. Melt one ice to 20 water. Two ore, one stone and 10 water make 100 solution. A plate costs 20 solution. After 50 plates the workshop can assemble plants, each costing 150 plates, 50 steel, 50 blue circuits and 50 imported refined concrete. Release the plate belt when all four stand.
 
 * Crack 40 pumped heavy oil with 30 water into 30 light oil. Make electrolyte from one stone, 10 heavy oil and 10 solution for 10 base output. Both inlet pipes wait until the plant has its recipe and orientation. Building them earlier let heavy oil into the solution line on a rotated plan.

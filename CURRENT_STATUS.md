@@ -379,3 +379,6 @@ At 2.9M in the kit replay the ship claimed 1,006 of 1,129 iron plates and its ow
 
 ## 2026-12-26 08:24 IST — Fulgora surveys again after exhausting a seam
 An idle colony with no working seam can connect a new strip to its existing belt. In the both26-rich replay with lab outlets, three additional strips brought scrap mined to 433,071 and electromagnetic packs to 1,158 by 7.2M. The strip-only 6.1M replay ordered one but waited for plates. Kit encountered a full pad. Local seams are finite. Fulgora unit checks, rich plan check and fast gate passed. Update the mod on existing saves.
+
+## 2026-12-26 08:26 IST — Make room for incoming colony freight
+Count partial stacks and enable the pad's automatic removal of unrequested items only while outstanding deliveries need more slots. In padcheck26-kit the full pad blocked five units through 7.32M. From the same 7.2M checkpoint, slots26-kit completed them by 7,209,600 and restored pack production. 43 non-game Forge tests and the fast gate passed. Update the mod on existing colonies with logistic robots and storage.
