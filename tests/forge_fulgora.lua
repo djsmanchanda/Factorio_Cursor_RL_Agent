@@ -102,4 +102,7 @@ assert(not C.needs_room(pad, {}) and not C.needs_room(pad, {drill = 8}))
 assert(C.needs_room(pad, {drill = 9}) and C.needs_room(pad, {brick = 1}))
 free = 1
 assert(not C.needs_room(pad, {drill = 8, brick = 100}) and C.needs_room(pad, {drill = 9, brick = 100}))
+-- Before the first robots fly, nothing is thrown out: the roboports themselves would be lost in the pad's trash.
+local function net(bots, chests) return {valid = true, all_logistic_robots = bots, storages = chests} end
+assert(not C.can_clear(nil) and not C.can_clear(net(0, {1})) and not C.can_clear(net(5, {})) and C.can_clear(net(5, {1})))
 print("ok")
