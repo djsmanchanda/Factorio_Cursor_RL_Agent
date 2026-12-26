@@ -467,12 +467,12 @@ function H.plan(st)
       -- (a camp that comes up one errand sooner has fifty robots building in the meantime, and a rocket that waits for its load keeps the next from being built)
       -- (so does all that was moved to the front of the queue because something waits for it: once marked on the ground it was one among a thousand pieces again, and the two machines
       -- for the blue chips of the silo stood sixty-seven thousand ticks after their technology, with four hundred red circuits and a thousand green ones lying ready)
-      local uhot = H.urgent(u)
+      local uhot, uvital = H.urgent(u), H.vital(u)
       local uroc = u.kind == "freight" or nil
       local upl = u.placed
       for i = n0 + 1, #todo do
         local q = todo[i]
-        q.old = upl; q.hot = uhot; q.rocket = uroc
+        q.old = upl; q.hot = uhot; q.rocket = uroc; q.vital = uvital
         if uhot and q.item then hot_map[q.item] = (uroc or hot_map[q.item] == 2) and 2 or 1 end
       end
       -- (twenty robots went for a walk of half an hour in the bag, while six did all the work at home)
@@ -1219,6 +1219,11 @@ end
 -- (The nearest errand always won again: one engineer stood for two hundred thousand ticks before a full chest of the mall with parts for it, and a half loaded rocket waited.)
 -- What the engineer builds and fetches for before all that merely lies nearer: a camp, a rocket's load, and whatever was moved to the front of the queue (`promote`, control.lua).
 function H.urgent(u) return u.kind == "camp" or u.kind == "freight" or u.first or nil end
+-- What the rest of the factory runs on: a well that is not joined up, or its pipe.
+function H.vital(u) return u.kind:find("crude$") ~= nil or u.kind:find("jack$") ~= nil end
+-- What such a place is worth once its parts have lain in the bag for five minutes, `way` ticks off: more than anything that merely lies nearer. (Three pipes to a well three hundred and seventy
+-- tiles off were never worth the walk. Without its oil the workshop made no engine and no battery for four hundred thousand ticks, and there was not one robot.)
+function H.overdue(age, way) return age > 18000 and 6 * (way + 60) or 0 end
 -- Does the factory lack what a bench makes (`short`: mrp.lua)?
 function H.wanted(st, b)
   for n in pairs(b.give) do if (st.short and st.short[n] or 0) > 0 then return true end end
@@ -1339,6 +1344,7 @@ local function decide(st, h, hx, hy)
       if o[3] < 200 then o[3] = o[3] + (q.k <= 3 and 12 or 5) end
     end
     if q.hot then o.hot = true end
+    if q.vital and usable then o.first = min(o.first or now, q.old or now) end
     if q.port then o.port = true end
     if q.t == "load" and q.l.rocket and laden then o.off = true end
   end end
@@ -1372,6 +1378,7 @@ local function decide(st, h, hx, hy)
     local old = min(3000, max(0, now - q[4] - 7200) / 15)
     if q.off then offer(q[1], q[2], 60000, "rocket")
     elseif q.port then offer(q[1], q[2], 15000, "port")
+    elseif q.first and H.overdue(now - q.first, 0) > 0 then offer(tx, ty, max(1500 + q[3], H.overdue(now - q.first, max(0, dist(tx, ty) - 7) / spd)), "build")
     elseif q.hot then offer(tx, ty, 1500 + q[3], "camp")
     elseif go_out or st.outpost or old > 0 or dist(tx, ty) < 45 then offer(tx, ty, (q[3] + 20) * (go_out and st.cfg.scratch.keen or 1) + old, "build") end
   end

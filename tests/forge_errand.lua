@@ -36,4 +36,8 @@ st.short = {["steel-plate"] = 50}
 assert(H.feed(st, bench, fill(800), 0, 600, 0) == 200)
 -- the chest beside the silo as before
 assert(H.feed(st, {give = {["rocket-part"] = 0}, silo = true}, {keep = 100, lack = 100}, 0, 20, 0) == 15000)
+-- a well far off that waits for three pipes: after five minutes worth more than a cell full of work round the corner
+assert(H.vital{kind = "c-crude"} and H.vital{kind = "jack"} and not H.vital{kind = "c-iron-mine"})
+local far = 370 / 0.15
+assert(H.overdue(17000, far) == 0 and H.overdue(19000, far) / (far + 60) > 220 / (10 / 0.15 + 60))
 print("ok")
