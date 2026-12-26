@@ -4,7 +4,7 @@
 
 ## Project direction
 
-**Forge is the current implementation**: a Factorio mod that builds a factory by itself. All planning runs inside the game, with no Python controller, server or RCON. The belt factory in `forge/belt/` is the one being developed; it plays a new game from hand-mined ore.
+**Forge is the current implementation**: a Factorio mod that builds a factory by itself. All planning runs inside the game, with no RCON. Forge Operations schedules the games. The belt factory in `forge/belt/` is the one being developed; it plays a new game from hand-mined ore.
 
 **Goal:** reach space and other planets in the least game time. Judge changes by game ticks to robots, silo, first journey and first planet packs, on several maps.
 
@@ -47,8 +47,10 @@ Output over 10,000 characters made up almost half of everything agents read in D
 
 ## Experiments
 
+- **All agents must start Forge runs through [Forge Operations](forge/OPERATIONS.md).** Use `forge/fifo.py add`, the managed Python clients or `forge/cohort.py`. Never start the engine directly, bypass admission or use an older launcher. Record the run name and source branch, full commit, owner and dirty flag from `fifo.py show NAME` in experiment handoffs. Supply `--owner` or `FORGE_OWNER` outside an identified thread.
+
 - Run cohorts on Miniship (`forge/cohort.py NAME ARMS.json --host miniship`). Keep Starship, the user's desktop, for development and one or two short check games.
-- Before starting games, check free memory (about 2.5 GB a game) and `systemctl --user list-units 'forge-*' 'laya-*'` on that host. Leave processes you did not start alone.
+- Before starting games, check free memory (budget for late-game growth) and `systemctl --user list-units 'forge-*' 'laya-*'` on that host. Leave processes you did not start alone.
 - Run from a frozen copy under a user systemd unit with a deadline. Never edit the code of a running game.
 - Change one factor per arm and count every planned game, including crashes. One game proves little: compare whole rounds over several maps, from tick 0 as well as from a later save.
 

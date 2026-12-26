@@ -1,7 +1,9 @@
 <!-- Path: forge/result-collection.md | Purpose: Explain the memory contract for simultaneous games and reproducible result collection. -->
 # Collecting cohort results
 
-`cohort.py` lets the game return its exit status and directory, then reads complete lines of
+[Forge Operations](OPERATIONS.md) freezes the arm manifest and records a ticket or submission error per arm. The collector validates terminal receipts against the manifest. Interrupted collection leaves a .partial file. Only a complete collection publishes the final JSON. Reattach with `--wait`. Any failed arm makes the CLI exit unsuccessfully.
+
+`cohort.py` reads complete lines of
 `script-output/forge.jsonl` once. Only the most recent report and the latest tick for
 each named milestone matter to the summary. A crash with no log still produces a result.
 A trailing partial write is ignored. Invalid complete lines still raise an error.

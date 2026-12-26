@@ -3,7 +3,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
@@ -39,25 +38,82 @@ def test_stream_complete_records_only(tmp_path):
         list(runner.iter_rows(tmp_path))
 
 
-def test_frozen_worker_auto_sizes_and_keeps_failed_arms(tmp_path):
-    source = ROOT / "forge"
-    code = tmp_path / "forge"
-    (code / "belt").mkdir(parents=True)
-    for name in ("cohort.py", "forge.py"):
-        shutil.copy(source / name, code)
-    (tmp_path / "saves").mkdir()
-    (tmp_path / "saves/mod_playground.zip").touch()
-    (tmp_path / "arms.json").write_text('{"good": {}, "bad": {"fail": true}}')
-    engine = tmp_path / "runtime/bin/x64/factorio"
-    engine.parent.mkdir(parents=True)
-    engine.write_text("""#!/bin/sh
-case "$PWD" in *-bad) exit 3;; esac
-mkdir script-output
-echo '{"event":"report","tick":9,"queue":2,"built":{"belt":7}}' > script-output/forge.jsonl
-""")
-    engine.chmod(0o755)
-    subprocess.run([sys.executable, code / "cohort.py", "trial", "-", "--work", "--mode", "single"],
-                   env={**os.environ, "FORGE_LAB": str(tmp_path)}, check=True, timeout=15)
-    output = json.loads((tmp_path / "cohorts/trial.json").read_text())
-    assert output["trial-good"]["end"] == 9 and output["trial-good"]["built"] == 7
-    assert output["trial-bad"]["code"] == 3 and output["trial-bad"]["end"] is None
+def test_frozen_cohort_has_unique_identity_and_keeps_failed_arms(tmp_path):
+    env = {**os.environ, "FORGE_LAB": str(tmp_path)}
+    arms = tmp_path / "arms.json"
+    arms.write_text('{"good": {}, "bad": {"fail": true}}')
+    cmd = [sys.executable, ROOT / "forge/cohort.py", "trial", arms, "--mode", "single",
+           "--submit-only", "--owner", "test-agent"]
+    subprocess.run(cmd, env=env, check=True)
+    frozen = tmp_path / "code/trial/freeze.json"
+    data = frozen.read_bytes()
+    assert subprocess.run(cmd, env=env, capture_output=True).returncode != 0
+    assert data == frozen.read_bytes()
+    for key, code in (("good", 0), ("bad", 3)):
+        d = tmp_path / "runs" / ("trial-" + key)
+        job = json.loads((d / "job.json").read_text())
+        assert job["mode"] == "single" and job["origin"]["owner"] == "test-agent"
+        assert job["origin"]["commit"] == subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        (d / "result.json").write_text(json.dumps(dict(code=code, state="failed" if code else "done",
+                                                    error="", wall=1, ticket=job["ticket"])))
+    wait = [sys.executable, ROOT / "forge/cohort.py", "trial", "--wait"]
+    assert subprocess.run(wait, env=env).returncode == 1
+    result = json.loads((tmp_path / "cohorts/trial.json").read_text())
+    assert result["trial-good"]["state"] == "done" and result["trial-bad"]["code"] == 3
+
+
+def test_interrupted_collection_keeps_partial_and_conflicting_results(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "forge", runner)
+    monkeypatch.setattr(cohort, "ROOT", tmp_path)
+    monkeypatch.setattr(cohort, "LAB", tmp_path)
+    monkeypatch.setattr(runner, "worker_ready", lambda: False)
+    (tmp_path / "freeze.json").write_text(json.dumps(dict(name="group", arms=dict(a={}, b={}), origin={})))
+    (tmp_path / "submitted.json").write_text(json.dumps({"group-a": {"ticket": "1"}, "group-b": {"ticket": "2"}}))
+    final = tmp_path / "cohorts/group.json"
+    for i, arm in enumerate(("a", "b"), 1):
+        d = tmp_path / "runs" / ("group-" + arm)
+        d.mkdir(parents=True)
+        (d / "result.json").write_text(json.dumps(dict(ticket=str(i), code=0, state="done", wall=2, error="")))
+        if i == 1:
+            with pytest.raises(RuntimeError, match="offline"):
+                cohort.collect("group")
+            assert not final.exists()
+            assert set(json.loads(final.with_suffix(".partial").read_text())) == {"group-a"}
+    final.write_text("{}")
+    with pytest.raises(RuntimeError, match="conflicting"):
+        cohort.collect("group")
+    assert final.read_text() == "{}"
+
+
+def test_remote_results_cannot_overlay_a_local_run(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import shutil
+    if not shutil.which("rsync"):
+        pytest.skip("requires rsync")
+    remote = tmp_path / "forge-lab"
+    local = tmp_path / "local"
+    code = remote / "code/group"
+    code.mkdir(parents=True)
+    (code / "freeze.json").write_text(json.dumps(dict(name="group", arms=dict(a={}), origin={})))
+    (code / "submitted.json").write_text(json.dumps({"group-a": {"ticket": "1"}}))
+    (remote / "cohorts").mkdir()
+    (remote / "cohorts/group.json").write_text(json.dumps({"group-a": dict(cfg={}, ticket="1", origin={})}))
+    for lab, ticket in [(remote, "1"), (local, "other")]:
+        d = lab / "runs/group-a"
+        d.mkdir(parents=True)
+        (d / "result.json").write_text(json.dumps(dict(ticket=ticket)))
+    def transfer(args, **kwargs):
+        return subprocess.run([s.removeprefix("remote:") for s in args], cwd=tmp_path, **kwargs)
+    monkeypatch.setattr(cohort, "subprocess", SimpleNamespace(run=transfer))
+    monkeypatch.setattr(cohort, "LAB", local)
+    with pytest.raises(ValueError, match="conflicting local run"):
+        cohort.retrieve("remote", "group")
+    assert "other" in (local / "runs/group-a/result.json").read_text()
+    assert not (local / "cohorts/group.json").exists()
+    monkeypatch.setattr(cohort, "LAB", tmp_path / "fresh")
+    assert cohort.retrieve("remote", "group") == cohort.retrieve("remote", "group")
+    stale = cohort.LAB / "runs/group-a/script-output/forge.jsonl"
+    stale.parent.mkdir()
+    stale.write_text("unrelated")
+    with pytest.raises(ValueError, match="conflicting local run"):
+        cohort.retrieve("remote", "group")
