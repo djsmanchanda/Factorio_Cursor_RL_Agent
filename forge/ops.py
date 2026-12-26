@@ -33,6 +33,7 @@ def render(data, history, events, selected, height):
     jobs = data["jobs"]
     status = "OFFLINE" if not data["online"] else "STALE" if data["stale"] else "LIVE"
     lines = [f'FORGE   {status}   {data.get("mode", "-")}    {len(games)} active / {data.get("target", "-")} target'
+             f' / {data.get("worker", {}).get("limit", "-")} worker cap'
              f'    {data.get("waiting", 0)} waiting    {data.get("aggregate_tps") or "—"} ticks/s',
              f'RAM free {health.get("available_gib")} GiB    CPU {health.get("temperature")} °C    '
              f'Pressure  CPU {health.get("cpu_psi")}%  RAM {health.get("memory_psi")}%',
