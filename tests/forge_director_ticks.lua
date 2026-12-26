@@ -70,6 +70,40 @@ function cases.study()
   assert(warm == cold and cold == "c", "research at tick 420: warm " .. warm .. ", reloaded " .. cold)
 end
 
+function cases.purple()
+  local purple = "production-science-pack"
+  local function tech(name, pack)
+    local t = {name = name, enabled = true, level = 1, prototype = {level = 1},
+               prerequisites = {}, research_unit_ingredients = {{name = pack}}}
+    force.technologies[name] = t
+    return t
+  end
+  local primary, other = tech("automation-3", purple), tech("planet-discovery-gleba", "space-science-pack")
+  force.current_research = primary
+  force.get_item_production_statistics = noop
+  package.loaded.hand.triggers = noop
+  setmetatable(force, {__newindex = function(f, k, v)
+    if k == "research_queue" then f.current_research = f.technologies[v[1]] else rawset(f, k, v) end
+  end})
+  local labs, bare = {}, 0
+  for i = 1, 20 do
+    labs[i] = {valid = true, get_item_count = function(n) return n == purple and i <= bare and 0 or 1 end}
+  end
+  local st = {cfg = {plan_every = 30, goals = {primary.name, other.name}}, hand = {}, campus_t = 1,
+              lab_up = true, _labs = labs, studied = {true}, study_i = 1, miles = {space = 1}}
+  local function check(tick, missing, expected)
+    game.tick, bare = tick, missing
+    study(st)
+    assert(force.current_research == expected, "wrong research with " .. missing .. " empty labs at " .. tick)
+  end
+  check(1200, 10, primary)
+  check(2400, 11, other)
+  check(3600, 4, other)
+  check(4800, 3, primary)
+  other.enabled = false
+  check(6000, 20, primary)  -- no alternative, so keep the current study
+end
+
 function cases.harbour()
   for _, n in ipairs{"coal", "stone", "iron-ore", "copper-ore"} do prototypes.item[n] = {stack_size = 50} end
   local function start(options)

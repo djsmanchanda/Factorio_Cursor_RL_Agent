@@ -92,8 +92,9 @@ What else differs from a start with research:
 - An idle mall makes parts for the next sixty pieces, as long as gears and circuits are to spare.
 - The labs study electric furnaces, then robots, then the rocket silo, and the inserter upgrades after it. Those upgrades can run while the silo is being built (`path`).
 - What has waited long counts for more: the last pole at the far end of a line, a part nobody fetched. Otherwise two hundred fires always come first.
-- **The labs study what they have packs for.** White, military and utility packs come at half the speed of the others or less. When half the labs stand without one of a
-  kind, they switch to something that takes none of it and go back when nearly all have one again. One thing at a time to the end left them two thirds idle.
+- **The labs study what they have packs for.** If more than half the labs lack a required space, military, production (purple) or utility pack,
+  they switch to research that can proceed. That pack becomes eligible again when at least 85% of labs have one. If no alternative is available,
+  the labs keep the original research.
 - **What waits counts for more the longer it waits**: a machine without parts, a workshop without circuits, a pole at the far end of a line. And with its load in the pockets, the way
   to a rocket that stands ready comes before everything. There is always something to build nearer by, and one rocket stood for sixty thousand ticks because of that.
 - **Nothing takes parts from a rocket.** While a rocket waits for its load, what was put off (`later`), solar fields and new furnaces ask for nothing.
