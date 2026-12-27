@@ -1213,7 +1213,12 @@ function step.commission(st, t)
   local open, roles = Polar.tend(s.p, s.ents)
   local want = S.missing(s.p)
   if open == 0 then
-    if not s.whole then s.whole = true; made = brew(st) end
+    if not s.whole then
+      s.whole = true
+      -- (its machine leaves a few plates alone: the two that are for the colony went into magazines, and another rocket brought two more)
+      S.spare(s.ents, "iron-plate", 50)
+      made = brew(st)
+    end
     polar_stores(st, want, true)
     if want.rocket then want.rocket = want.rocket > made and want.rocket - made or nil end
   end
