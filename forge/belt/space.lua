@@ -241,14 +241,26 @@ function S.steer(p, ents, eager)
     local k = KINDS[to or 1]
     local want = again and k.again or k.recipe
     local same = want == now
-    -- Stop feeding new chunks while draining the crusher so a.feed cannot grab the next recipe's chunk and deadlock set_recipe.
+    -- Pause BOTH chunk feeders while draining the crusher so neither can pick up a mismatched chunk and deadlock set_recipe.
+    -- Use "wood" as a never-present whitelist sentinel (empty whitelist can be treated as unfiltered in some inserter states).
     if not same then
-      a.feed.use_filters = true; a.feed.set_filter(1, nil)
-      if a.crusher.get_inventory(defines.inventory.crafter_input).is_empty() and a.crusher.get_output_inventory().is_empty() and not a.crusher.is_crafting()
-        and not a.feed.held_stack.valid_for_read and not a.back.held_stack.valid_for_read then a.crusher.set_recipe(want); same = true end
+      a.feed.use_filters = true; a.feed.inserter_filter_mode = "whitelist"; a.feed.set_filter(1, "wood")
+      a.back.use_filters = true; a.back.inserter_filter_mode = "whitelist"; a.back.set_filter(1, "wood")
+      local fh = a.feed.held_stack.valid_for_read and a.feed.held_stack.name or nil
+      local bh = a.back.held_stack.valid_for_read and a.back.held_stack.name or nil
+      if a.crusher.get_inventory(defines.inventory.crafter_input).is_empty() and a.crusher.get_output_inventory().is_empty() and not a.crusher.is_crafting() then
+        if (not fh or fh == k.chunk) and (not bh or bh == k.chunk) then
+          a.crusher.set_recipe(want); same = true
+        else
+          -- Self-heal any stray chunk already stuck in an inserter's hand by momentarily setting its crushing recipe.
+          local stray = fh or bh
+          for _, jk in ipairs(KINDS) do if jk.chunk == stray then a.crusher.set_recipe(jk.recipe); break end end
+        end
+      end
     end
     if same then
-      a.feed.use_filters = true; a.feed.set_filter(1, k.chunk); a.back.set_filter(1, k.chunk)
+      a.feed.use_filters = true; a.feed.inserter_filter_mode = "whitelist"; a.feed.set_filter(1, k.chunk)
+      a.back.use_filters = true; a.back.inserter_filter_mode = "whitelist"; a.back.set_filter(1, k.chunk)
     end
     a.out.get_or_create_control_behavior().circuit_condition = {first_signal = {type = "item", name = k.gives}, comparator = "<", constant = same and not again and k.keep or 1e6}
   end end
@@ -578,5 +590,22 @@ function S.made(st)
     if o.p and o.p.valid and o.p.surface then n = n + S.count(o.p) end
   end end
   return n
+end
+function S.diag(o)
+  if not (o and o.p and o.p.valid and o.p.hub) then return nil end
+  local hub = o.p.hub.get_inventory(defines.inventory.hub_main)
+  local arms, out = {}, {}
+  for _, e in ipairs(o.ents or {}) do if e.arm and e.e and e.e.valid then arms[e.arm] = arms[e.arm] or {}; arms[e.arm][e.part] = e.e end end
+  for i = 1, #ARMS do local a = arms[i]; if a and a.crusher then
+    local r = a.crusher.get_recipe()
+    out[i] = {
+      r = r and r.name or nil,
+      inp = a.crusher.get_inventory(defines.inventory.crafter_input).get_item_count(),
+      out = a.crusher.get_output_inventory().get_item_count(),
+      fh = a.feed and a.feed.held_stack.valid_for_read and a.feed.held_stack.name or nil,
+      bh = a.back and a.back.held_stack.valid_for_read and a.back.held_stack.name or nil,
+    }
+  end end
+  return {arms = out, hub = {ore = hub.get_item_count("iron-ore"), carb = hub.get_item_count("carbon"), ice = hub.get_item_count("ice"), sp = hub.get_item_count(S.PACK), free = hub.count_empty_stacks()}}
 end
 return S
