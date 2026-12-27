@@ -1641,7 +1641,10 @@ local function line(st)
       -- A requested pickup reserves the ready rocket for the passenger.
       s.there = game.tick
       s.export = Exports.pick(st, t, holds, game.tick) or Biolabs.pick(st, t, holds, n)
-      s.goal = not s.export and s.pick ~= s.route and n >= 200 and n + holds(st, pack) or 0
+      -- (nor do packs take the engineer's while there is nothing for another one)
+      local h = t.col.hand
+      local crew = h and not h.away and st.cfg.export_first ~= true and not Handoff.spare(t.col, C.PLANET[t.world])
+      s.goal = not s.export and not crew and s.pick ~= s.route and n >= 200 and n + holds(st, pack) or 0
       if s.export then
         orders(st, s, {[s.export.name] = s.export.target}, at, s.export.amount)
         E.log{event = "export", step = "ordered", world = t.world, item = s.export.name, amount = s.export.amount}
@@ -1679,7 +1682,9 @@ local function line(st)
         if s.slots ~= 0 then orders(st, s, {}, at) end
         -- Stock can change en route. Keep the pickup, but let the only
         -- supply ship fetch its missing ingredients rather than orbit forever.
-        if not flee and (stay < 5400 or open or not next(Handoff.ride_gap(t.col, C.PLANET[t.world]))) then
+        -- (what has just been thrown off is in the air for a while, on nobody's list: twice the hauler left for parts of which the rocket was built a minute later)
+        if open or not s.bare or s.bare[1] ~= s.there then s.bare = {s.there, game.tick} end
+        if not flee and (stay < 5400 or open or game.tick - s.bare[2] < 5400 or not next(Handoff.ride_gap(t.col, C.PLANET[t.world]))) then
           lift(st, t)
           return
         end
@@ -1704,7 +1709,13 @@ local function transfer(st)
       if not q then st.transfer = nil; return false end
       local c = q.col
       local ok = c.silo and c.silo.valid
-      if ok and r.early then ok, c.handoff = Handoff.ready(c, C.PLANET[q.world], game.tick) end
+      -- (It was ready when the ship was called. An animal passing by, a dark minute or a pause of the machines is no reason to send it back: pickups were called off for
+      -- those seven times in three games, and one engineer stood on Fulgora for half a million ticks. What lasts is.)
+      if ok and r.early then
+        ok, c.handoff = Handoff.ready(c, C.PLANET[q.world], game.tick)
+        r.doubt = not ok and (r.doubt or game.tick) or nil
+        ok = ok or game.tick - r.doubt < 18000
+      end
       if not ok or game.tick - r.start > 180000 then
         -- Reopen the silo and give the engineer back to the local planner.
         if c.silo and c.silo.valid then c.silo.use_transitional_requests = true end
