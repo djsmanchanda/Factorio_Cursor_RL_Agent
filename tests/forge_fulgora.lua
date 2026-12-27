@@ -59,11 +59,14 @@ local function check(rot, count, belt_name)
       end
     end
   end
-  -- The upper overflow arms leave only what accumulators are made of. Whatever else is taken from the belt has to be taken above them.
+  -- Keep the main mixed belt straight (no side-loading chicane before recover join) so recover always merges into an empty south lane.
   if rot == 0 then
     local top = 1e9
     for _, e in ipairs(groups.drain) do if e.role and e.role:find("^in") then top = math.min(top, e.x) end end
     for _, e in ipairs(all) do
+      if (e.n == "transport-belt" or e.n == "fast-transport-belt") and e.y == -25.5 then
+        assert(e.d == 4, "mixed belt must stay straight to keep recover lane unobstructed")
+      end
       if e.n == "fast-inserter" and e.filter and e.x >= top and (occ[key(e.x, e.y + vectors[e.d][2])].n == "transport-belt" or occ[key(e.x, e.y + vectors[e.d][2])].n == "fast-transport-belt") and vectors[e.d][1] == 0 then
         assert(e.filter == "iron-plate" or e.filter == "battery", e.filter .. " is taken below an overflow arm")
       end
@@ -86,7 +89,7 @@ local function check(rot, count, belt_name)
     assert(occ[key(p[1] - d[1], p[2] - d[2])].process, fluid)
   end end
 end
-for i = 0, 3 do check(i, 4); check(i, 6); check(i, 12, "fast-transport-belt") end
+for i = 0, 3 do check(i, 4); check(i, 6); check(i, 10, "fast-transport-belt") end
 assert(F.covers({x = 0, y = 0}, {x = 10, y = 0}, 8, 8))
 assert(not F.covers({x = 0, y = 0}, {x = 11, y = 0}, 8, 8))
 

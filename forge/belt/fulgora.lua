@@ -81,15 +81,7 @@ function F.line(G, n, sinks, exports, offset, tail, belt_name)
       arm(x - 1, 2, EAST); belt(x - 2, 2, S); belt(x - 2, 3, S); belt(x - 2, 4, S)
       arm(x - 1, 4, W)
     end
-    -- On a 12-recycler red line, divert the first 6 recyclers' outputs onto the opposite lane so the mixed belt carries up to 30/s instead of saturating one 15/s lane.
-    local balance = not offset and n >= 12 and bname == "fast-transport-belt"
-    for x = 0, last do
-      if balance and x == 12 then
-        belt(12, 0, S); belt(12, 1, EAST); belt(13, 1, EAST); belt(14, 1, N)
-      else
-        belt(x, 0, EAST)
-      end
-    end
+    for x = 0, last do belt(x, 0, EAST) end
     return all, groups, fluids, last + 2
   end
   for i = 0, n - 1 do
@@ -500,7 +492,7 @@ local function draw(col, site, n, sinks, scale, tail, belt_name)
   col.occ[key(gx, gy)] = nil
   col.drills = mine(col, gx, gy, heading(G:dir(EAST)), n * 2, false, nil, belt_name)
   if not col.drills then return false, "no local strip" end
-  if red and col.drills < 12 then return false, "few red drills" end
+  if red and col.drills < 10 then return false, "few red drills" end
   if scale then
     local ok, why = auxiliary(col, gx, gy, groups, fluids, floor(n / 2))
     if not ok then return false, why end
@@ -539,8 +531,8 @@ local function draw(col, site, n, sinks, scale, tail, belt_name)
     if e.n:find("%-chest$") and e.n ~= "steel-chest" then E.cover(col, e.x, e.y, 23) end
     if (e.process or e.n == ARM or e.n == "recycler") and not wire(col, e) then return false, "power" end
   end end
-  -- Allow 16 MW for a 12-recycler red line, 12 MW for auxiliary scale, or 8 MW for the standard 6-recycler line.
-  local bank_mw = red and 16 or scale and 12 or 8
+  -- Allow 14 MW for a 10-recycler red line, 12 MW for auxiliary scale, or 8 MW for the standard 6-recycler line.
+  local bank_mw = red and 14 or scale and 12 or 8
   if not bank(col, ceil(bank_mw * 110 / 5)) then return false, "bank" end
   -- A rod cannot wait on robots to clear its own site.
   for _, e in pairs(clear) do E.claim_rect(col, floor(e.position.x) - 2, floor(e.position.y) - 2, 5, 5) end
@@ -558,20 +550,20 @@ end
 function F.design(col)
   local vaults = E.surface().find_entities_filtered{name = VAULT, area = {{-T.R, -T.R}, {T.R, T.R}}}
   if #vaults == 0 then return false, "no vault" end
-  -- Try a 12-recycler red-belt line (30 scrap/s -> ~20 EM SPM) first when logistics-2 is unlocked and enabled; fall back cleanly to 6-recycler yellow.
+  -- Try a 10-recycler red-belt line (25 scrap/s on the north lane, leaving the south lane dedicated to recover) first when logistics-2 is unlocked and enabled; fall back cleanly to 6-recycler yellow.
   local force = E.force and E.force()
   local can_red = col.cfg.fulgora_red ~= false and force and force.recipes and not K.locked("fast-transport-belt")
   if can_red then
-    local n12 = ceil(30 * prototypes.recipe["scrap-recycling"].energy / prototypes.entity.recycler.get_crafting_speed())
-    for _, tail12 in ipairs{F.LONG, F.TAIL} do
-      local sinks12 = 3
-      local _, _, _, width12 = F.line(frame(nil, 0, 0), n12, sinks12, false, nil, tail12, "fast-transport-belt")
-      local opts12 = sites(width12, vaults)
-      for try = 1, min(#opts12, 16) do
+    local n10 = ceil(25 * prototypes.recipe["scrap-recycling"].energy / prototypes.entity.recycler.get_crafting_speed())
+    for _, tail10 in ipairs{F.LONG, 5} do
+      local sinks10 = 3
+      local _, _, _, width10 = F.line(frame(nil, 0, 0), n10, sinks10, false, nil, tail10, "fast-transport-belt")
+      local opts10 = sites(width10, vaults)
+      for try = 1, min(#opts10, 16) do
         local candidate = {}
         for k, v in pairs(col) do candidate[k] = type(v) == "table" and k ~= "cfg" and {} or v end
-        local ok, why = draw(candidate, opts12[try], n12, sinks12, false, tail12, "fast-transport-belt")
-        E.log{event = "fulgora", try = try, tail = tail12, red = true, why = why, drills = candidate.drills, at = candidate.hub, rods = candidate.rods and #candidate.rods}
+        local ok, why = draw(candidate, opts10[try], n10, sinks10, false, tail10, "fast-transport-belt")
+        E.log{event = "fulgora", try = try, tail = tail10, red = true, why = why, drills = candidate.drills, at = candidate.hub, rods = candidate.rods and #candidate.rods}
         if ok then for k, v in pairs(candidate) do col[k] = v end; return true end
       end
     end
