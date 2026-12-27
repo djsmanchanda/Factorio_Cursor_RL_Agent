@@ -240,4 +240,42 @@ function cases.milestones()
   assert(finished == 1 and #reports == 1 and reports[1] == 1, "real tick-zero milestone or off-cycle report lost")
 end
 
+function cases.speed_study()
+  local cfg = Config.load{start = "scratch"}
+  local banned = {["turbo-transport-belt"] = true, ["quality-module"] = true, laser = true, ["landing-pad-unloading-bay"] = true}
+  for _, list in ipairs{cfg.goals, cfg.extras} do
+    for _, n in ipairs(list or {}) do assert(not banned[n], "dead tech must stay pruned: " .. n) end
+  end
+  local ag = "agricultural-science-pack"
+  package.loaded.expedition.OUTER = {[ag] = true}
+  local aquilo = {name = "planet-discovery-aquilo", enabled = true, level = 1, prototype = {level = 1},
+                  prerequisites = {}, research_unit_ingredients = {{name = ag}}}
+  local mp5 = {name = "mining-productivity-3", enabled = true, level = 5, prototype = {level = 3},
+               prerequisites = {}, research_unit_ingredients = {{name = "production-science-pack"}}}
+  force.technologies = {[aquilo.name] = aquilo, [mp5.name] = mp5}
+  force.current_research = nil
+  force.get_item_production_statistics = function() return {get_input_count = function() return 1 end} end
+  package.loaded.hand.triggers = noop
+  setmetatable(force, {__newindex = function(f, k, v)
+    if k == "research_queue" then f.current_research = f.technologies[v[1]] else rawset(f, k, v) end
+  end})
+  local labs = {}
+  for i = 1, 10 do labs[i] = {valid = true, get_item_count = function(n) return n == ag and 1 or 1 end} end
+  local st = {cfg = {plan_every = 30, planets = {"vulcanus", "gleba", "aquilo"}, goals = {aquilo.name, mp5.name}, extras = {}, quick = {}},
+              hand = {}, campus_t = 1, lab_up = true, _labs = labs, studied = {}, outer_in = {[ag] = true},
+              stalled = {[aquilo.name] = 50000}, miles = {space = 1}, base = {}}
+  game.tick = 1200
+  study(st)
+  assert(not st.stalled[aquilo.name], "stalled outer research must clear immediately once packs arrive")
+  assert(force.current_research == aquilo, "aquilo must resume instead of falling back to MP5")
+  -- Even if aquilo is stalled, MP5 must be spared before Aquilo discovery
+  force.current_research = nil
+  st.stalled[aquilo.name] = 90000
+  labs[1] = {valid = true, get_item_count = function() return 0 end}
+  for i = 1, 10 do labs[i] = {valid = true, get_item_count = function(n) return n == ag and 0 or 1 end} end
+  game.tick = 2400
+  study(st)
+  assert(force.current_research ~= mp5, "MP5 must not burn purple packs while Aquilo is undiscovered")
+end
+
 assert(cases[arg[1]])()

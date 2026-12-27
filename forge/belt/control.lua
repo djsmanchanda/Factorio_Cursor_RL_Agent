@@ -1220,6 +1220,23 @@ local function study(st)
       for i = 1, valid_n do if list[i].get_item_count(n) == 0 then bare = bare + 1 end end
       st.dry[n] = bare > (st.dry[n] and 0.15 or 0.5) * valid_n or nil
     end
+    -- Clear stalled planetary research as soon as a fresh shipment reaches at least half the labs.
+    if valid_n > 0 and next(st.stalled) then
+      for tname, until_t in pairs(st.stalled) do
+        local tech = until_t > game.tick and f.technologies[tname]
+        if tech then
+          local ready = true
+          for _, g in pairs(tech.research_unit_ingredients or {}) do
+            if X.OUTER[g.name] then
+              local have = 0
+              for i = 1, valid_n do if list[i].get_item_count(g.name) > 0 then have = have + 1 end end
+              if have < valid_n * 0.5 then ready = false; break end
+            end
+          end
+          if ready then st.stalled[tname] = nil end
+        end
+      end
+    end
     if f.current_research and parched(f.current_research) then resume = f.current_research.name; f.research_queue = {}; st.study_i, st.study_wait = nil, nil end
   end
   -- the endless goal at the end of the list, or an extra, fills the time until something better can start
@@ -1266,6 +1283,8 @@ local function study(st)
   end
   local function spared(t)
     if not far or t.name == "logistic-system" or t.name == "physical-projectile-damage-6" then return false end
+    -- Stop endless mining productivity past level 4 from burning scarce purple packs before Aquilo is discovered.
+    if t.name == "mining-productivity-3" and (t.level or 0) >= 5 then return true end
     local takes = false
     for _, g in pairs(t.research_unit_ingredients) do takes = takes or g.name == "utility-science-pack" end
     if not takes then return false end

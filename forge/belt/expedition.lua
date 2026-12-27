@@ -516,7 +516,8 @@ local function fuel(st) return Ship.reach(st.ship.p) end
 local function supply(st)
   local leg, big = Ship.leg(E.force(), st.ship.big), st.ship.big
   X.OUT, X.BACK = floor(leg * (big and 1.5 or 1.6)), floor(leg * 0.9)
-  X.FIRST, X.FULL = X.OUT - 50, big and X.BACK or floor(leg * 1.3)   -- (FULL: with a hold that has no room for more)
+  -- Keep the grown-ship departure floor well above X.BACK so outbound shots never trigger an immediate empty retreat at the colony.
+  X.FIRST, X.FULL = X.OUT - 50, big and max(X.BACK + 100, floor(leg * 1.2)) or floor(leg * 1.3)
 end
 -- `share` of the guns that has to be there and loaded. (One once flew home with four of its seven left empty by a broken belt, and lost its furnaces too.)
 -- `ahead`: plates for another hundred and fifty have to be there too. Its furnaces are slow: it makes the magazines of the way home from what it carries.
@@ -567,7 +568,8 @@ local function homeward(st)
   if not s.mags or s.mags.to ~= where(st) then s.mags = {to = where(st), n = n, t = game.tick} end
   local m = s.mags
   local worse = false
-  if game.tick - m.t > 3600 then worse = n <= m.n; m.n, m.t = n, game.tick end
+  -- Only trigger an early ammo-escape retreat when magazines are actively falling or well below X.BACK, not when flat near X.BACK during a rocket load.
+  if game.tick - m.t > 3600 then worse = n < m.n - 10 or n < X.BACK - 40; m.n, m.t = n, game.tick end
   return X.fit(st, X.BACK, 0.75) or worse and X.fit(st, 350, 0.75), worse and n < X.BACK and X.fit(st, 350, 0.75)
 end
 -- What the ground needs for the colonies, as soon as the labs know requester chests: whether the freighter still has to be built or has long been waiting. (It was
@@ -1550,8 +1552,16 @@ local function line(st)
       local pod = st.silo.get_inventory(defines.inventory.rocket_silo_rocket)
       if on ~= s.on or pod and not pod.is_empty() or st.silo.transitional_request_target then s.on, s.on_t = on, game.tick end
       done = game.tick - s.on_t > 5000
-      -- a silo is of no use before its last slab is there
-      if done and s.hauler and not s.rush then for n, q in pairs(X.silo_open(t)) do if (held[n] or 0) < min(q, s.load[n] or 0) then done = false end end end
+      -- a silo is of no use before its last slab is there, nor before the colony gets its first rocket's fuel and parts
+      if done and s.hauler and not s.rush then
+        for n, q in pairs(X.silo_open(t)) do if (held[n] or 0) < min(q, s.load[n] or 0) then done = false end end
+        if done and waited < 90000 and t.col and not (t.col.silo and t.col.silo.valid and (t.col.silo.rocket_parts or 0) >= 50) then
+          for _, n in ipairs{"rocket-fuel", "low-density-structure", "processing-unit"} do
+            local need = min(50, s.load[n] or 0)
+            if need > 0 and (held[n] or 0) < need then done = false; break end
+          end
+        end
+      end
     end
     local fit = X.fit(st, (crowded or waited > 108000) and X.FULL or (waited > 72000 or done) and X.FIRST or X.OUT, nil, waited < 36000 and not done)
     local late = done or waited > (not s.rush and 150000 or most and 36000 or 72000)
