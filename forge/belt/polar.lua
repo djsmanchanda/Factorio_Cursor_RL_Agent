@@ -49,12 +49,15 @@ local function fission(ents, advance)
   -- The two bays of the hauler find a new place on the other side of the hub, where its furnaces made a few magazines from ore. A leg out there takes six hundred
   -- rockets and a thousand magazines, and there are none on Aquilo: without the forty slots there was room for the way out or for the colony, never for the way home.
   -- (The hull for the edge has bays of its own there.)
+  -- (Bays keep to even tiles. A panel and an accumulator make way: the turbines give a hundred times as much.)
   if not advance then
     for i = #ents, 1, -1 do
       local e = ents[i]
-      if e.y >= 1 and e.y < 13 and e.x >= 9 and e.x < 16 or e.y >= 1 and e.y < 5 and e.x >= 4 and e.x < 9 then table.remove(ents, i) end
+      local w, h = E.size(e.n, e.d)
+      local ore = e.y >= 1 and e.y < 13 and e.x >= 9 and e.x < 16 or e.y >= 1 and e.y < 5 and e.x >= 4 and e.x < 9
+      if ore or e.x + w / 2 > 4 and e.x - w / 2 < 12 and e.y + h / 2 > 2 and e.y - h / 2 < 6 then table.remove(ents, i) end
     end
-    put("cargo-bay", 4, 1, N); put("cargo-bay", 8, 1, N)
+    put("cargo-bay", 4, 2, N); put("cargo-bay", 8, 2, N)
   end
   put("nuclear-reactor", -12, -4, N, {role = "reactor"})
   put("long-handed-inserter", -6, -2, EAST, {filter = "uranium-fuel-cell", role = "feed"})

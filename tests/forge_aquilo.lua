@@ -31,7 +31,7 @@ local function check(nuclear)
     end end
     if e.n == "rocket-turret" then turrets = turrets + 1 end
     if e.n == "solar-panel" then panels = panels + 1 end
-    if e.n == "cargo-bay" then bays = bays + 1; assert(occ[key(e.x - 3, e.y)] == (bays == 1 and "hub" or "cargo-bay"), "a bay stands at the hub or at another bay") end
+    if e.n == "cargo-bay" then bays = bays + 1; assert(e.x % 2 == 0 and e.y % 2 == 0, "bays keep to even tiles"); assert(occ[key(e.x - 3, e.y - 1)] == (bays == 1 and "hub" or "cargo-bay"), "a bay stands at the hub or at another bay") end
     if e.role then roles[e.role] = e end
   end
   assert(turrets == 4 and panels > 0)
