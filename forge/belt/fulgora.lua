@@ -27,6 +27,7 @@ F.MADE = {
 -- belt for 85 of 100 ticks. Three make 156 to 168 packs in a hundred thousand ticks instead of 83 to 95, two make 132 to 135.
 -- With seven the recyclers at the head of the belt wait for a tenth of the time and not for a quarter, and five colonies made 6 to 16 per cent more in two and a half million ticks.)
 F.TAIL, F.LONG, F.WHOLE = 3, 7, 10
+F.FAR = 110    -- tiles from a scrap belt to the last strips it looks for
 F.BANK = 110   -- accumulators that come with the kit; the colony makes the rest
 -- Bring finished parts on a regular supply flight, after the landing kit. Once the engineer
 -- leaves, even a short replacement strip needs real belts instead of their plates and gears.
@@ -361,14 +362,17 @@ local function protect(col, first)
 end
 -- A long, narrow scrap seam can feed a drill standing beside it. Rank short double rows by
 -- *distinct* reserves in their overlapping mining areas, then try the belt before committing.
-local function mine(col, gx, gy, gd, target, refill, tag, belt_name)
+-- `reach`: how far from the goal it looks. Beyond the usual distance every other tile will do, and roboports follow the strip.
+local function mine(col, gx, gy, gd, target, refill, tag, belt_name, reach)
   local bname = belt_name or BELT
+  local step = (reach or 45) > 45 and 2 or 1
+  reach = reach or 45
   -- A starting mine has to pay for a colony. Once the base is there, a smaller leftover seam can feed it.
   local seam, per_drill, fewest = refill and 10000 or 80000, refill and 1000 or 3000, refill and 2 or 5
   local candidates = {}
   for rot = 0, 3 do
     local G = frame(nil, 0, 0, rot)
-    for x = gx - 45, gx + 45 do for y = gy - 45, gy + 45 do
+    for x = gx - reach, gx + reach, step do for y = gy - reach, gy + reach, step do
       G.ox, G.oy = x, y
       if T.ore("scrap", x - 5, y - 5, 11, 11) > 0 then
         for length = 2, ceil(target / 2) do
@@ -614,14 +618,18 @@ local function refill(col, strip)
   local first = #col.units + 1
   -- Head-on into the dry row first: a side load fills one lane, 7.5 of the belt's 15 a second.
   local bname = col.red_belt and "fast-transport-belt" or BELT
+  -- (when there is nothing left near by, once more and further out, from a few tiles only: a look that far takes a while. One wide colony had dug up all there was within forty-five tiles after two
+  -- thousand packs of the three it takes to find Aquilo, and never made another)
+  for _, reach in ipairs{45, F.FAR} do local tries = 0
   for _, way in ipairs{{"scrap-mine", {0}}, {"scrap-belt", {4, 12}}} do
   for _, u in ipairs(col.units) do if u.kind == way[1] and u.tag == tag then
     for _, e in ipairs(u.ents) do if (e.n == BELT or e.n == "fast-transport-belt") and e.e and e.e.valid then
       for _, turn in ipairs(way[2]) do
         local d = heading((e.d + turn) % 16)
         local x, y = floor(e.x) - R.DX[d], floor(e.y) - R.DY[d]
-        if not col.occ[key(x,y)] and E.buildable(x,y,1,1) then
-          local count = mine(col, x, y, d, strip.drills, true, tag, bname)
+        if not col.occ[key(x,y)] and E.buildable(x,y,1,1) and (reach == 45 or tries < 8) then
+          tries = tries + 1
+          local count = mine(col, x, y, d, strip.drills, true, tag, bname, reach)
           if count then
             local shield = protect(col, first)
             -- A side join caps a yellow belt to one lane (7.5/s); upgrade the receiving scrap belt to red (15/s per lane) when unlocked.
@@ -632,14 +640,14 @@ local function refill(col, strip)
               end end
               if #fast > 0 then E.upgrade(col, "up-scrap-belt", fast, {[BELT] = "fast-transport-belt", ["underground-belt"] = "fast-underground-belt"}) end
             end
-            E.log{event = "scrap_refill", line = tag, drills = count, protected = shield, at = {x,y}, units = #col.units - first + 1, join = turn == 0 and "head" or "side"}
+            E.log{event = "scrap_refill", line = tag, reach = reach, drills = count, protected = shield, at = {x,y}, units = #col.units - first + 1, join = turn == 0 and "head" or "side"}
             return
           end
         end
       end
     end end
   end end
-  end
+  end end
   -- (what still digs is no last batch: another look when it is gone, or in ten minutes)
   if live > 0 then strip.scrap_check = game.tick + 36000; return end
   strip.no_strip = true
@@ -655,6 +663,10 @@ F.YIELD_MATURE = {["holmium-solution"] = true, [PLATE] = true, [PACK] = true, su
 -- Every pack takes an accumulator, and one machine makes them all: a hundred in a hundred thousand ticks on every map, with half as much scrap again too, while
 -- what comes after it stood full for more than half of the time. It gets speed modules.
 F.HASTE = {accumulator = true}
+-- Five productivity modules halve the speed of a plant. On one belt of scrap that did not matter; on the wide one three of them worked whenever there was power, and a third of the holmium went back
+-- into the recyclers. With one speed module in each of those (two in the plant for the solution, which has three slots) nothing waits for them, for three packs in a hundred.
+F.BRISK = {["holmium-solution"] = {1, 2}, electrolyte = {4, 1}, supercapacitor = {4, 1}, [PACK] = {4, 1}}   -- for yield, for speed
+function F.brisk(col) return col.red_belt and col.cfg and col.cfg.fulgora_brisk ~= false and not K.locked("speed-module-2") end
 -- The second part of the bank is made here. If it has not come after forty minutes, home sends it.
 local function banked(col)
   local open = false
@@ -682,7 +694,12 @@ local function modules(col)
       end end
       if whole and #list > 0 then
         col[mark] = tier
-        E.modules(col, mark, list, want)
+        if tier == 2 and mark == "yield" and F.brisk(col) then
+          local mixed = {}
+          for _, e in ipairs(list) do if F.BRISK[e.process] then mixed[#mixed + 1] = e end end
+          E.modules(col, mark, list, want, nil, function(e) local q = F.BRISK[e.process]; return q and q[1] or 1e9 end)
+          E.modules(col, "brisk", mixed, "speed-module-2", nil, function(e) return F.BRISK[e.process][2] end)
+        else E.modules(col, mark, list, want) end
       end
     end
   end

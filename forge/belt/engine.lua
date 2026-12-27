@@ -519,11 +519,12 @@ function E.upgrade(st, kind, list, to, tag)
 end
 -- control.lua keeps a short list of the queue until this is called, or a piece is finished or added. Whoever changes the order says so.
 function E.reorder(st) st._qord = (st._qord or 0) + 1 end
-function E.modules(st, kind, list, item, tag)
+-- (`upto(e)`: only so many slots of it)
+function E.modules(st, kind, list, item, tag, upto)
   local part, n = {}, 0
   local function flush() if #part > 0 then E.add(st, {kind = kind, ents = {}, mods = part, item = item, extra = {[item] = n}, tag = tag}); part, n = {}, 0 end end
   for _, e in ipairs(list) do
-    local slots = prototypes.entity[e.n].module_inventory_size or 0
+    local slots = min(prototypes.entity[e.n].module_inventory_size or 0, upto and upto(e) or 1e9)
     if e.e and e.e.valid and e.e.name == e.n and e.e.get_module_inventory() and e.e.get_module_inventory().get_item_count(item) >= slots then slots = 0 end
     if slots > 0 then part[#part + 1] = {n = e.n, x = e.x, y = e.y, slots = slots}; n = n + slots; if n >= 16 then flush() end end
   end
@@ -536,12 +537,17 @@ local function request_modules(s, u)
       local inv = m.get_module_inventory()
       -- a lesser module goes out as the better one comes in
       local items, old = {}, {}
+      -- (as many as it is short of: empty slots first, then the weakest that are in there)
+      local free = {}
       for i = 1, #inv do
         local x = inv[i].valid_for_read and inv[i].name
-        if x ~= u.item then
-          items[#items + 1] = {inventory = inv.index, stack = i - 1, count = 1}
-          if x then old[x] = old[x] or {}; table.insert(old[x], {inventory = inv.index, stack = i - 1, count = 1}) end
-        end
+        if x ~= u.item then free[#free + 1] = {i, x, not x and 0 or x:find("%-%d$") and 2 or 1} end
+      end
+      table.sort(free, function(p, t) if p[3] ~= t[3] then return p[3] < t[3] end return p[1] < t[1] end)
+      for k = 1, min(#free, max(0, q.slots - inv.get_item_count(u.item))) do
+        local i, x = free[k][1], free[k][2]
+        items[#items + 1] = {inventory = inv.index, stack = i - 1, count = 1}
+        if x then old[x] = old[x] or {}; table.insert(old[x], {inventory = inv.index, stack = i - 1, count = 1}) end
       end
       if #items > 0 and not s.find_entities_filtered{name = "item-request-proxy", position = m.position, radius = 0.5, limit = 1}[1] then
         local out = {}

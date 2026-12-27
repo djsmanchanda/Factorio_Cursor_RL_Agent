@@ -166,7 +166,15 @@ do
   assert(fast and fast.n == 1 and fast.item == "speed-module-2", "tier-2 speed upgrade once mature")
   assert(scrap_mod and scrap_mod.n == 3 and scrap_mod.item == "speed-module-2", "speed-module-2 on live drills + drain/recover recyclers")
   scrap_mod = nil; tend(); assert(not scrap_mod, "each drill/recycler upgraded once per tier")
-  E.modules = orig_modules
+  -- On the wide line the plants that everything waits for hold a speed module among the others.
+  local got = {}
+  E.modules = function(_, kind, list, item, _, upto) for _, e in ipairs(list) do if e.process then got[e.process] = got[e.process] or {}; got[e.process][item] = upto and upto(e) or 0 end end end
+  col.red_belt, col.cfg, col.yield = true, {}, 1; tend()
+  local pack = got["electromagnetic-science-pack"]
+  assert(pack["productivity-module-2"] == 4 and pack["speed-module-2"] == 1)
+  assert(got["holmium-solution"]["productivity-module-2"] == 1 and got["holmium-solution"]["speed-module-2"] == 2, "three slots")
+  assert(got["holmium-plate"]["productivity-module-2"] >= 5 and not got["holmium-plate"]["speed-module-2"], "the others keep theirs")
+  E.modules, col.red_belt = orig_modules, nil
 end
 -- Look for more scrap once at most half of the original drill count still has resources.
 do
