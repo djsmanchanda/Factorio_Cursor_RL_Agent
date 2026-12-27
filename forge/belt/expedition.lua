@@ -1115,6 +1115,14 @@ function step.ride(st, t)
   if st.hand.c.surface ~= st.ship.p.surface or game.tick - t.t < 3600 then return end
   t.step = "wait"
 end
+-- One rocket lifts 25 rockets, or what five hundred are made of. The machine of the hub that makes magazines from plates makes most of them on board (`Edge.brew`, X.tick),
+-- a batch at a time, while the rest comes up finished. How many that are:
+local BREW, BATCH = {["assembling-machine-2"] = 700, ["assembling-machine-3"] = 1100}, 350
+local function brewed(st)
+  local n = 0
+  if st.cfg.polar_brew ~= false then for _, e in ipairs(st.ship.ents) do if e.recipe == Ship.AMMO then n = max(n, BREW[e.n] or 0) end end end
+  return n
+end
 -- The first kit is freighted by hand. Subsequent orders specify total stock,
 -- including the cells for the surface as well as those for the voyage.
 -- (With `missing` the cells come last: its reactor burns one every two hundred seconds from the first on, and all twenty were gone before the last rockets had come up.)
@@ -1125,6 +1133,12 @@ local function polar_stores(st, list, missing)
       local k = q - (missing and holds(st, n) or 0)
       if k > 0 then list[n] = (list[n] or 0) + k end
     end
+  end
+  -- (on later rounds the hub keeps a batch of what they are made of on its list)
+  local own = not missing and brewed(st) or 0
+  if own > 0 then
+    list.rocket = list.rocket - own
+    list.explosives, list["iron-plate"] = (list.explosives or 0) + BATCH, (list["iron-plate"] or 0) + 2 * BATCH
   end
   return list
 end
@@ -1171,17 +1185,11 @@ local function fits(st, want)
   end
   return out
 end
--- One rocket lifts 25 rockets, or what five hundred are made of. The machine of the hub that makes magazines from plates makes most of them on board, a batch at a
--- time, while the rest comes up finished. Returns how many are still to come out of it.
-local BREW, BATCH = {["assembling-machine-2"] = 700, ["assembling-machine-3"] = 1100}, 350
+-- Its first load. Returns how many rockets are still to come out of the machine.
 local function brew(st)
   local s = st.ship
   if st.cfg.polar_brew == false then return 0 end
-  if not s.brew then
-    local n = 0
-    for _, e in ipairs(s.ents) do if e.recipe == Ship.AMMO then n = max(n, BREW[e.n] or 0) end end
-    s.brew = max(0, min(n, Polar.stores.rocket - holds(st, "rocket")))
-  end
+  if not s.brew then s.brew = max(0, min(brewed(st), Polar.stores.rocket - holds(st, "rocket"))) end
   local way = on_way(st)
   local parts = holds(st, "explosives") + (way.explosives or 0)
   if s.brew > 0 and parts < 50 and game.tick >= (s.brew_t or 0) then
@@ -1193,7 +1201,6 @@ local function brew(st)
       s.brew_t = game.tick + 7200
     end
   end
-  Edge.brew(s.p, s.ents, {rocket = Polar.stores.rocket})
   return s.brew + parts
 end
 function step.commission(st, t)
@@ -1957,7 +1964,10 @@ function X.tick(st)
   ground(st)
   if not st.ship or st.ship.step ~= "ready" then ship(st); return end
   supply(st)
-  if st.ship.polar then Polar.tend(st.ship.p, st.ship.ents) end
+  if st.ship.polar then
+    Polar.tend(st.ship.p, st.ship.ents)
+    if hub(st) and not st.ship.edge and st.cfg.polar_brew ~= false then Edge.brew(st.ship.p, st.ship.ents, {rocket = Polar.stores.rocket}) end
+  end
   if game.tick % 600 < 60 then ease(st) end
   -- what asteroids have knocked off is marked at once; the platform puts it back from what it carries
   if game.tick % 300 < 60 and hub(st) and S.tend(st.ship.p, st.ship.ents) > 0 then

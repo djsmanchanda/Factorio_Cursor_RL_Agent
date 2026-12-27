@@ -275,18 +275,20 @@ elseif case == "hold" then
   assert(not tidy(st), "nothing more")
   aboard.belt, room = 50, false; assert(not tidy(st) and aboard.belt == 50, "the pad is full")
   -- Seven hundred of its rockets are made on board, in two batches; the rest comes up finished.
-  local brew, orders, busy = upvalue(step.commission, "brew"), {}, nil
-  package.loaded.edge.brew = function(_, _, want) busy = want.rocket end
+  local brew, orders = upvalue(step.commission, "brew"), {}
   X.freight = function(_, items) orders[#orders + 1] = items end
   st.cfg, st.stock_seen, st.queue, st.active, free = st.cfg or {}, {explosives = 400}, {}, {}, 60
   aboard.rocket, aboard.explosives, aboard["iron-plate"] = 100, nil, 100
   st.ship.ents = {{n = "assembling-machine-2", recipe = "firearm-magazine"}}
-  assert(brew(st) == 350 and busy == 1300 and #orders == 1 and orders[1].explosives == 350 and orders[1]["iron-plate"] == 600)
+  assert(brew(st) == 350 and #orders == 1 and orders[1].explosives == 350 and orders[1]["iron-plate"] == 600)
   assert(brew(st) == 350 and #orders == 1, "what is in the air is not ordered again")
   aboard.explosives, game.tick = 40, game.tick + 8000
   assert(brew(st) == 40 and #orders == 2 and orders[2].explosives == 350)
   aboard.explosives, game.tick = 0, game.tick + 8000
   assert(brew(st) == 0 and #orders == 2, "and then it is done")
+  local later = upvalue(step.commission, "polar_stores")(st, {})
+  assert(later.rocket == 600 and later.explosives == 350 and later["iron-plate"] == 700, "on later rounds too")
   st.cfg.polar_brew, st.ship.brew = false, nil
+  assert(upvalue(step.commission, "polar_stores")(st, {}).rocket == 1300)
   assert(brew(st) == 0 and #orders == 2)
 else error(case) end
