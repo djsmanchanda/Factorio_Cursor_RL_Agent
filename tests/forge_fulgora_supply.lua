@@ -113,6 +113,10 @@ sample(600, 70, 0)
 sample(606, 71, 1) -- without a launch confirmation, missing stock can be replaced
 col.exported = {["holmium-plate"] = 100, superconductor = 60}
 sample(1200, 0, 0)
+-- Under armory/edge exports (cap=1200), plate_feed's `>` floor must stay capped <= 250 (< bar 4 = 400) so plate_store can never jam EM science.
+col.cfg.edge, col.exported = true, {}
+sample(2400, 250, 560)
+col.cfg.edge, col.exported = nil, {["holmium-plate"] = 100, superconductor = 60}
 col.main_strip.no_strip = true
 sample(1300, 0, 0)
 assert(col.no_strip and not next(F.reserve(col)))

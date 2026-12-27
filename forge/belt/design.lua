@@ -622,7 +622,8 @@ local function place_row(st, b, r, row, peer, previous)
     end
   end
   local lower = centre - (r.belts.A and not mixed and 0 or 1)
-  local height = peer and lower + 8 + edge or B.ROW_H
+  local bio_pad = (r.key == "lab" and st.cfg.biolabs) and 5 or 0
+  local height = (peer and lower + 8 + edge or B.ROW_H) + bio_pad
   -- room beyond the far end: for a pipe, for the way out of an exported pack, or for packs coming in from the second bus
   local wide = len + (r.fluid and 2 or r.export and 1 or r.key == "lab" and st.cfg.campus and B.FEED + 3 or 0)
   local sides = row.want and {row.want} or b.flip and {1, -1} or {-1, 1}
@@ -718,10 +719,18 @@ local function place_row(st, b, r, row, peer, previous)
       local tmp, sd, F, runs, arms = best.tmp, best.sd, best.F, best.runs, best.arms
       local cuts = commit(st, b, tmp)
       b.deep = max(b.deep or 0, v0 + height + 5)
-      local x, y, w, h = F:rect(0, skip, r.key == "lab" and wide or len, peer and centre + 2 - skip or height)
+      local core_h = height - bio_pad
+      local x, y, w, h = F:rect(0, skip, r.key == "lab" and wide or len, peer and centre + 2 - skip or core_h)
       E.claim_rect(st, x, y, w, h)
       if peer then
-        E.claim_rect(st, F:rect(0, centre + 2, B.row_len(peer.take * #r.pattern, r), height - centre - 2))
+        E.claim_rect(st, F:rect(0, centre + 2, B.row_len(peer.take * #r.pattern, r), core_h - centre - 2))
+      end
+      if bio_pad > 0 then
+        local bx, by, bw, bh = F:rect(0, core_h, len, bio_pad)
+        for ix = bx, bx + bw - 1 do for iy = by, by + bh - 1 do
+          local k = ix * 4096 + iy
+          if not st.occ[k] then st.occ[k] = "biolabs" end
+        end end
       end
       adopt(b, tmp)
       if r.fluid then for _, e in ipairs(B.fluid_belts(F, r, cells)) do if e.n == "pipe" then E.claim(st, {e}) end end end

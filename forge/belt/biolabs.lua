@@ -128,6 +128,13 @@ function B.layout(F, drawn, cells, n, from)
   end
   return labs, gaps
 end
+local function bio_rect_free(st, x, y, w, h)
+  for ix = x, x + w - 1 do for iy = y, y + h - 1 do
+    local v = st.occ and st.occ[ix * 4096 + iy]
+    if v and v ~= "biolabs" then return false end
+  end end
+  return true
+end
 -- The best stretch over all lab rows: ground nobody has reserved, and a real lab and pole behind every arm.
 local function site(st)
   local surface, best = E.surface(), nil
@@ -142,7 +149,7 @@ local function site(st)
         local labs = B.layout(F, row.drawn, row.cells, n, from)
         if #labs < n then break end
         local lo, hi = labs[n].p - 5, labs[1].p + 5
-        local ok = E.rect_free(st, F:rect(lo, 9, hi - lo + 1, 4)) and E.buildable(F:rect(lo, 8, hi - lo + 1, 5))
+        local ok = bio_rect_free(st, F:rect(lo, 9, hi - lo + 1, 4)) and E.buildable(F:rect(lo, 8, hi - lo + 1, 5))
         for k = 1, ok and n or 0 do
           local q = labs[k]
           ok = ok and surface.find_entity("lab", {F:at(q.p - 0.5, 4.5)}) and surface.find_entity("medium-electric-pole", {F:at(q.p + 1.5, 5.5)})

@@ -140,7 +140,7 @@ function F.line(G, n, sinks, exports, offset, tail, belt_name)
   machine("assembling-machine-2", PLATE, plate, -4, W)
   port("solution", plate - 1, -3, W)
   arm(plate + 1, -5, S, PLATE)
-  put("stores", BOX, plate + 1, -6, nil, 1, 1, {bar = 4, role = exports and "plate_store" or nil})
+  put("stores", BOX, plate + 1, -6, nil, 1, 1, {bar = exports and 8 or 4, role = exports and "plate_store" or nil})
   -- The first plates all go to the plant workshop. Only then is the feed to the science line built.
   local release = arm(plate + 2, -6, W, PLATE, "release")
   belt(plate + 3, -6, N)
@@ -717,7 +717,9 @@ local function exports(col)
     local stock = box.get_item_count(item)
     local collected = max(0, q.held - stock)
     local remaining = max(0, cap - (col.exported and col.exported[item] or 0))
-    local target = min(remaining, step, (q.target or 0) - collected + earned)
+    -- Never set a release-gate floor (`>`) near or above plate_store's capacity (bar 4 = 400, bar 8 = 800), or the chest fills and permanently blocks all downstream EM science.
+    local max_hold = sign == ">" and min(cap, 250) or cap
+    local target = min(remaining, step, (q.target or 0) - collected + earned, max_hold)
     q.held = min(stock, target, q.target or 0)
     local red = defines.wire_connector_id.circuit_red
     local a, b = arm.get_wire_connector(red, true), box.get_wire_connector(red, true)
