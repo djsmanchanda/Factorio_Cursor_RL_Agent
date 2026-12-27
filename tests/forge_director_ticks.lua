@@ -102,7 +102,7 @@ function cases.purple()
   end
   local primary, other = tech("automation-3", purple), tech("planet-discovery-gleba", "space-science-pack")
   force.current_research = primary
-  force.get_item_production_statistics = noop
+  force.get_item_production_statistics = function() return {get_input_count = function() return 1 end} end
   package.loaded.hand.triggers = noop
   setmetatable(force, {__newindex = function(f, k, v)
     if k == "research_queue" then f.current_research = f.technologies[v[1]] else rawset(f, k, v) end
@@ -112,7 +112,7 @@ function cases.purple()
     labs[i] = {valid = true, get_item_count = function(n) return n == purple and i <= bare and 0 or 1 end}
   end
   local st = {cfg = {plan_every = 30, goals = {primary.name, other.name}}, hand = {}, campus_t = 1,
-              lab_up = true, _labs = labs, studied = {true}, study_i = 1, miles = {space = 1}}
+              lab_up = true, _labs = labs, studied = {true}, study_i = 1, miles = {space = 1}, base = {[purple] = 0}}
   local function check(tick, missing, expected)
     game.tick, bare = tick, missing
     study(st)
@@ -124,6 +124,16 @@ function cases.purple()
   check(4800, 3, primary)
   other.enabled = false
   check(6000, 20, primary)  -- no alternative, so keep the current study
+  -- The filler at the end of the list runs, and everything takes the pack that is short: the goal gets it, not what happened to run.
+  local filler = tech("mining-productivity-3", purple)
+  st.cfg.goals, st.studied = {primary.name, filler.name}, {}
+  package.loaded.tech.road = function(_, l) return l end
+  force.current_research, st.study_i, st.dry = filler, -1, {}
+  check(7200, 20, primary)
+  primary.researched, force.current_research = true, filler
+  check(8400, 20, filler)  -- nothing but the filler is left
+  primary.researched = false
+  game.tick = 8700; study(st); assert(force.current_research == primary, "and only until the goal is open again")
 end
 
 -- Until Aquilo is found utility packs are for the way there, whatever the goals say first.

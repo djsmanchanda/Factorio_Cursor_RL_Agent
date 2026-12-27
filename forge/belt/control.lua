@@ -1353,7 +1353,17 @@ local function study(st)
     for i = 2, #goals - 1 do for _, n in ipairs(K.road({}, {goals[i]})) do if open(n, true) and take(n, 0) then return end end end
   end
   if not f.current_research and open(goals[#goals], st.cfg.known) then take(goals[#goals], #goals) end
-  if resume and not f.current_research then st.dry = {}; take(resume, -1) end
+  if resume and not f.current_research then
+    st.dry = {}
+    -- All that is open takes the scarce pack, so what the goals need gets it first. (The study that ran before was taken up again and not looked at any more: purple packs of a million
+    -- ticks went into mining productivity, with a thousand packs from Gleba on the belts and every lab holding all the others that the way to Aquilo takes.)
+    for i, n in ipairs(goals) do if i < #goals and not f.technologies[n].researched then
+      if open(n, true) and take(n, -1) then return end
+      for _, p in ipairs(K.road({}, {n})) do if p ~= n and open(p, true) and take(p, -1) then return end end
+    end end
+    -- (the filler stays what it is: anything better is looked for every few seconds. Taken for good because the goal was put off for ten minutes, it ran for a hundred and fifty thousand ticks)
+    take(resume, resume == goals[#goals] and #goals or -1)
+  end
   -- Labs never stand still while there is anything they have the packs for: the cheapest first, given up as soon as something on the lists can go on. (With purple
   -- packs still to come every list had run out, and twenty-six labs did nothing for half an hour while twenty-three technologies were open.)
   if st.hand and st.campus_t and st.lab_up and not f.current_research then
