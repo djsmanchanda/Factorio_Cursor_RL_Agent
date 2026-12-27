@@ -48,21 +48,22 @@ G.OPEN = {
   {"fast-transport-belt", 28}, {"fast-inserter", 16}, {"inserter", 24},
   {"transport-belt", 20}, {"pipe", 10}, {"gun-turret", 5}, {"firearm-magazine", 60}, {"repair-pack", 50},
 }
-G.WATCH = {"carbon", "carbon-fiber", "yumako", "jellynut", "yumako-mash", "jelly", "bioflux", "nutrients", "pentapod-egg", "spoilage", G.PACK, "biochamber", "agricultural-tower"}
+G.WATCH = {"carbon", "carbon-fiber", "yumako", "jellynut", "yumako-mash", "jelly", "bioflux", "nutrients", "pentapod-egg", "spoilage", G.PACK, "rocket-fuel", "biochamber", "agricultural-tower"}
 local function k2(x, y) return x * 4096 + y end
 local function h(F, d) return floor(F:dir(d) / 4) + 1 end
 
 ---------------------------------------------------------------- the river
--- Local tiles: the river runs along y = 0 from x = -6 to 21. Fruit has a belt of its own below, one kind a lane, that ends at the two chambers which
+-- Local tiles: the river runs along y = 0 from x = -6 to 21 (or 28 with local jelly rocket fuel). Fruit has a belt of its own below, one kind a lane, that ends at the two chambers which
 -- open it: what is not wanted yet waits there or on the tree instead of drifting off to the fire.
 G.W, G.H, G.X, G.Y = 32, 16, -9, -7
-local function river(F)
-  local o = {belts = {}, pipes = {}, small = {}, C = {}, towers = {}}
+G.FW, G.FH, G.FX, G.FY = 39, 20, -9, -11
+local function river(F, local_fuel)
+  local o = {belts = {}, pipes = {}, small = {}, C = {}, towers = {}, fuel_parts = {}}
   local function put(l, n, x, y, d, w, q, extra) l[#l + 1] = F:ent(n, x, y, d, w, q, extra) end
   local L, S = o.belts, o.small
   -- what an arm may take for its chamber: without a list it picks up whatever drifts by before the chamber stands, and holds it for ever
   local EAT = {filter = "nutrients"}
-  for x = -6, 21 do put(L, "fast-transport-belt", x, 0, EA) end
+  for x = -6, local_fuel and 28 or 21 do put(L, "fast-transport-belt", x, 0, EA) end
   for x = -8, 5 do put(L, "transport-belt", x, 6, EA) end
   for x = 6, -2, -1 do put(L, "transport-belt", x, -6, W) end           -- bioflux back to the head, for nutrients
   for x = 8, 15 do put(L, "transport-belt", x, -6, EA) end              -- and on to science
@@ -99,15 +100,37 @@ local function river(F)
   put(S, "inserter", 16, -5, SO, 1, 1, {filter = G.PACK}); put(S, "passive-provider-chest", 16, -6, nil, 1, 1, {role = "packs"})
   -- spoilage for the hand-made spoonful and for new machines
   put(S, "inserter", 18, -1, SO, 1, 1, {filter = "spoilage"}); put(S, "passive-provider-chest", 18, -2, nil, 1, 1, {bar = 4})
-  -- the end of everything
-  o.towers = {F:ent("heating-tower", 19, -4, N, 3, 3), F:ent("heating-tower", 17, 2, N, 3, 3)}
-  for x = 19, 21 do put(S, "fast-inserter", x, -1, SO) end
-  for x = 17, 19 do put(S, "fast-inserter", x, 1, N) end
-  put(S, "fast-inserter", 21, 1, N, 1, 1, {filter = {"nutrients", "bioflux"}}); put(S, "steel-chest", 21, 2); put(S, "fast-inserter", 20, 2, EA, 1, 1, {filter = "spoilage"})
-  for x = 11, 15 do put(o.pipes, "pipe", x, 5) end
-  for _, p in ipairs{{-5, -1}, {-4, -5}, {-4, 5}, {8, 5}, {0, 2}, {0, -1}, {4, -2}, {7, -5}, {9, -3}, {13, -5}, {14, -2}, {18, -4}, {8, 2}, {12, 2}, {4, 2}, {16, 2}, {20, 1}} do put(S, "medium-electric-pole", p[1], p[2]) end
+  -- the end of everything (shifted east by 7 tiles when local jelly rocket fuel is placed at (18, 2))
+  local dx = local_fuel and 7 or 0
+  o.towers = {F:ent("heating-tower", 19 + dx, -4, N, 3, 3), F:ent("heating-tower", 17 + dx, 2, N, 3, 3)}
+  for x = 19 + dx, 21 + dx do put(S, "fast-inserter", x, -1, SO) end
+  for x = 17 + dx, 19 + dx do put(S, "fast-inserter", x, 1, N) end
+  put(S, "fast-inserter", 21 + dx, 1, N, 1, 1, {filter = {"nutrients", "bioflux"}}); put(S, "steel-chest", 21 + dx, 2); put(S, "fast-inserter", 20 + dx, 2, EA, 1, 1, {filter = "spoilage"})
+  for x = 11, local_fuel and 20 or 15 do put(o.pipes, "pipe", x, 5) end
+  local poles = {{-5, -1}, {-4, -5}, {-4, 5}, {8, 5}, {0, 2}, {0, -1}, {4, -2}, {7, -5}, {9, -3}, {13, -5}, {14, -2}, {18, -4}, {8, 2}, {12, 2}, {4, 2}, {16, 2}, {20 + dx, 1}}
+  if local_fuel then
+    o.C.jelly_fuel = F:ent("biochamber", 18, 2, SO, 3, 3, {role = "jelly_fuel", process = "rocket-fuel-from-jelly"})
+    local FP = o.fuel_parts
+    put(FP, "fast-inserter", 18, 1, N, 1, 1, {filter = "jelly"})
+    put(FP, "inserter", 19, 1, SO, 1, 1, {filter = "spoilage"})
+    put(FP, "inserter", 20, 1, N, 1, 1, {filter = "nutrients"})
+    put(FP, "fast-inserter", 11, -7, SO, 1, 1, {role = "fuel_flux_tap", filter = {}})
+    for y = -8, -10, -1 do put(FP, "transport-belt", 11, y, N) end
+    for x = 11, 21 do put(FP, "transport-belt", x, -11, EA) end
+    for y = -11, -2 do put(FP, "transport-belt", 22, y, SO) end
+    put(FP, "underground-belt", 22, -1, SO, 1, 1, {io = "input"})
+    put(FP, "underground-belt", 22, 1, SO, 1, 1, {io = "output"})
+    put(FP, "transport-belt", 22, 2, SO)
+    put(FP, "inserter", 21, 2, EA, 1, 1, {filter = "bioflux"})
+    put(FP, "inserter", 21, 3, W, 1, 1, {filter = "rocket-fuel"})
+    put(FP, "passive-provider-chest", 22, 3, nil, 1, 1, {role = "fuel_out", bar = 16})
+    put(FP, "inserter", 23, 2, W, 1, 1, {filter = "spoilage"})
+    for _, p in ipairs{{10, -8}, {17, 1}, {23, 1}, {24, -3}} do poles[#poles + 1] = p end
+  end
+  for _, p in ipairs(poles) do put(S, "medium-electric-pole", p[1], p[2]) end
   return o
 end
+G._river = river
 
 ---------------------------------------------------------------- the towers
 -- The tower with its arms: seeds come in on one side, fruit leaves on the other. `rot` turns the fruit side.
@@ -197,10 +220,59 @@ function G.lays(col)
   arm.use_filters = wait and (col.fresh_due ~= false or col.breeder ~= nil)   -- (with a filter and nothing on it, it takes nothing)
 end
 G.ready = Breeder.ready
+-- Once local jelly rocket fuel is producing and stocked, stop importing rocket fuel from Nauvis.
+function G.stock(col)
+  local m = col.role and col.role.jelly_fuel
+  if col.local_fuel and m and m.valid and (m.products_finished or 0) >= 20 then
+    local out = col.role.fuel_out
+    local req = col.role.local_fuel_req
+    local have = (out and out.valid and out.get_item_count and out.get_item_count("rocket-fuel") or 0)
+      + (req and req.valid and req.get_item_count and req.get_item_count("rocket-fuel") or 0)
+    if have >= 20 or (col.local_fuel_on and have >= 10) then
+      col.local_fuel_on = true
+      return {["processing-unit"] = 100, ["low-density-structure"] = 100}
+    end
+    col.local_fuel_on = false
+  end
+  return G.STOCK
+end
+local function tend_jelly_fuel(col)
+  if not col.local_fuel then return end
+  local m = col.role and col.role.jelly_fuel
+  local tap = col.role and col.role.fuel_flux_tap
+  local out = col.role and col.role.fuel_out
+  local req = col.role and col.role.local_fuel_req
+  local rec = E.force().recipes and E.force().recipes["rocket-fuel-from-jelly"]
+  if m and m.valid and m.get_recipe and rec and rec.enabled then
+    if not m.get_recipe() or m.get_recipe().name ~= "rocket-fuel-from-jelly" then
+      m.set_recipe("rocket-fuel-from-jelly")
+    end
+    if m.supports_direction and col.jelly_fuel_d ~= nil and m.direction ~= col.jelly_fuel_d then
+      m.direction = col.jelly_fuel_d
+    end
+  end
+  if tap and tap.valid and tap.set_filter then
+    local sci = col.role and col.role.science
+    local healthy = m and m.valid and m.get_recipe and m.get_recipe() and sci and sci.valid and not col.cold_t
+    local stock = out and out.valid and out.get_item_count and out.get_item_count("rocket-fuel") or 0
+    local want_flux = healthy and stock < 120
+    tap.use_filters = true
+    tap.set_filter(1, want_flux and "bioflux" or nil)
+  end
+  if req and req.valid and req.get_requester_point then
+    local made = m and m.valid and (m.products_finished or 0) or 0
+    local want = made > 0 and 50 or 0
+    if col.local_fuel_req_min ~= want then
+      E.ask(req, want > 0 and {["rocket-fuel"] = want} or {})
+      col.local_fuel_req_min = want
+    end
+  end
+end
 function G.tend(col)
   G.lays(col)
   Fiber.tend(col)
   Breeder.tend(col)
+  tend_jelly_fuel(col)
   if not col.egg_mod and col.silo and col.silo.valid and not K.locked("speed-module")
     and col.role.rich and col.role.rich.valid and col.role.egg1 and col.role.egg1.valid and col.role.egg2 and col.role.egg2.valid then
     col.egg_mod = true
@@ -305,18 +377,28 @@ function G.draw(col, a, b)
   local mx, my = (a.x + b.x) / 2, (a.y + b.y) / 2
   col.hub = {x = floor(mx), y = floor(my)}
   col.grove = {yumako = a, jellynut = b}
-  -- the works between the soils, with some room round them
-  local F = D.find_block(col, G.W, G.H, G.X, G.Y, mx, my, 130, function(F) local x, y = F:at(-8, 0); return abs(x - a.x) + abs(y - a.y) + abs(x - b.x) + abs(y - b.y) end, nil, 4)
+  -- the works between the soils, with some room round them (try enlarged local-fuel footprint first, fall back to standard)
+  local local_fuel = col.cfg.gleba_local_fuel ~= false
+  local F
+  if local_fuel then
+    F = D.find_block(col, G.FW, G.FH, G.FX, G.FY, mx, my, 130, function(B) local x, y = B:at(-8, 0); return abs(x - a.x) + abs(y - a.y) + abs(x - b.x) + abs(y - b.y) end, nil, 4)
+  end
+  if not F then
+    local_fuel = false
+    F = D.find_block(col, G.W, G.H, G.X, G.Y, mx, my, 130, function(B) local x, y = B:at(-8, 0); return abs(x - a.x) + abs(y - a.y) + abs(x - b.x) + abs(y - b.y) end, nil, 4)
+  end
   if not F then return false, "no room for the works" end
+  col.local_fuel = local_fuel or nil
   local cx, cy = F:at(6, 0)
   col.hub = {x = floor(cx), y = floor(cy)}
   if not C.base(col, cx, cy, 90) then return false, "no landing site" end
-  local o = river(F)
-  local x0, y0, w0, h0 = F:rect(G.X, G.Y, G.W, G.H)
+  local o = river(F, local_fuel)
+  local x0, y0, w0, h0 = F:rect(local_fuel and G.FX or G.X, local_fuel and G.FY or G.Y, local_fuel and G.FW or G.W, local_fuel and G.FH or G.H)
   for x = x0, x0 + w0 - 1 do for y = y0, y0 + h0 - 1 do col.occ[k2(x, y)] = nil end end
   local chambers = {}
   for _, k in ipairs{"food", "mash", "jelly", "flux", "rich", "egg1", "egg2", "science"} do chambers[#chambers + 1] = o.C[k] end
   for _, l in ipairs{o.belts, o.pipes, o.small, chambers, o.towers} do E.claim(col, l) end
+  if local_fuel then E.claim(col, {o.C.jelly_fuel}); E.claim(col, o.fuel_parts) end
   Fiber.reserve(col, F)
   -- Both dead ends of the bioflux belt get their drain now, while there is room. (Added later, when spoilage lay there, it found a power pole behind one of them and a chest beside
   -- it: science stood for a million ticks before four pieces of spoilage, with eggs and bioflux enough.)
@@ -331,7 +413,7 @@ function G.draw(col, a, b)
       for _, e in ipairs(o.small) do if e.filter == "bioflux" and floor(e.x) == ax and floor(e.y) == ay then e.drain = true end end
     end
   end
-  local WAY = {yumako = {-8, 5, 0, -1}, jellynut = {-8, 7, 0, 1}, water = {16, 5, 1, 0}}
+  local WAY = {yumako = {-8, 5, 0, -1}, jellynut = {-8, 7, 0, 1}, water = local_fuel and {21, 5, 1, 0} or {16, 5, 1, 0}}
   local function way(n, shut) local w = WAY[n]; for q = 0, 3 do local x, y = F:tile(w[1] + q * w[3], w[2] + q * w[4]); local k = k2(x, y); if shut then col.occ[k] = col.occ[k] or "way" elseif col.occ[k] == "way" then col.occ[k] = nil end end end
   for n in pairs(WAY) do way(n, true) end
   -- the boilers, near the head of the fruit belt
@@ -383,7 +465,7 @@ function G.draw(col, a, b)
     fruit[n] = {e = best.e, run = run, past = past}
   end
   way("water")
-  local wx, wy = F:tile(16, 5)
+  local wx, wy = F:tile(local_fuel and 21 or 16, 5)
 
   -- Power first: boilers beside the landing site, lit with nuts from the wild trees. Samples teach what can be built here; the engineer gathers while
   -- robots build.
@@ -452,6 +534,16 @@ function G.draw(col, a, b)
   if starter then
     starter.light, starter.laid, starter.rot, starter.materials = lit, laid, sack, G.MADE.biochamber
     for _, u in ipairs(late) do u.deps[lit.id] = true end
+  end
+  if local_fuel and o.C.jelly_fuel then
+    local sci_id
+    for id, k in pairs(col.up) do if k == "science" then sci_id = id end end
+    local fdeps = sci_id and {[sci_id] = true} or {}
+    col.jelly_fuel_d = o.C.jelly_fuel.d
+    local n0 = #col.units
+    E.add(col, {kind = "chamber", ents = {o.C.jelly_fuel}, frame = "p0", deps = fdeps, late = true})
+    E.emit(col, "jelly-fuel", o.fuel_parts, {nowire = true})
+    for i = n0 + 1, #col.units do col.units[i].aside = true end
   end
   C.silo(col)
   return true

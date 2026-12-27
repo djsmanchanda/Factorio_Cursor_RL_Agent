@@ -60,6 +60,35 @@ if case == "routes" then
   blocked = true
   assert(G.design(col) and col.grove.yumako.n == 16, "retry near sites")
   assert(log[#log].event == "gleba-farms" and log[#log].tries == 3)
+  -- Verify enlarged local-jelly-fuel river geometry has zero overlaps across all 4 rotations and switches G.stock off rocket-fuel once active.
+  local sizes = {biochamber = 3, ["assembling-machine-2"] = 3, ["heating-tower"] = 3}
+  for rot = 0, 3 do
+    local fr = frame(nil, 11, -7, rot)
+    local o = G._river(fr, true)
+    local occ = {}
+    local function mark(list)
+      for _, e in ipairs(list) do
+        local sz = sizes[e.n] or 1
+        for x = e.x - sz / 2, e.x + sz / 2 - 1 do for y = e.y - sz / 2, e.y + sz / 2 - 1 do
+          local k = math.floor(x) * 4096 + math.floor(y)
+          assert(not occ[k], "gleba local_fuel overlap rot=" .. rot .. " " .. e.n .. " vs " .. tostring(occ[k]))
+          occ[k] = e.n
+        end end
+      end
+    end
+    local ch = {}
+    for _, v in pairs(o.C) do ch[#ch + 1] = v end
+    mark(o.belts); mark(o.pipes); mark(o.small); mark(ch); mark(o.towers); mark(o.fuel_parts)
+    assert(o.C.jelly_fuel and #o.fuel_parts > 20)
+  end
+  local fc = {local_fuel = true, role = {
+    jelly_fuel = {valid = true, products_finished = 25},
+    fuel_out = {valid = true, get_item_count = function() return 30 end},
+  }}
+  local st1 = G.stock(fc)
+  assert(not st1["rocket-fuel"] and st1["processing-unit"] == 100 and fc.local_fuel_on)
+  fc.role.fuel_out.get_item_count = function() return 5 end
+  assert(G.stock(fc)["rocket-fuel"] == 100 and not fc.local_fuel_on)
   return
 end
 

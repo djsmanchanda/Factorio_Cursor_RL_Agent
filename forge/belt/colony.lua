@@ -88,7 +88,17 @@ function C.silo(col)
   local e = {F:ent("rocket-silo", 9, 1, N, 9, 9, {recipe = "rocket-part", role = "silo"})}
   -- (without filters they pick up anything: a silo takes it for cargo)
   for b, n in ipairs{"processing-unit", "low-density-structure", "rocket-fuel"} do e[#e + 1] = F:ent("fast-inserter", 8, b, W, 1, 1, {filter = n}) end
-  return E.add(col, {kind = "silo", ents = e, frame = "p0"})
+  local u = E.add(col, {kind = "silo", ents = e, frame = "p0"})
+  if col.local_fuel then
+    local feed = {
+      F:ent("fast-inserter", 18, 7, EA, 1, 1, {filter = "rocket-fuel"}),
+      F:ent("requester-chest", 19, 7, nil, 1, 1, {role = "local_fuel_req"}),
+      F:ent("medium-electric-pole", 18, 5),
+    }
+    local fu = E.add(col, {kind = "fuel-feed", ents = feed, frame = "p0", deps = {[u.id] = true}})
+    fu.aside = true
+  end
+  return u
 end
 -- `n` solar fields near the base.
 function C.fields(col, n, x, y)
@@ -284,10 +294,11 @@ local function requests(col, have)
   local P = C.PLANET[col.world]
   local inside = col.pad.get_inventory(PAD)
   -- (what the silo takes has to lie in the pad: in somebody's pockets it is of no use)
-  local stay = col.silo and col.silo.valid and P.STOCK or {}
+  local stock = P.stock and P.stock(col) or P.STOCK
+  local stay = col.silo and col.silo.valid and stock or {}
   -- (its first rocket is ordered together with the silo: ordered after it, that came a whole round of the freighter later)
   local soon = {}
-  if not next(stay) then for n, q in pairs(P.STOCK or {}) do soon[n] = col.cfg.export_kit and q or ceil(q / 2) end end
+  if not next(stay) then for n, q in pairs(stock or {}) do soon[n] = col.cfg.export_kit and q or ceil(q / 2) end end
   local function lacks(want, stay)
     for n, q in pairs(P.SPARE) do want[n] = (want[n] or 0) + q end
     if P.reserve then for n, q in pairs(P.reserve(col)) do want[n] = (want[n] or 0) + q end end
