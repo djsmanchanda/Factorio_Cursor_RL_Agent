@@ -170,10 +170,15 @@ function P.tend(p, ents)
   return open, roles
 end
 
-P.stores = {rocket = 900, ["firearm-magazine"] = 3200, ["uranium-fuel-cell"] = 20}
+-- What lies in the hub before it leaves. Guns and belts fill from it first, and are topped up. It has forty slots less than with its bays, and what builds the
+-- colony takes sixteen: with nine hundred rockets, 3,200 magazines and all spares there was not one slot left, neither for the cells nor for a reactor to land with.
+-- (Every hundred rockets are four launches as well, and every hundred magazines one.)
+P.stores = {rocket = 700, ["firearm-magazine"] = 2000, ["uranium-fuel-cell"] = 20}
+P.least = {rocket = 600, ["firearm-magazine"] = 1800}
+P.spare = {["transport-belt"] = 4, ["repair-pack"] = 20, ["space-platform-foundation"] = 10}
 function P.ready(p, ents, roles)
   local hub = p.hub.get_inventory(defines.inventory.hub_main)
-  if hub.get_item_count("rocket") < 720 or hub.get_item_count(Ship.AMMO) < 2700 or Ship.reach(p) < 1500 then return false end
+  if hub.get_item_count("rocket") < P.least.rocket or hub.get_item_count(Ship.AMMO) < P.least[Ship.AMMO] or Ship.reach(p) < 1500 then return false end
   local guns = 0
   for _, e in ipairs(ents) do
     if not (e.e and e.e.valid) then return false end
