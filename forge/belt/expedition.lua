@@ -1213,12 +1213,7 @@ function step.commission(st, t)
   local open, roles = Polar.tend(s.p, s.ents)
   local want = S.missing(s.p)
   if open == 0 then
-    if not s.whole then
-      s.whole = true
-      -- (its machine leaves a few plates alone: the two that are for the colony went into magazines, and another rocket brought two more)
-      S.spare(s.ents, "iron-plate", 50)
-      made = brew(st)
-    end
+    if not s.whole then s.whole = true; made = brew(st) end
     polar_stores(st, want, true)
     if want.rocket then want.rocket = want.rocket > made and want.rocket - made or nil end
   end
@@ -1971,7 +1966,10 @@ function X.tick(st)
   supply(st)
   if st.ship.polar then
     Polar.tend(st.ship.p, st.ship.ents)
-    if hub(st) and not st.ship.edge and st.cfg.polar_brew ~= false then Edge.brew(st.ship.p, st.ship.ents, {rocket = Polar.stores.rocket}) end
+    -- (not from the plates a colony waits for: for the sake of two of them another rocket went up)
+    if hub(st) and not st.ship.edge and st.cfg.polar_brew ~= false then
+      Edge.brew(st.ship.p, st.ship.ents, {rocket = holds(st, "iron-plate") > (st.ship.kept or 0) + 1 and Polar.stores.rocket or 0})
+    end
   end
   if game.tick % 600 < 60 then ease(st) end
   -- what asteroids have knocked off is marked at once; the platform puts it back from what it carries
