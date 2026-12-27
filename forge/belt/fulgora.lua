@@ -684,7 +684,8 @@ local function breed(col)
   if col.bred or not (m and m.valid and box and box.valid and arm and arm.valid) then return end
   if not m.get_recipe() then m.set_recipe(EMP) end
   if m.get_recipe().name ~= EMP then col.bred = true; return end
-  if box.trash_not_requested ~= nil then box.trash_not_requested = true end
+  local bpt = box.get_requester_point()
+  if bpt then bpt.trash_not_requested = true end
   arm.set_filter(1, EMP)
   local made = E.force().get_item_production_statistics(E.surface()).get_input_count(EMP) + (m.bonus_progress or 0)
   local busy = m.crafting_progress > 0 and 1 or 0
@@ -750,8 +751,8 @@ function F.tend(col)
     local make = shop.get_recipe().name
     if make == EMP and left <= 0 and busy == 0 and rods > 0 and E.force().recipes[ROD].enabled then shop.set_recipe(ROD); make = ROD end
     if make == ROD then left = max(0, rods - busy - shop.get_output_inventory().get_item_count(ROD)) end
-    if kit.trash_not_requested ~= nil then kit.trash_not_requested = true end
     local point = kit.get_requester_point()
+    if point then point.trash_not_requested = true end
     local sec = point.sections[1] or point.add_section()
     local list = prototypes.recipe[make].ingredients
     for i = #list + 1, sec.filters_count do sec.clear_slot(i) end

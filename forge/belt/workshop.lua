@@ -218,9 +218,10 @@ local function open(st, promote, mark, item, w, h, draw, rate, cap)
   promote(st, ids)
 end
 local function frames(st, promote)
-  -- Keep pre-silo LDS banking modest (200) so plastic & copper never starve blue science or the first starter pack; expand to 2x1500 once the silo stands.
-  local banked = st.silo and st.silo.valid
-  open(st, promote, "frames", "low-density-structure", M.FW, M.FH, M.frames, 0.11, 200)
+  -- Keep pre-space LDS banking modest (250) so plastic, steel & copper never starve blue science or the first starter pack/white platform;
+  -- expand to 2x1500 LDS + 2x tiles once space science is flowing to accelerate the freighter and planet kits.
+  local banked = st.miles and st.miles.space
+  open(st, promote, "frames", "low-density-structure", M.FW, M.FH, M.frames, 0.11, 250)
   if banked then
     for _, b in ipairs(st.benches or {}) do if b.give and b.give["low-density-structure"] and (b.cap or 0) < 1500 then b.cap = 1500 end end
     open(st, promote, "frames2", "low-density-structure", M.FW, M.FH, M.frames, 0.11, 1500)
