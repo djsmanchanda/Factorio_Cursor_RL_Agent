@@ -110,8 +110,9 @@ assert(st.standing_yard == nil and not next(ordered) and st.polar_yard.out.slots
 
 -- But a finished rocket that stands empty is lent, for long enough to be filled, and not while a hand loads it.
 do
-  local empty = true
-  st.silo.rocket_silo_status, st.silo.get_inventory = 7, function() return {is_empty = function() return empty end} end
+  local empty, load, shot = true, {}, 0
+  st.silo.rocket_silo_status, st.silo.get_inventory = 7, function() return {is_empty = function() return empty end, get_contents = function() return load end} end
+  st.silo.launch_rocket = function() shot = shot + 1; load = {}; return true end
   local t0 = game.tick
   Y.tick(st, X); assert(not next(ordered), "the hauler still has the first call on it")
   game.tick = t0 + Y.IDLE; Y.tick(st, X)
@@ -123,6 +124,16 @@ do
   empty = true; Y.tick(st, X); st.silo.use_transitional_requests = false; game.tick = game.tick + Y.IDLE; Y.tick(st, X)
   assert(not next(ordered), "the engineer's own load is left alone")
   st.silo.use_transitional_requests = true
+  -- A small order goes up as it is, once nothing is added to it; somebody else's load is left alone, and the loan lasts until then.
+  st.polar_yard.idle_t, st.polar_yard.lease = nil, game.tick + Y.LEASE
+  Y.tick(st, X); assert(ordered["repair-pack"] == 20)
+  load = {{name = "repair-pack", count = 12}}; Y.tick(st, X); game.tick = game.tick + Y.LEASE - 60; load[1].count = 20; Y.tick(st, X)
+  game.tick = game.tick + Y.IDLE - 60; Y.tick(st, X); assert(shot == 0 and next(ordered), "eight more came just now")
+  game.tick = game.tick + 60; Y.tick(st, X); assert(shot == 1, "all of it lies there")
+  load = {{name = "repair-pack", count = 20}, {name = "roboport", count = 1}}
+  st.polar_yard.lease = game.tick + 4 * Y.LEASE
+  for _ = 1, 3 do game.tick = game.tick + Y.IDLE; Y.tick(st, X) end
+  assert(shot == 1, "a roboport is for the hauler"); load = {}
   st.polar_yard.idle_t, st.polar_yard.lease = nil, nil
 end
 st.ship.slots = 0

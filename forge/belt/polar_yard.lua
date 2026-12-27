@@ -44,6 +44,7 @@ end
 -- its claim kept the silo from this ship for four hundred and thirty thousand ticks, with an empty rocket standing ready nearly all the while, and Aquilo was found with not one round aboard.
 -- What is granted is granted for a while: taken back as soon as the first crate lay in the rocket, no order would ever be filled.
 Y.IDLE, Y.LEASE = 1800, 9000
+local FIRST = {rocket = true, explosives = true, ["iron-plate"] = true, [Ship.AMMO] = true}   -- what the ship waits for goes up before its spare parts
 local function spare_rocket(st, y)
   local s = st.silo
   if not (s and s.valid and s.use_transitional_requests) then y.idle_t, y.lease = nil, nil; return false end
@@ -55,6 +56,25 @@ local function spare_rocket(st, y)
   return true
 end
 Y._spare_rocket = spare_rocket
+-- A silo sends a rocket off by itself only when it is full. Seventy repair packs and a few tiles lay in one until the loan was over, went back to the stores, and came again: the ship for Aquilo
+-- hung over home for four hundred and eighty thousand ticks with nine hundred rockets for it in the chests, and not one on board. What lies in the rocket for half a minute, with nothing added to
+-- it, and is all of it on this ship's list, goes up as it is; and as long as such a load lies there the silo stays lent.
+local function push(st, y, list)
+  local s = st.silo
+  if not (list and s and s.valid and s.use_transitional_requests) or s.rocket_silo_status ~= defines.rocket_silo_status.rocket_ready then y.load_n = nil; return false end
+  local n = 0
+  for _, i in pairs(s.get_inventory(defines.inventory.rocket_silo_rocket).get_contents()) do
+    if (list[i.name] or 0) <= 0 then y.load_n = nil; return false end
+    n = n + i.count
+  end
+  if n == 0 then y.load_n = nil; return false end
+  if n ~= y.load_n then y.load_n, y.load_t = n, game.tick end
+  if y.lease then y.lease = max(y.lease, game.tick + Y.IDLE + 60) end
+  if game.tick - y.load_t < Y.IDLE or not s.launch_rocket({type = defines.cargo_destination.station, station = y.p.hub}) then return false end
+  E.log{event = "polar_yard", step = "sent", items = n}
+  y.load_n, y.ord_t = nil, game.tick + 1200
+  return true
+end
 
 local function publish(st, want)
   if not want or not next(want) then st.standing_yard = nil; return end
@@ -146,6 +166,7 @@ function Y.tick(st, X)
     local want = S.missing(y.p)
     publish(st, can and want or nil)
     y.p.hub.request_missing_construction_materials = can
+    if can then push(st, y, want) end
     if open == 0 and not next(want) then
       y.step, y.ord_t = "arm", 0
       E.log{event = "polar_yard", step = "arm"}
@@ -174,6 +195,11 @@ function Y.tick(st, X)
         y.ord_t = game.tick + 7200
       end
       return
+    end
+    if can then
+      local open_ = {}
+      for n, q in pairs(y.list or {}) do open_[n] = q - holds(y, n) end
+      if push(st, y, open_) then return end
     end
     -- Order ammunition ingredients and stores on a calm cadence without colliding with Hauler flights.
     if can and game.tick >= (y.ord_t or 0) then
@@ -211,7 +237,8 @@ function Y.tick(st, X)
         end
       end
       publish(st, ground)
-      X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out, list, home())
+      y.list = list
+      X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out, list, home(), nil, FIRST)
       y.ord_t = game.tick + 3600
     elseif not can then
       publish(st, nil)
