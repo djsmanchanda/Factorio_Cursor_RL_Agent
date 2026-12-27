@@ -590,10 +590,20 @@ local function ground(st)
   local wet = st.D2 and st.D2.wet
   if wet and not st.wet and st.campus_t and not K.locked("requester-chest") then
     st.wet = true
+    local n0 = #st.queue
+    local d2 = st.D2
+    if d2.nets and d2.nets.lubricant then
+      E.emit(st, (d2.pre or "c-") .. "pipe", d2.nets.lubricant, {nowire = true, size = 30})
+      d2.nets.lubricant = false
+    end
     for _, k in ipairs{"oil", "stone"} do
       if wet[k] then for _, e in ipairs(wet[k]) do if e.ask or e.bar then E.cover(st, e.x, e.y, 23) end end; E.emit(st, "wet", wet[k])
       else E.log{event = "ship", step = "no pipe", what = k} end
     end
+    local q = {}
+    for i = n0 + 1, #st.queue do q[#q + 1] = st.queue[i] end
+    for i = 1, n0 do q[#q + 1] = st.queue[i] end
+    st.queue = q; E.reorder(st)
     st.standing = {{"barrel", 4}, {"iron-stick", 64}}
   end
   if not st.dock and not K.locked("requester-chest") and not K.locked("thruster") then

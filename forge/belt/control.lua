@@ -781,6 +781,9 @@ function open_fluid(st, name, p)
   end
   -- once only: a pipe ordered twice stands, but joins nothing
   if d.nets[name] then E.emit(st, pre .. "pipe", d.nets[name], {nowire = true, size = 30}); d.nets[name] = false end
+  -- Emit the lubricant pipe alongside c-fuel so the lubricant-barrel tap (`d.wet.oil`) has lubricant before Vulcanus kit packing,
+  -- even when `c-motor` is deferred behind Utility Science because the workshop makes engines.
+  if name == "light-oil" and d.nets.lubricant then E.emit(st, pre .. "pipe", d.nets.lubricant, {nowire = true, size = 30}); d.nets.lubricant = false end
 end
 -- The second bus, opened from its last products back to the drills. Everything it hands to the first one runs by belt.
 local function open_campus(st)
@@ -1272,6 +1275,19 @@ local function study(st)
   -- nothing could be studied a moment ago: with an engineer the search is worth only one look in ten seconds
   if st.hand and (st.study_wait or 0) > game.tick and not f.current_research then return end
   st.study_wait = game.tick + 600
+  -- Once rocket-silo, solar-energy, and robotics are researched, pause non-blocking filler research until the
+  -- first platform starter pack is ordered (`orbit.step ~= "cargo"`). Otherwise 36 labs drain Bus 1 circuits
+  -- and steel into optional techs and starve workshop blue chips for 150k-350k ticks.
+  if st.hand and st.orbit and st.orbit.step == "cargo" and not st.orbits then
+    local ts = f.technologies
+    if ts["rocket-silo"] and ts["rocket-silo"].researched
+      and ts["solar-energy"] and ts["solar-energy"].researched
+      and ts["construction-robotics"] and ts["construction-robotics"].researched
+      and ts["logistic-robotics"] and ts["logistic-robotics"].researched then
+      if f.current_research then f.research_queue = {}; st.study_i, st.study_wait = nil, nil end
+      return
+    end
+  end
   local cur_res = f.current_research
   -- A save can already be paying for another level of a completed intermediate goal.
   if cur_res and Config.past_goal(cur_res, goals) then

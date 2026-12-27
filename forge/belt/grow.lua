@@ -337,16 +337,19 @@ end
 local PACK_PACE = {"green/logistic-science-pack", "blue/chemical-science-pack", "red/automation-science-pack", "engine/engine-unit", "advanced/advanced-circuit"}
 local PACE = {"c-rocketfuel/rocket-fuel", "c-structure/low-density-structure", "c-utility/utility-science-pack"}
 local function shop_engine_mods(st)
-  if st.shop_engine_mod or not (st.hand and st.crew_up) or K.locked("speed-module") then return end
+  if not (st.hand and st.crew_up) or K.locked("speed-module") then return end
+  st.shop_speed_ids = st.shop_speed_ids or {}
   local s, list = E.surface(), {}
   for _, u in ipairs(st.units) do
     if u.done and u.kind == "shop" and not u.remove then
       for _, e in pairs(u.ents) do
-        if e.recipe == "electric-engine-unit" then
+        if e.recipe == "electric-engine-unit" or e.recipe == "processing-unit" then
           local m = (e.e and e.e.valid) and e.e or s.find_entity(e.n, {e.x, e.y})
-          if m and m.valid and m.get_module_inventory then
+          local key = m and m.valid and (m.unit_number or (e.x .. "," .. e.y))
+          if key and not st.shop_speed_ids[key] and m.get_module_inventory then
             local inv = m.get_module_inventory()
             if inv and #inv > 0 and inv.get_item_count("speed-module") < #inv then
+              st.shop_speed_ids[key] = true
               list[#list + 1] = {n = e.n, x = e.x, y = e.y, e = m}
             end
           end
@@ -355,9 +358,8 @@ local function shop_engine_mods(st)
     end
   end
   if #list > 0 then
-    st.shop_engine_mod = true
     E.modules(st, "up-speed", list, "speed-module")
-    E.log{event = "grow", area = "shop-engine", step = "speed-module", units = #list}
+    E.log{event = "grow", area = "shop-speed", step = "speed-module", units = #list}
   end
 end
 local function silo_mods(st)
