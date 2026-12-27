@@ -209,6 +209,19 @@ assert(plan() == "working" and st.biolabs.worked)
 st.blackout = true
 plan(); game.tick = game.tick + 3601; plan()
 assert(not st.bio_on and filter == AG, "the ordinary labs get theirs back")
+-- A row begun on wooden poles gives ground all the same, and robots put better ones there first; without any pole there is none.
+do
+  local swapped, real, up = nil, surface.find_entity, E.upgrade
+  E.upgrade = function(_, kind, list, to) swapped = {kind, #list, to["small-electric-pole"]} end
+  surface.find_entity = function(n) return n ~= "medium-electric-pole" and {valid = true} or nil end
+  local wood = {}; for i = 0, 12 do wood[i + 1] = {n = "small-electric-pole", x = 4 * i + 5.5, y = 5.5} end
+  st.bio_row, st.biolabs, st.units, st.blackout = nil, nil, {{ents = wood}}, nil
+  plan(); assert(st.bio_row and #st.bio_row.labs == 6 and swapped[1] == "bio-pole" and swapped[2] == 13 and swapped[3] == "medium-electric-pole", swapped and swapped[2])
+  surface.find_entity = function(n) return not n:find("pole") and {valid = true} or nil end
+  st.bio_row, st.biolabs, swapped = nil, nil, nil
+  assert(plan() == "no free joint lab row" and not swapped)
+  surface.find_entity, E.upgrade, st.units = real, up, nil
+end
 -- late in the way to Aquilo it no longer pays before the discovery, and pays again behind it
 st.bio_row, st.biolabs, tech.captivity, st.blackout = nil, nil, nil, nil
 tech["advanced-asteroid-processing"] = {researched = true}

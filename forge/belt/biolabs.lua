@@ -135,6 +135,26 @@ local function bio_rect_free(st, x, y, w, h)
   end end
   return true
 end
+-- The pole beside lab `i` of the row, whatever it is made of. (A row that was begun before steel stands on wooden poles for good. They were taken for no poles at all, and a game that
+-- asked for biolabs found no place for one, with sixteen free ones beside its second row.)
+local WOOD, IRON = "small-electric-pole", "medium-electric-pole"
+local function pole(s, F, i)
+  local at = {F:at(4 * i + 5.5, 5.5)}
+  return s.find_entity(IRON, at) or s.find_entity(WOOD, at)
+end
+-- Wooden ones reach five tiles by five: robots put better ones in their place before the first lab comes.
+local function sturdy(st, r)
+  local s, at, list = E.surface(), {}, {}
+  for i = max(0, r.labs[#r.labs].i - 1), r.labs[1].i + 1 do
+    local x, y = r.F:at(4 * i + 5.5, 5.5)
+    if s.find_entity(WOOD, {x, y}) then at[x .. "," .. y] = true end
+  end
+  if next(at) then for _, u in ipairs(st.units or {}) do for _, e in pairs(u.ents) do
+    if e.n == WOOD and at[e.x .. "," .. e.y] then list[#list + 1] = {n = WOOD, x = e.x, y = e.y, ent = e}; at[e.x .. "," .. e.y] = nil end
+  end end end
+  if #list > 0 then E.upgrade(st, "bio-pole", list, {[WOOD] = IRON}) end
+  return #list
+end
 -- The best stretch over all lab rows: ground nobody has reserved, and a real lab and pole behind every arm.
 local function site(st)
   local surface, best = E.surface(), nil
@@ -153,7 +173,7 @@ local function site(st)
         for k = 1, ok and n or 0 do
           local q = labs[k]
           local gplace = defines and defines.build_check_type and defines.build_check_type.ghost_place
-          ok = ok and surface.find_entity("lab", {F:at(q.p - 0.5, 4.5)}) and surface.find_entity("medium-electric-pole", {F:at(q.p + 1.5, 5.5)})
+          ok = ok and surface.find_entity("lab", {F:at(q.p - 0.5, 4.5)}) and pole(surface, F, q.i)
             and surface.can_place_entity{name = LAB, position = {q[1].x, q[1].y}, force = E.force(), build_check_type = gplace}
             and surface.can_place_entity{name = q[2].n, position = {q[2].x, q[2].y}, direction = q[2].d, force = E.force(), build_check_type = gplace}
         end
@@ -297,7 +317,7 @@ local function progress(st, b, needs, left, pressed)
     if not r then b.look = game.tick + 36000; return "no free joint lab row" end
     E.claim_rect(st, r.F:rect(r.labs[#r.labs].p - 5, 9, r.labs[1].p - r.labs[#r.labs].p + 11, 4))
     st.bio_row = r
-    E.log{event = "biolabs", step = "site", labs = #r.labs, beacons = #r.gaps}
+    E.log{event = "biolabs", step = "site", labs = #r.labs, beacons = #r.gaps, poles = sturdy(st, r)}
     if #r.labs < target(st) then st.cfg.biolabs_count = #r.labs end
   end
   if not known("captivity") then
