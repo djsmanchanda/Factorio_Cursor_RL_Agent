@@ -270,28 +270,28 @@ function M.research_goals(st)
       cfg.goals, cfg.polar_pending = goals, nil
     end
   end
-  -- What the launchers of the ship to Aquilo need comes right behind the way there. A game that was saved without it takes it up as well.
+  -- What the launchers of the ship to Aquilo need runs BEFORE Aquilo discovery in pre-discovery research gaps (saves ~69k ticks after discovery).
   if cfg.given and cfg.given.planets and not cfg.given.goals and not cfg.polar_pending and not cfg.polar_study then
     for i, tech in ipairs(cfg.goals or {}) do if tech == "planet-discovery-aquilo" then
       local goals = {}
-      for k = 1, i do goals[k] = cfg.goals[k] end
+      for k = 1, i - 1 do goals[k] = cfg.goals[k] end
       for _, n in ipairs(M.POLAR_STUDY) do goals[#goals + 1] = n end
-      for k = i + 1, #cfg.goals do goals[#goals + 1] = cfg.goals[k] end
-      if (st.study_i or 0) > i then st.study_i = st.study_i + #goals - #cfg.goals end
+      for k = i, #cfg.goals do goals[#goals + 1] = cfg.goals[k] end
+      if (st.study_i or 0) >= i then st.study_i = st.study_i + #goals - #cfg.goals end
       cfg.goals, cfg.polar_study = goals, true
       break
     end end
   end
-  -- The end of the game: every technology on the way there is found from this one.
+  -- The end of the game: put railgun ahead of fusion-reactor so Edge can start brewing railgun shells during the 2,000-unit fusion study.
   if cfg.edge_pending and not cfg.polar_pending then
     local goals, old = {}, cfg.goals
     local present = {}
-    for i, tech in ipairs(old) do
-      present[tech] = true
-      if i < #old then goals[i] = tech end
+    for i = 1, #old do
+      present[old[i]] = true
+      if i < #old then goals[i] = old[i] end
     end
     -- The prerequisite tree alone leaves the ship without the weapon and feed rates used in flight tests.
-    for _, tech in ipairs{"automation-3", "inserter-capacity-bonus-2", "weapon-shooting-speed-6", "stronger-explosives-5", "stellar-discovery-solar-system-edge"} do
+    for _, tech in ipairs{"automation-3", "inserter-capacity-bonus-2", "weapon-shooting-speed-6", "stronger-explosives-5", "quantum-processor", "railgun", "fusion-reactor", "stellar-discovery-solar-system-edge"} do
       if not present[tech] then goals[#goals + 1] = tech end
     end
     goals[#goals + 1] = old[#old]

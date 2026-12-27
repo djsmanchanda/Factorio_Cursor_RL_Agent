@@ -82,7 +82,7 @@ st.trips[1].col.landed = 1
 local goals = Config.research_goals(st)
 assert(st.study_i==#goals and Config.research_goals(st)==goals, "preserve the repeatable goal across activation")
 assert(#goals==#old+6 and goals[#old]=="uranium-mining" and goals[#goals]==old[#old])
-assert(goals[#goals-4]=="planet-discovery-aquilo" and goals[#goals-3]==P.STUDY[1] and goals[#goals-1]==P.STUDY[3])
+assert(goals[#goals-4]==P.STUDY[1] and goals[#goals-2]==P.STUDY[3] and goals[#goals-1]=="planet-discovery-aquilo")
 local known = {[P.STUDY[1]] = {}, [P.STUDY[2]] = {}, [P.STUDY[3]] = {researched = true}}
 package.loaded.engine.force = function() return {technologies = known} end
 assert(not P.armed(st), "big asteroids go through launchers that fire too slowly")
@@ -91,7 +91,7 @@ assert(P.armed(st))
 -- a game saved before those studies were among its goals
 cfg.polar_study, cfg.goals, st.study_i = nil, {"a", "planet-discovery-aquilo", "z"}, 3
 goals = Config.research_goals(st)
-assert(#goals==6 and goals[3]==P.STUDY[1] and goals[6]=="z" and st.study_i==6 and Config.research_goals(st)==goals)
+assert(#goals==6 and goals[2]==P.STUDY[1] and goals[5]=="planet-discovery-aquilo" and goals[6]=="z" and st.study_i==6 and Config.research_goals(st)==goals)
 known[P.STUDY[1]].researched = false
 assert(P.armed{cfg={goals={"planet-discovery-aquilo"}}}, "goals given by hand are not held up")
 goals = {"x", "last"}

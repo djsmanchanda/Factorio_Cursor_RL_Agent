@@ -252,9 +252,8 @@ local function serve(st, o, X)
     if pickup or o.inbound then order(st, view, o.back, {}, t.world, nil, X) end
     return
   end
-  -- plates for magazines, spare parts, and what the colony lacks. What comes up in the first minutes of a stop is still taken: a colony
-  -- that finds something new to ask for all the time would keep it here
-  if here == home() and (not o.list or game.tick - (o.came or 0) < 20000) then
+  -- plates for magazines, spare parts, and what the colony lacks. Keep the home load regeneration window short (6k vs 20k) so fresh Ag cycles stay under 40k.
+  if here == home() and (not o.list or game.tick - (o.came or 0) < 6000) then
     local new = L.load(st, t.col, X, o.list)
     if not o.list then E.log{event = "liner", step = "loads", to = t.world, list = new} end
     o.list = new

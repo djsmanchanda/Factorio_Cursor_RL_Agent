@@ -596,7 +596,9 @@ end
 -- Productivity modules where they give most for the current they draw: the plant that makes the solution, the one that casts it into plates and the one that makes the packs. A pack takes 103
 -- scrap instead of 128. (With them in all six machines the colony used twice as much, and stood dark for a fifth of the time between the storms.) Asked for once there is a rocket in the
 -- making, so that neither the first cargo nor the engineer waits for them, and put in by robots.
+-- Productivity modules on the entire holmium-to-pack chain once the accumulator bank stands: stretches holmium ore & batteries across every EM plant.
 F.YIELD = {["holmium-solution"] = true, [PLATE] = true, [PACK] = true}
+F.YIELD_MATURE = {["holmium-solution"] = true, [PLATE] = true, [PACK] = true, superconductor = true, supercapacitor = true, electrolyte = true}
 -- Every pack takes an accumulator, and one machine makes them all: a hundred in a hundred thousand ticks on every map, with half as much scrap again too, while
 -- what comes after it stood full for more than half of the time. It gets speed modules.
 F.HASTE = {accumulator = true}
@@ -615,7 +617,7 @@ local function modules(col)
   if not (col.silo and col.silo.valid and col.silo.rocket_parts > 0) then return end
   local packs = col.role and col.role[PACK]
   local mature = packs and packs.valid and (packs.products_finished or 0) >= 20 and banked(col)
-  for mark, q in pairs{yield = {F.YIELD, "productivity-module", "productivity-module-2"}, haste = {F.HASTE, "speed-module", "speed-module-2"}} do
+  for mark, q in pairs{yield = {mature and F.YIELD_MATURE or F.YIELD, "productivity-module", "productivity-module-2"}, haste = {F.HASTE, "speed-module", "speed-module-2"}} do
     local tier = mature and not K.locked(q[3]) and 2 or not K.locked(q[2]) and 1 or 0
     local want = tier > 0 and q[tier + 1] or nil
     local have = col[mark] == true and 1 or (col[mark] or 0)

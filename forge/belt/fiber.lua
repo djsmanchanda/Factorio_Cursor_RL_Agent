@@ -5,9 +5,9 @@ local Exports = require("exports")
 local frame = require("frame")
 local M = {}
 local FIBER, TARGET = "carbon-fiber", 80
--- Full Aquilo railgun armory needs 80 fiber for Nauvis rocket turrets + 347 for Aquilo quantum processors & railguns.
+-- Full Aquilo railgun armory + two armed outer hulls needs 160 fiber for rocket turrets + 347 for Aquilo quantum processors & railguns.
 local function target(col)
-  return col.cfg and (col.cfg.edge or col.cfg.aquilo_armory) and 430 or TARGET
+  return col.cfg and (col.cfg.edge or col.cfg.aquilo_armory) and 510 or TARGET
 end
 local function carbon_for(col)
   return math.ceil(target(col) / 1.5)
@@ -33,7 +33,7 @@ function M.reserve(col, F)
     F:ent("inserter", 13, -4, EA, 1, 1, {filter = "carbon"}),
     F:ent("requester-chest", 14, -4, nil, 1, 1, {role = "fiber_carbon", ask = {carbon = carbon_for(col)}}),
     F:ent("inserter", 13, -3, W, 1, 1, {filter = FIBER}),
-    F:ent("passive-provider-chest", 14, -3, nil, 1, 1, {role = "fiber_out", bar = target(col) > 100 and 6 or 2}),
+    F:ent("passive-provider-chest", 14, -3, nil, 1, 1, {role = "fiber_out", bar = target(col) > 100 and 7 or 2}),
   }
   if not E.free(col, parts) then return end
   E.claim(col, parts)
