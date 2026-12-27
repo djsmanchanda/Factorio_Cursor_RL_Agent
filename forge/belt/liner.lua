@@ -10,6 +10,7 @@ local S = require("space")
 local Ship = require("ship")
 local C = require("colony")
 local ok_exp, Exports = pcall(require, "exports")
+local Biolabs = require("biolabs")
 Exports = ok_exp and Exports or {}
 local L = {}
 local max, min, ceil = math.max, math.min, math.ceil
@@ -149,6 +150,10 @@ local function armory_pick(st, view, t, X)
   if not Exports.liner_pick then return nil end
   return Exports.liner_pick(st, t, function(n) return X.holds(view, n) end)
 end
+-- Bioflux rides along with the packs and never sends the ship.
+local function flux_pick(st, view, t, X)
+  return Biolabs.liner_pick(st, t, function(n) return X.holds(view, n) end)
+end
 local function next_stop(st, o, view, X)
   -- (first where the pack lies that the labs are out of, as often as not)
   if not o.urged then for i, t in ipairs(st.trips) do
@@ -276,7 +281,10 @@ local function serve(st, o, X)
   if exp and (there < few or (exp.name == "electromagnetic-plant")) then
     order(st, view, o.back, {[exp.name] = exp.target}, t.world, exp.amount, X)
   else
-    order(st, view, o.back, there >= few and {[pack] = held + there} or {}, t.world, few, X)
+    local back = there >= few and {[pack] = held + there} or {}
+    local flux = there >= few and not pickup and flux_pick(st, view, t, X) or nil
+    if flux then back[flux.name] = flux.target end
+    order(st, view, o.back, back, t.world, flux and min(few, flux.amount) or few, X)
   end
   if here == home() and o.multi then
     local useful = there >= few or exp ~= nil

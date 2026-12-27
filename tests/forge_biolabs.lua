@@ -1,168 +1,217 @@
--- Path: tests/forge_biolabs.lua | Purpose: Exercise the finite bioflux tap, research and mall gates, and placement against actual joint rows.
+-- Path: tests/forge_biolabs.lua | Purpose: The biolab row against real lab rows in eight frames, the capture errand, and the valve that sends agricultural packs there alone.
 package.path = "./?.lua;" .. package.path
 script = {register_metatable = function() end}
-defines = {inventory = {}, entity_status = {working = 2}, rocket_silo_status = {rocket_ready = 3}}
+defines = {inventory = {character_guns = "guns", character_ammo = "ammo", cargo_landing_pad_main = 1}, entity_status = {working = 2}, rocket_silo_status = {rocket_ready = 3},
+  shooting = {not_shooting = 0, shooting_enemies = 1, shooting_selected = 2}}
 local tech, recipes, surface = {}, {}, {}
-local force = {technologies = tech, recipes = recipes, worker_robots_speed_modifier = 2, worker_robots_storage_bonus = 1}
+setmetatable(recipes, {__index = function() return {enabled = false} end})
+local force = {technologies = tech, recipes = recipes}
 game = {tick = 1200, forces = {player = force}, surfaces = {nauvis = surface}}
 storage = {}
+math.atan2 = math.atan2 or math.atan   -- (the game runs Lua 5.2)
+helpers = {write_file = function() end, table_to_json = function() return "" end}
 package.loaded.terrain = {ready = function() return true end, clear = function() return true end, any_ore = function() return 0 end}
-local B, E, Config, MRP = require("biolabs"), require("engine"), require("config"), require("mrp")
-local AG, CAP, LAB, ROCKET = "agricultural-science-pack", "captivity", "biolab", "capture-robot-rocket"
-local st = {cfg = Config.load(), outer_in = {}, wip = {}, made = {}, ship = {}, t0 = 0}
-local left = {}
-local function plan(busy)
-  local needs = {}
-  B.plan(st, needs, left, busy)
-  return needs
-end
-assert(#plan() == 0 and not st.biolabs and B.allowed(st, CAP))
-st.cfg.biolabs, st.cfg.industrial_exports = true, true
-local goals = st.cfg.goals
-assert(#plan() == 0 and not B.allowed(st, CAP) and not B.allowed(st, LAB))
-assert(Config.research_goals(st) == goals and B.allowed(st, "planet-discovery-aquilo"))
-tech["planet-discovery-aquilo"] = {researched = true}
-assert(#plan() == 0 and not st.biolabs.goal)
-st.outer_in[AG] = 10
-local slot, filter, out = nil, nil, 8
-st.pad = {valid = true, get_requester_point = function()
-  return {sections = {{set_slot = function(i, v) assert(i == 7); slot = v end}}}
-end}
-st.export_pad = st.pad
-local flux = {valid = true, get_output_inventory = function() return {get_item_count = function() return out end} end}
-local a = {valid = true, type = "inserter", pickup_target = flux, drop_target = {valid = true, name = "passive-provider-chest"},
-  get_filter = function(i) return i == 1 and "spoilage" or filter end, set_filter = function(i, n) assert(i == 2); filter = n end}
-local rich = {valid = true, get_item_count = function() return 5 end}
-local c = {units = {{kind = "river", ents = {{filter = "spoilage", e = a}}}}, role = {flux = flux, rich = rich, science = rich},
-  stock_seen = {}, silo = {valid = true, rocket_silo_status = 3}, fiber = {}}
-local trip = {world = "gleba", first = 1, col = c}
-st.trips = {trip}
-assert(#plan() == 0 and not filter and not B.allowed(st, CAP))
-c.fiber.done = 1
-plan()
-assert(slot.value.name == "bioflux" and slot.min == 80 and filter == "bioflux")
-out = 7
-plan()
-assert(not filter and not st.biolabs.goal)
-out = 8
-c.stock_seen.bioflux = 80
-plan()
-assert(not filter and not st.biolabs.goal, "colony stock cannot pay for research")
-local function pickup(n) return B.pick(st, trip, function(_, name) assert(name == "bioflux"); return 0 end, n) end
-assert(not pickup(0))
-st.ship.polar, st.ship.pick = true, 1
-assert(not pickup(0))
-st.ship.pick = nil
-assert(not pickup(200) and pickup(199).amount == 80)
-left.bioflux = 80
-plan()
-assert(B.allowed(st, CAP) and not B.allowed(st, LAB) and not pickup(0))
-tech[CAP] = {researched = true}
-recipes[ROCKET], recipes[LAB], recipes["rocket-launcher"] = {enabled = true}, {enabled = true}, {enabled = true}
-assert(#plan(true) == 0)
-local needs = plan()
-assert(needs[1].quiet and needs[1][1][1] == ROCKET and needs[1][1][2] == 1)
--- Exercise the real shared mall. One missing frame prevents the job.
-local cell = {m = {valid = true, products_finished = 0}, recipe = ROCKET, speed = 0.75}
-st.recipes = {[ROCKET] = {i = {bioflux = 20, ["steel-plate"] = 2, ["processing-unit"] = 2, ["flying-robot-frame"] = 1}, t = 10, y = 1}}
-st.pairs, st.rate, st.pass = {{req = {valid = true}, cell}}, {}, 1
-storage.F = st
-left["steel-plate"], left["processing-unit"] = 2, 2
-MRP.plan(st, needs, left)
-assert(not cell.job)
-left["flying-robot-frame"] = 1
-MRP.plan(st, needs, left)
-assert(cell.job.item == ROCKET and cell.job.n == 1)
-st.wip[ROCKET] = 1
-assert(#plan() == 0)
-left[ROCKET], st.wip[ROCKET] = 1, nil
-assert(plan()[1][1][1] == "rocket-launcher" and not B.allowed(st, LAB))
-left["rocket-launcher"], left["biter-egg"] = 1, 10
-assert(#plan() == 0 and not B.allowed(st, LAB), "eggs do not complete the capture trigger")
-tech["biter-egg-handling"], tech["uranium-processing"] = {researched = true}, {researched = true}
-left[ROCKET], left["uranium-fuel-cell"], left["uranium-235"] = 0, 99, 3
-assert(#plan() == 0 and not B.allowed(st, LAB))
-left["uranium-fuel-cell"] = 100
-assert(plan()[1][1][2] == 2)
-left[ROCKET] = 2
-plan()
-assert(B.allowed(st, LAB))
-tech[LAB] = {researched = true}
-left.lab, left["refined-concrete"], left["biter-egg"] = 1, 25, 9
-assert(#plan() == 0 and st.biolabs.step == "ten biter eggs")
-left["biter-egg"] = 10
-
+local B, E, Capture = require("biolabs"), require("engine"), require("capture")
 local frame, blocks = require("frame"), require("blocks")
-prototypes = {entity = {biolab = {tile_width = 5, tile_height = 5}, ["long-handed-inserter"] = {tile_width = 1, tile_height = 1}}}
-for rotation = 0, 3 do for _, mirror in ipairs{false, true} do
+E.log = function() end
+local AG = "agricultural-science-pack"
+local SIZE = {biolab = 5, beacon = 3, lab = 3}
+prototypes = {entity = setmetatable({}, {__index = function(_, n) local k = SIZE[n] or 1; return {tile_width = k, tile_height = k, module_inventory_size = n == "beacon" and 2 or 4} end})}
+
+---------------------------------------------------------------- geometry
+local checked = 0
+for rotation = 0, 3 do for _, mirror in ipairs{false, true} do for cells = 13, 11, -2 do
   local F = frame(nil, 0, 0, rotation, mirror)
   local joint = {A = true, B = true, C = true, D = true}
-  local row = {F = F, cells = 3, drawn = 3, row = {joint = joint}}
-  st.designs, st.occ, st.fl, st.no_ports = {{labs = {row}}}, {}, {}, true
-  st.units, st.queue, st.planned, st.bio_build, st.biolabs = {}, {}, {}, nil, nil
   local spec = {cells = {L = {machine = "lab", inp = joint}}, belts = joint}
-  local cells = blocks.row_cells(F, spec, {"L","L","L"}, 0, 2, nil, joint)
-  local occupied = {}
-  local function at(x,y) return math.floor(x) * 4096 + math.floor(y) end
+  local seq = {}; for i = 1, cells do seq[i] = "L" end
+  local occ, poles, all = {}, {}, {}
+  local function at(x, y) return math.floor(x) * 4096 + math.floor(y) end
   local function add(e)
-    local r = e.n == "lab" and 1 or e.n == LAB and 2 or 0
-    for x = -r, r do for y = -r, r do
-      local k = at(e.x+x, e.y+y)
-      assert(not occupied[k], e.n .. " overlaps " .. tostring(occupied[k]))
-      occupied[k] = e.n
-    end end
+    if e.wood then return end
+    local r = ((SIZE[e.n] or 1) - 1) / 2
+    for x = -r, r do for y = -r, r do local k = at(e.x + x, e.y + y); assert(not occ[k], e.n .. " on " .. tostring(occ[k] and occ[k].n)); occ[k] = e end end
+    if e.n == "medium-electric-pole" then poles[#poles + 1] = e end
+    all[#all + 1] = e
   end
-  for _, e in ipairs(cells) do if not e.wood then add(e) end end
-  for _, e in ipairs(blocks.row_belts(F, spec, 0, 2, joint)) do add(e) end
-  surface.find_entity = function(n, p) return occupied[at(p[1], p[2])] == n end
-  E.claim_rect(st, F:rect(0, 0, blocks.row_len(3), 9))
-  surface.can_place_entity = function() return false end
-  left[LAB] = nil
-  assert(#plan() == 0 and #st.queue == 0)
-  surface.can_place_entity = function() return true end
-  local prior = st.occ
-  st.occ = {}
-  E.claim_rect(st, F:rect(2, 9, 9, 4))
-  assert(#plan() == 0 and #st.queue == 0, "reserved ground")
-  st.occ = prior
-  assert(plan()[1][1][1] == LAB and #st.queue == 0)
-  left[LAB] = 1
-  assert(#plan() == 0 and #st.queue == 1)
-  local u = st.units[1]
-  assert(u.bom.biolab == 1 and u.bom["long-handed-inserter"] == 1 and math.abs(u.mw - 0.308) < 0.00001)
-  local m, arm = u.ents[1], u.ents[2]
-  add(m); add(arm)
-  local d = ({[0]={0,-2},[4]={2,0},[8]={0,2},[12]={-2,0}})[arm.d]
-  assert(occupied[at(arm.x+d[1], arm.y+d[2])] == "lab")
-  assert(occupied[at(arm.x-d[1], arm.y-d[2])] == LAB)
-  local powered = false
-  for _, pole in ipairs(cells) do if pole.n == "medium-electric-pole" then
-    local function distance(e) return math.max(math.abs(pole.x-e.x), math.abs(pole.y-e.y)) end
-    if distance(m) <= 5 and distance(arm) <= 3 then powered = true end
+  local function lay(l) for _, e in ipairs(l) do add(e) end end
+  lay(blocks.row_cells(F, spec, seq, 0, cells - 1, nil, joint)); lay(blocks.row_belts(F, spec, 0, cells - 1, joint))
+  lay(blocks.lab_chain(F, cells)); lay(blocks.lab_outer(F, cells, {}))
+  for k = 1, 3 do lay(blocks.lab_feed(F, cells, k)) end
+  lay(blocks.lab_drain(F, cells, 2))
+  local labs, gaps = B.layout(F, cells, cells, 6)
+  assert(#labs == math.min(6, math.floor((cells - 1) / 2)) and #gaps == #labs + 1)
+  local fresh = {}
+  for _, q in ipairs(labs) do for _, e in ipairs(q) do add(e); fresh[#fresh + 1] = e end end
+  for _, q in ipairs(gaps) do for _, e in ipairs(q) do add(e); fresh[#fresh + 1] = e end end
+  -- every arm lifts from the right thing and puts down into a biolab, every lab gets a chest and two beacons
+  local D = {[0] = {0, -1}, [4] = {1, 0}, [8] = {0, 1}, [12] = {-1, 0}}
+  local chest = {}
+  for _, e in ipairs(fresh) do if e.n:find("inserter") then
+    local r, v = e.n:find("long") and 2 or 1, D[e.d]
+    local from, to = occ[at(e.x + r * v[1], e.y + r * v[2])], occ[at(e.x - r * v[1], e.y - r * v[2])]
+    assert(to and to.n == "biolab", "drop")
+    assert(from and from.n == (r == 2 and "lab" or "requester-chest"), "pickup")
+    if r == 1 then chest[to] = true end
   end end
-  assert(powered, "the standing row pole must reach both the 5x5 lab and the arm")
-  m.e = {valid = true, status = 2}
-  arm.e = {valid = true, pickup_target = {valid = true, name = "lab"}, drop_target = m.e}
-  assert(#plan() == 0 and #st.queue == 1 and st.biolabs.worked == game.tick)
-  -- A plan fragment for the grid and duplicate checks, with the real donor and pole.
-  for _, e in ipairs(cells) do if e.n == "medium-electric-pole" or e.n == "lab" then print(e.n, e.x, e.y, e.d or 0) end end
-  for _, e in ipairs(u.ents) do print(e.n, e.x, e.y, e.d) end
-  print("end")
-end end
+  for _, q in ipairs(labs) do
+    assert(chest[q[1]], "a lab without a chest")
+    local n = 0
+    for _, g in ipairs(gaps) do local b = g[1]; if math.max(math.abs(b.x - q[1].x), math.abs(b.y - q[1].y)) < 1.5 + 3 + 2.5 then n = n + 1 end end
+    assert(n == 2, "beacons on a lab: " .. n)
+  end
+  -- power: each new consumer touches the supply square of a pole that hangs on the row
+  for _, e in ipairs(fresh) do
+    local half, ok = (SIZE[e.n] or 1) / 2, e.n == "requester-chest"
+    for _, p in ipairs(poles) do
+      local d = math.max(math.abs(p.x - e.x), math.abs(p.y - e.y))
+      if e.n == "medium-electric-pole" then ok = ok or p ~= e and ((p.x - e.x) ^ 2 + (p.y - e.y) ^ 2) ^ 0.5 <= 9
+      else ok = ok or d < 3.5 + half - 0.01 end
+    end
+    assert(ok, e.n .. " has no power")
+  end
+  -- nothing outside the ground that `site` asks for
+  local lo, hi = labs[#labs].p - 5, labs[1].p + 5
+  local x, y, w, h = F:rect(lo, 6, hi - lo + 1, 7)
+  for _, e in ipairs(fresh) do assert(e.x > x and e.x < x + w and e.y > y and e.y < y + h) end
+  checked = checked + 1
+  if cells == 13 then
+    for _, e in ipairs(all) do if ({lab = 1, biolab = 1, beacon = 1, ["medium-electric-pole"] = 1, ["requester-chest"] = 1, inserter = 1, ["long-handed-inserter"] = 1})[e.n] then print(e.n, e.x, e.y, e.d or 0) end end
+    print("end")
+  end
+end end end
+assert(checked == 16)
 
--- Regression: biolabs_early allows bioflux pickup and captivity before Aquilo discovery.
-do
-  local early_st = {
-    cfg = {biolabs = true, biolabs_early = true, industrial_exports = true},
-    outer_in = {[AG] = 10}, wip = {}, made = {}, ship = {polar = nil}, t0 = 0,
-    pad = st.pad, export_pad = st.pad, bio_pad = st.pad, bio_staged = true,
-    trips = {trip},
-  }
-  tech["planet-discovery-aquilo"] = {researched = false}
-  tech[CAP] = {researched = false}
-  local pick = B.pick(early_st, trip, function() return 0 end, 0)
-  assert(pick and pick.name == "bioflux" and pick.amount == 80, "biolabs_early must pick up bioflux before polar refit")
-  local n = {}
-  B.plan(early_st, n, {bioflux = 80}, false)
-  assert(early_st.biolabs.goal == CAP and B.allowed(early_st, CAP), "biolabs_early must unlock captivity before Aquilo discovery")
+---------------------------------------------------------------- capture
+local function stack(name, count)
+  return {valid_for_read = name ~= nil, name = name, count = count, set_stack = function(q) end}
 end
+local function gear()
+  local l = {}
+  for i = 1, 3 do local s = {valid_for_read = false}
+    s.set_stack = function(v) s.valid_for_read, s.name, s.count = true, v.name, v.count end
+    s.clear = function() s.valid_for_read, s.name, s.count = false, nil, nil end
+    l[i] = s end
+  return l
+end
+local function run(opt)
+  game.tick = 6000
+  local bag, guns, ammo = {["rocket-launcher"] = 1, ["capture-robot-rocket"] = 1, bioflux = 100}, gear(), gear()
+  guns[1].set_stack{name = "submachine-gun", count = 1}; ammo[1].set_stack{name = "firearm-magazine", count = 10}
+  local c = {valid = true, position = {x = 0, y = 0}, health = 250, selected_gun_index = 1, selected = nil, shooting_state = {state = 0}}
+  c.get_inventory = function(k) return k == "guns" and guns or ammo end
+  c.insert = function(q) bag[q.name] = (bag[q.name] or 0) + q.count; return q.count end
+  c.update_selected_entity = function() end
+  local wild = {valid = true, name = "biter-spawner", position = {x = 650, y = 0}}
+  local fuel, eggs = 0, 0
+  local tame = {valid = true, name = "captive-biter-spawner", force = force, position = wild.position,
+    get_fuel_inventory = function() return {get_item_count = function() return fuel end, insert = function(q) fuel = fuel + q.count; return q.count end} end,
+    get_output_inventory = function() return {get_item_count = function() return eggs end, remove = function(q) eggs = eggs - q.count; return q.count end} end}
+  local shot
+  surface.request_to_generate_chunks = function() end
+  surface.find_entities_filtered = function(f)
+    if f.type == "unit-spawner" then return wild.valid and f.radius >= 650 and {wild} or {} end
+    return opt.worm and {{position = {x = 640, y = 0}, prototype = {attack_parameters = {range = 48}}}} or {}
+  end
+  surface.find_non_colliding_position = function(_, p) return {x = p[1], y = p[2]} end
+  surface.find_entity = function(n) return n == tame.name and shot and not opt.miss and game.tick - shot > 1300 and tame or nil end
+  local st = {hand = {c = c, out = {}, stats = {squeezed = 0}}, cool = 0}
+  local h = st.hand
+  local A = {go = function(_, q, x, y, r) q.goal = {x = x, y = y, r = r} end, halt = function(q) q.goal = nil end, alive = function() end, bag = function() end,
+    count = function(_, n) return bag[n] or 0 end, give = function(_, n, q) local k = math.min(q, bag[n] or 0); bag[n] = (bag[n] or 0) - k; return k end,
+    walk = function(_, q) if opt.lost then q.stats.squeezed = q.stats.squeezed + 1; return end
+      local g = q.goal; local dx, dy = g.x - c.position.x, g.y - c.position.y; local d = (dx * dx + dy * dy) ^ 0.5
+      if d <= g.r then q.goal = nil else c.position = {x = c.position.x + dx / d * 0.15, y = c.position.y + dy / d * 0.15} end end}
+  Capture.start(st)
+  local j, seen = st.capture, {}
+  for _ = 1, 60000 do
+    game.tick = game.tick + 1
+    Capture.tick(st, h, A)
+    seen[j.step] = seen[j.step] or game.tick
+    -- the engine's side: a shot takes the one rocket, a captive lays and eats
+    if c.shooting_state.state == 2 and c.selected == wild and ammo[c.selected_gun_index].valid_for_read then
+      assert(((c.position.x - 650) ^ 2 + c.position.y ^ 2) ^ 0.5 <= 36, "out of range")
+      ammo[c.selected_gun_index].clear(); shot = game.tick
+    end
+    if shot and not opt.miss and game.tick - shot == 1300 then wild.valid = false end
+    if not wild.valid and game.tick % 600 == 0 then eggs = math.min(100, eggs + 5) end
+    if j.step == "captive" and not j.took and game.tick > 30000 then j.eggs = 60 end
+  end
+  return j, seen, bag, guns, ammo, c, h, fuel
+end
+local j, seen, bag, guns, ammo, c, h, fuel = run{}
+assert(h.captured and j.step == "captive" and j.shots == 1 and j.took == 60 and bag["biter-egg"] == 60)
+assert(bag["capture-robot-rocket"] == 0 and bag["rocket-launcher"] == 1 and c.selected_gun_index == 1 and guns[1].name == "submachine-gun" and ammo[1].count == 10, "his own gun is back in hand")
+assert(fuel == 100 and seen.captive - seen.walk < 9000)
+j, seen, bag, guns, ammo, c, h = run{lost = true}
+assert(not h.captured and j.fails >= 1 and (j.shots or 0) == 0 and bag["capture-robot-rocket"] == 1, "nobody is put down beside a nest he cannot walk to")
+j, seen, bag, guns, ammo, c, h = run{miss = true}
+assert(not h.captured and j.shots == 1 and j.fails == 1 and c.shooting_state.state == 0, "one paid shot, then a new search")
+j, seen, bag, guns, ammo, c, h = run{worm = true}
+assert(not h.captured and j.step == "find" and (j.shots or 0) == 0, "not within reach of a worm")
+
+---------------------------------------------------------------- the plan, step by step
+local left, needs = {}, nil
+local filter = AG
+local arm = {valid = true, set_filter = function(i, n) assert(i == 1); filter = n end}
+surface.find_entity = function(n) return n == "fast-inserter" and arm or {valid = true} end
+surface.can_place_entity = function() return true end
+surface.count_tiles_filtered = function() return 0 end
+E.rect_free, E.buildable, E.claim_rect, E.cover = function() return true end, function() return true end, function() end, function() end
+local emitted, modules = {}, {}
+E.emit = function(_, kind, l) emitted[#emitted + 1] = {kind, l} end
+E.modules = function(_, _, l, item) modules[#modules + 1] = {l[1].n, item} end
+E.ask = function(x, ask) x.asked = ask end
+local point = {}
+local st = {cfg = {biolabs = true, biolabs_early = true, biolabs_count = 6, industrial_exports = true}, outer_in = {}, wip = {}, made = {}, ship = {}, t0 = 0, hand = {c = {valid = true}}, trips = {},
+  pad = {valid = true, get_inventory = function() return {get_item_count = function() return 0 end} end, get_requester_point = function() return {sections = {{set_slot = function(i, v) assert(i == 7); point.min = v.min end}}} end},
+  D2 = {pad = {F = frame(nil, 0, 0, 0), third = {}}}}
+st.export_pad = st.pad
+local F = frame(nil, 0, 0, 0)
+st.designs = {{labs = {{F = F, cells = 13, drawn = 13, row = {joint = {A = true, B = true, C = true, D = true}}}}}}
+local function plan() needs = {}; B.plan(st, needs, left, false); return st.biolabs.step end
+assert(plan() == "agricultural packs in home labs" and not B.first(st))
+st.outer_in[AG] = 1
+assert(plan() == "uranium processing" and st.bio_row and #st.bio_row.labs == 6 and #st.bio_row.gaps == 7)
+assert(point.min == 360, "13 rockets and a stack for the nest: " .. tostring(point.min))
+tech["uranium-processing"] = {researched = true}
+assert(plan() == "research captivity" and B.first(st) == "captivity")
+tech.captivity = {researched = true}; recipes["capture-robot-rocket"], recipes["rocket-launcher"], recipes.lab, recipes.biolab = {enabled = true}, {enabled = true}, {enabled = true}, {enabled = true}
+left.bioflux = 360
+assert(plan() == "make capture rocket" and needs[1][1][2] == 1)
+left["capture-robot-rocket"], left.bioflux = 1, 340
+assert(plan():find("^capture") and needs[1][1][1] == "rocket-launcher")
+tech["biter-egg-handling"] = {researched = true}
+st.capture.fed, st.capture.e, st.capture.step = 1, {valid = true, name = "captive-biter-spawner"}, "captive"
+left["capture-robot-rocket"], left.bioflux = 0, 240
+assert(plan() == "research biolab" and B.first(st) == "biolab" and st.biolabs.want == 0, "the bill is paid: " .. st.biolabs.want)
+assert(needs[1][1][2] == 12)
+tech.biolab, tech["effect-transmission"] = {researched = true}, {researched = true}
+left["capture-robot-rocket"], left.bioflux, left.lab, left["refined-concrete"], left["uranium-235"], left["uranium-fuel-cell"] = 12, 0, 6, 200, 18, 100
+assert(plan() == "fetch eggs" and st.capture.eggs == 60)
+left["biter-egg"] = 60
+assert(plan() == "make biolab" and needs[#needs][1][1] == "biolab" and needs[#needs][1][2] == 6 and not st.capture.eggs)
+left["biter-egg"], left.biolab, left["capture-robot-rocket"], left["uranium-235"], left.lab = 0, 6, 0, 0, 0
+plan()
+assert(#emitted == 6)
+left.biolab = 0
+for _, q in ipairs(st.bio_row.labs) do
+  local inv = {get_item_count = function() return 4 end}
+  q[1].e = {valid = true, status = 2, get_module_inventory = function() return inv end}; q[2].e = {valid = true}
+end
+recipes["productivity-module-2"], recipes["speed-module-2"] = {enabled = true}, {enabled = true}
+plan()
+assert(#emitted == 13 and #modules == 6 and filter == AG and not st.bio_on, "no switch before the chests stand")
+for _, g in ipairs(st.bio_row.gaps) do g[1].e = {valid = true}; if g.box then g.box.e = {valid = true, get_requester_point = function() return point end} end end
+plan(); plan()
+assert(#modules == 13 and st.bio_on and filter == nil and point.trash_not_requested and st.bio_row.gaps[2].box.e.asked[AG] == 12)
+assert(plan() == "working" and st.biolabs.worked)
+st.blackout = true
+plan(); game.tick = game.tick + 3601; plan()
+assert(not st.bio_on and filter == AG, "the ordinary labs get theirs back")
+-- late in the way to Aquilo it no longer pays before the discovery, and pays again behind it
+st.bio_row, st.biolabs, tech.captivity, st.blackout = nil, nil, nil, nil
+tech["advanced-asteroid-processing"] = {researched = true}
+assert(plan():find("too late"))
+tech["planet-discovery-aquilo"] = {researched = true}
+assert(plan() == "research captivity" and not B.first(st) and st.biolabs.goal == "captivity")

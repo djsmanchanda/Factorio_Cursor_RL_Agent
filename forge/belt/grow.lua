@@ -6,6 +6,7 @@
 -- inserters, better assemblers, or faster belts. Then the measurement starts afresh.
 local E = require("engine")
 local K = require("tech")
+local Biolabs = require("biolabs")
 local G = {}
 local floor, min, max, huge = math.floor, math.min, math.max, math.huge
 local FAST = {["transport-belt"] = "fast-transport-belt", ["underground-belt"] = "fast-underground-belt", splitter = "fast-splitter"}
@@ -73,7 +74,7 @@ end
 -- What an idle machine waits for, as item or fluid names.
 local LAB_IN, CRAFT_IN = defines.inventory.lab_input, defines.inventory.crafter_input
 local function lacks(e, r, kind, miss, no_ing)
-  if e.name == "lab" then
+  if e.name == "lab" or e.name == "biolab" then
     local tech = E.force().current_research
     local inv = e.get_inventory(LAB_IN)
     if tech then for _, g in pairs(tech.research_unit_ingredients or {}) do if inv.get_item_count(g.name) == 0 then miss[g.name] = (miss[g.name] or 0) + 1 end end end
@@ -96,7 +97,10 @@ local function sample(st)
     local n, k, miss = 0, 0, {}
     -- in a new game the same place holds a better machine from time to time (sync arms/belts only when upgraded)
     if hand then sync_list(a.work) end
-    for _, r in ipairs(a.work) do
+    -- (the ordinary labs rest on purpose then, and nothing upstream is to blame)
+    local work = a.work
+    if a.kind == "lab" and st.bio_on then work = {}; for _, m in ipairs(Biolabs.standing(st)) do work[#work + 1] = {n = m.name, x = m.position.x, y = m.position.y, e = m} end end
+    for _, r in ipairs(work) do
       if not (r.e and r.e.valid) then r.e = s.find_entity(r.n, {r.x, r.y}) end
       local e = r.e
       if e then

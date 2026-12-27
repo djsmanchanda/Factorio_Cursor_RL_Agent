@@ -796,7 +796,7 @@ local function arrive(st)
   drain(st)
   st.outer, st.outer_in = X.OUTER, st.outer_in or {}
   for n in pairs(X.OUTER) do if not st.outer_in[n] then
-    for _, l in pairs(E.surface().find_entities_filtered{name = "lab"}) do if l.get_item_count(n) > 0 then st.outer_in[n] = game.tick; E.log{event = "milestone", name = n}; break end end
+    for _, l in pairs(E.surface().find_entities_filtered{name = {"lab", "biolab"}}) do if l.get_item_count(n) > 0 then st.outer_in[n] = game.tick; E.log{event = "milestone", name = n}; break end end
   end end
 end
 

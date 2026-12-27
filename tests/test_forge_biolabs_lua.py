@@ -1,4 +1,4 @@
-# Path: tests/test_forge_biolabs_lua.py | Purpose: Check the one-lab experiment offline and run the plan checker on its power and placement.
+# Path: tests/test_forge_biolabs_lua.py | Purpose: Check the biolab row, the capture errand and the plan offline, and run the plan checker on power and placement.
 import json
 
 from tests.support.forge_ops import load, run_lua
@@ -6,7 +6,7 @@ from tests.support.forge_ops import load, run_lua
 
 def test_biolabs(tmp_path):
     check = load("check_plan")
-    check.SIZE["biolab"] = (5, 5)
+    check.SIZE["biolab"], check.SIZE["beacon"] = (5, 5), (3, 3)
     drawings = run_lua("forge_biolabs.lua", required=True).split("end\n")
     assert len(drawings) == 9
     for drawing in drawings[:-1]:

@@ -1214,11 +1214,13 @@ local function study(st)
   local function parched(t) for _, g in pairs(t.research_unit_ingredients) do if st.dry[g.name] then return true end end return false end
   local resume
   if st.hand and st.campus_t and game.tick % 1200 < st.cfg.plan_every then
-    local built_labs = st.built and st.built.lab or 0
+    -- (once agricultural packs go to the biolabs alone, what those hold is what counts)
+    local kind = st.bio_on and "biolab" or "lab"
+    local built_labs = st.built and st.built[kind] or 0
     local list = st._labs
     if not list or (st._labs_n and st._labs_n ~= built_labs) then
       list, st._labs_id, st._labs_n = {}, {}, built_labs
-      for _, l in pairs(E.surface().find_entities_filtered{name = "lab"}) do list[#list + 1] = l; st._labs_id[l.unit_number] = true end
+      for _, l in pairs(E.surface().find_entities_filtered{name = kind}) do list[#list + 1] = l; st._labs_id[l.unit_number] = true end
       st._labs = list
     end
     local valid_n = 0
@@ -1323,6 +1325,7 @@ local function study(st)
     return st._goal_road
   end
   local function spared(t)
+    if st.biolabs and st.biolabs.goal == t.name then return false end
     if unfinished_goal and st.hand then
       local uses_outer = false
       for _, g in pairs(t.research_unit_ingredients or {}) do if X.OUTER[g.name] then uses_outer = true; break end end
@@ -1356,6 +1359,8 @@ local function study(st)
     E.log{event = "study", name = n, level = f.technologies[n].level, why = st.study_why}
     return true
   end
+  local bio = st.hand and st.campus_t and Biolabs.first(st)
+  if bio and (open(bio, true) and take(bio, -1)) then return end
   if st.cfg.known then
     -- of the first few that can start, the cheapest: all of them are needed, and a short one pays back soonest
     local pick, price, seen = nil, nil, 0

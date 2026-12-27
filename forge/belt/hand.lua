@@ -8,6 +8,7 @@ local E = require("engine")
 local MRP = require("mrp")
 local K = require("tech")
 local Camp = require("camp")
+local Capture = require("capture")
 local H = {}
 local floor, abs, max, min, ceil, huge = math.floor, math.abs, math.max, math.min, math.ceil, math.huge
 local CHEST, FUEL = defines.inventory.chest, defines.inventory.fuel
@@ -1725,6 +1726,7 @@ function H.triggers(st)
         for _, e in pairs(g.entities or {g.entity}) do set[type(e) == "table" and e.name or e] = true end
         TRIGGER[#TRIGGER + 1] = {tech = n, mined = set}
       end
+      if g and g.type == "capture-spawner" then TRIGGER[#TRIGGER + 1] = {tech = n, capture = true} end
       if g and g.type == "craft-item" then TRIGGER[#TRIGGER + 1] = {tech = n, item = type(g.item) == "table" and g.item.name or g.item, count = g.count or 1} end
     end
     table.sort(TRIGGER, function(a, b) return a.tech < b.tech end)
@@ -1744,7 +1746,8 @@ function H.triggers(st)
     local t = techs[g.tech]
     if not t.researched then
       local ok = false
-      if not g.mined then ok = (crafted and crafted[g.item] or 0) >= g.count
+      if g.capture then ok = h.captured or false
+      elseif not g.mined then ok = (crafted and crafted[g.item] or 0) >= g.count
       elseif mined then for e in pairs(mined) do if g.mined[e] then ok = true; break end end end
       if ok then
         local open = true
@@ -1766,6 +1769,8 @@ end
 
 MRP.by_hand = H.wip
 
+-- What an errand of its own may use (capture.lua).
+local LEND = {go = go, walk = walk, halt = halt, give = give, count = count, alive = alive, bag = bag}
 ---------------------------------------------------------------- every tick
 function H.tick(st)
   local h = st.hand
@@ -1781,6 +1786,7 @@ function H.tick(st)
     walk(st, h)
     return
   end
+  if st.capture and not st.outpost and now >= h.cool and not h.flee and not h.dig and Capture.tick(st, h, LEND) then h.doing = "capture"; return end
   if now % 60 == 0 then equip_gear(st, h) end
   if c.crafting_queue_size == 0 and now >= (h._craft_t or 0) then
     if not craft(st, h) then h._craft_t = now + 10 end

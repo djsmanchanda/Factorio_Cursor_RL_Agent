@@ -1,10 +1,21 @@
--- Path: forge/belt/biolabs.lua | Purpose: Prepare a spawner capture and feed one biolab from a working Nauvis row.
+-- Path: forge/belt/biolabs.lua | Purpose: Capture a spawner, build a beaconed row of biolabs beside a lab row, and send agricultural science only there.
 local E, T = require("engine"), require("terrain")
-local Exports = require("exports")
+local Exports, Capture, Blocks = require("exports"), require("capture"), require("blocks")
 local B = {}
 local AG, FLUX, ROCKET = "agricultural-science-pack", "bioflux", "capture-robot-rocket"
 local EGG, LAB, FUEL = "biter-egg", "biolab", "uranium-fuel-cell"
-local LOAD = 80  -- three rockets and twenty bioflux left to feed the spawner
+local PROD, SPEED, BEACON = "productivity-module-2", "speed-module-2", "beacon"
+local FEED = 100                 -- one stack in the nest is a hundred minutes: long enough for the lab's own study
+local MIN_LABS = 4               -- four with two beacons each out-research the 26 ordinary labs' real 24 units a minute twice over
+local OWN = {AG, "electromagnetic-science-pack", "cryogenic-science-pack", "metallurgic-science-pack"}
+local floor, min, max, ceil = math.floor, math.min, math.max, math.ceil
+local function target(st) return max(1, st.cfg.biolabs_count or 6) end
+-- Bioflux for the shot, two rockets a lab and the nest's food, less what is made of it already.
+local function owed(st, b)
+  local rockets = (b.captured and 0 or 1) + 2 * max(0, target(st) - (b.made or 0)) - (b.rockets or 0)
+  return 20 * max(0, rockets) + (st.capture and st.capture.fed and 0 or FEED)
+end
+B.owed = owed
 local function live(x) return x and x.valid end
 local function known(name)
   local t = E.force().technologies[name]
@@ -41,25 +52,21 @@ local function stage(st, b)
     b.tap = "industrial exports unavailable"
     return close(st)
   end
-  if st.bio_pad ~= st.pad then
+  if st.bio_pad ~= st.pad or st.bio_ask ~= b.want then
     local sec = st.pad.get_requester_point().sections[1]
-    sec.set_slot(7, {value = {type = "item", name = FLUX, quality = "normal"}, min = LOAD, import_from = storage.world or "nauvis"})
-    st.bio_pad = st.pad
+    sec.set_slot(7, {value = {type = "item", name = FLUX, quality = "normal"}, min = b.want, import_from = storage.world or "nauvis"})
+    st.bio_pad, st.bio_ask = st.pad, b.want
   end
   for _, t in ipairs(st.trips or {}) do if t.world == "gleba" and t.first then
     local c = t.col
     local r = c.role
     b.gleba = c.stock_seen[FLUX] or 0
-    if b.gleba >= LOAD then st.bio_staged = true end
-    if st.bio_staged then
-      b.tap = b.gleba >= LOAD and "waiting for spare return" or "shipped or spoiled"
-      return close(st)
-    end
+    if b.gleba >= b.want then b.tap = "waiting for a ship"; return close(st) end
     if not live(st.bio_arm) then st.bio_arm = tap(c) end
     local a = st.bio_arm
     if not a then b.tap = "no provider"; return end
     local supply = live(r.flux) and a.pickup_target == r.flux and live(a.drop_target)
-      and not c.cold_t and not c.egg_t and (not c.fiber or c.fiber.done)
+      and not c.cold_t and not c.egg_t
       and live(r.rich) and r.rich.get_item_count(FLUX) >= 5
       and live(r.science) and r.science.get_item_count(FLUX) >= 2
       and r.flux.get_output_inventory().get_item_count(FLUX) >= 8
@@ -76,110 +83,252 @@ end
 function B.pick(st, t, holds, science)
   if not st.cfg.biolabs or not Exports.on(st.cfg) or t.world ~= "gleba" or not t.first
     or (not st.cfg.biolabs_early and not st.ship.polar) or st.ship.pick or science >= 200 or not live(st.bio_pad) or st.bio_pad ~= st.pad
-    or not st.bio_staged or st.bio_received or game.tick < (t.export_retry or 0) then return end
+    or game.tick < (t.export_retry or 0) then return end
   local silo = t.col.silo
   if not live(silo) or silo.rocket_silo_status ~= defines.rocket_silo_status.rocket_ready then return end
-  local n = LOAD - holds(st, FLUX)
-  if n > 0 and (t.col.stock_seen[FLUX] or 0) >= n then return {name = FLUX, target = LOAD, amount = n} end
+  local b = st.biolabs
+  if not b or (b.want or 0) <= 0 then return end
+  local n = b.want - holds(st, FLUX)
+  if n > 0 and (t.col.stock_seen[FLUX] or 0) >= n then return {name = FLUX, target = b.want, amount = n} end
 end
 
--- In a joint row the C and D packs share q=7. A long arm at q=6
--- reaches from the lab at q=4 across that belt to q=8. The existing
--- medium pole on the right at q=5 reaches the edge of the new lab.
+-- The liner calls at Gleba anyway and never flies for this alone.
+function B.liner_pick(st, t, holds)
+  local b = st.biolabs
+  if not (st.cfg and st.cfg.biolabs) or not b or (b.want or 0) <= 0 or not t or t.world ~= "gleba" or not t.first or st.bio_pad ~= st.pad then return end
+  local n = min(b.want - holds(FLUX), t.col.stock_seen and t.col.stock_seen[FLUX] or 0)
+  if n >= min(20, b.want) then return {name = FLUX, target = holds(FLUX) + n, amount = n} end
+end
+
+-- One row of biolabs along the free side of a joint lab row (local tiles, F of that row).
+--   lab  i = 11, 9, 7, 5, 3, 1 -> centre column p = 4i + 4, 5x5 from (p-2, 8); long arm (p, 6) lifts packs out of the ordinary lab across the belt at q = 7
+--   gap  between two labs, three tiles wide, a = p + 3 of the lower one: beacon 3x3 from (a, 8), which reaches both; chest (a+1, 11) with an arm to either side
+--        and a pole (a+1, 12). Beacons at both ends too, so every lab stands in the reach of two.
+-- The row's own medium poles (4i+5, 5) reach q = 8, hence the labs, the long arms and the beacons.
+function B.layout(F, drawn, cells, n)
+  local labs, gaps = {}, {}
+  for i = min(drawn or 0, cells - 1) - 1, 1, -2 do
+    if #labs >= n then break end
+    local p = 4 * i + 4
+    labs[#labs + 1] = {p = p, i = i, F:ent(LAB, p - 2, 8, 0, 5, 5), F:ent("long-handed-inserter", p, 6, 0)}
+  end
+  if #labs == 0 then return labs, gaps end
+  for k = 0, #labs do
+    local a = labs[1].p + 3 - 8 * k
+    local g = {after = k, F:ent(BEACON, a, 8, nil, 3, 3)}
+    if k % 2 == 1 then
+      g.box = F:ent("requester-chest", a + 1, 11, nil, 1, 1, {biochest = true})
+      g[#g + 1] = g.box
+      g[#g + 1] = F:ent("medium-electric-pole", a + 1, 12)
+      g[#g + 1] = F:ent("inserter", a + 2, 11, 12)                       -- to the lab above it
+      if k < #labs then g[#g + 1] = F:ent("inserter", a, 11, 4) end      -- and to the one below
+    end
+    gaps[#gaps + 1] = g
+  end
+  return labs, gaps
+end
+-- The best stretch over all lab rows: ground nobody has reserved, and a real lab and pole behind every arm.
 local function site(st)
-  local surface = E.surface()
+  local surface, best = E.surface(), nil
   if not T.ready() then T.survey(surface) end
-  for _, row in ipairs(st.designs[1].labs or {}) do
-    if row.row.joint and row.row.joint.D then
-      local F = row.F
-      for i = math.min(row.drawn or 0, row.cells - 1) - 1, 0, -1 do
-        local p = 4 * i + 4
-        local lab = F:ent(LAB, p - 2, 8, 0, 5, 5)
-        local arm = F:ent("long-handed-inserter", p, 6, 0)
-        -- q=8 is inside the row's own reservation. The other four
-        -- rows of tiles must also be free of any future blueprint.
-        if E.rect_free(st, F:rect(p - 2, 9, 5, 4)) and E.buildable(F:rect(p - 2, 8, 5, 5))
-          and surface.find_entity("lab", {F:at(p - 0.5, 4.5)})
-          and surface.find_entity("medium-electric-pole", {F:at(p + 1.5, 5.5)})
-          and surface.can_place_entity{name = LAB, position = {lab.x, lab.y}, force = E.force()}
-          and surface.can_place_entity{name = arm.n, position = {arm.x, arm.y}, direction = arm.d, force = E.force()} then
-          return {lab, arm}
-        end
+  for _, row in ipairs(st.designs[1].labs or {}) do if row.row.joint and row.row.joint.D then
+    local F = row.F
+    local labs = B.layout(F, row.drawn, row.cells, target(st))
+    for n = #labs, 1, -1 do
+      if best and n <= #best.labs then break end
+      local lo, hi = labs[n].p - 5, labs[1].p + 5
+      local ok = E.rect_free(st, F:rect(lo, 9, hi - lo + 1, 4)) and E.buildable(F:rect(lo, 8, hi - lo + 1, 5))
+      for k = 1, ok and n or 0 do
+        local q = labs[k]
+        ok = ok and surface.find_entity("lab", {F:at(q.p - 0.5, 4.5)}) and surface.find_entity("medium-electric-pole", {F:at(q.p + 1.5, 5.5)})
+          and surface.can_place_entity{name = LAB, position = {q[1].x, q[1].y}, force = E.force()}
+          and surface.can_place_entity{name = q[2].n, position = {q[2].x, q[2].y}, direction = q[2].d, force = E.force()}
       end
+      if ok then local l, g = B.layout(F, row.drawn, row.cells, n); best = {row = row, F = F, labs = l, gaps = g}; break end
+    end
+  end end
+  return best
+end
+B.site = site
+
+local function standing(st)
+  local r, up, work = st.bio_row, {}, 0
+  for _, q in ipairs(r and r.labs or {}) do
+    local m = q.done and q[1].e
+    if live(m) then up[#up + 1] = m; if m.status == defines.entity_status.working then work = work + 1 end end
+  end
+  return up, work
+end
+B.standing = standing
+
+-- Two fills beside each other: four productivity modules in a lab, two speed modules in a beacon.
+local function equip(st)
+  local r = st.bio_row
+  for _, u in ipairs{{LAB, PROD, r.labs}, {BEACON, SPEED, r.gaps}} do if E.force().recipes[u[2]].enabled then
+    for _, q in ipairs(u[3]) do
+      if q.done and live(q[1].e) and not q.mods then q.mods = true; E.modules(st, "bio-mods", {{n = u[1], x = q[1].x, y = q[1].y, e = q[1].e}}, u[2]) end
+    end
+  end end
+end
+-- Every technology still ahead takes agricultural packs. The one arm that puts those on the belt for the ordinary labs stops, and the robots bring them
+-- from the landing pad to the biolabs instead. The ordinary labs stand without one pack and so spend none of the others; they go on handing them down
+-- the row and across to the biolabs. One filter, undone the same way.
+local function valve(st, open)
+  local d = st.D2 and st.D2.pad
+  if not d then return false end
+  local x, y = d.F:at(8.5, 6.5)
+  local a = E.surface().find_entity("fast-inserter", {x, y})
+  if not a then return not d.third end      -- (without a third belt none ever went that way)
+  a.use_filters = true
+  a.inserter_filter_mode = "whitelist"
+  a.set_filter(1, open and AG or nil)        -- (an arm that filters for nothing takes nothing)
+  return true
+end
+local function steer(st, b)
+  local up, work = standing(st)
+  local n = #up
+  b.labs, b.working = n, work
+  local fed, full = 0, 0
+  for _, g in ipairs(st.bio_row and st.bio_row.gaps or {}) do if g.box and live(g.box.e) then fed = fed + 1 end end
+  for _, m in ipairs(up) do if m.get_module_inventory().get_item_count(PROD) >= 4 then full = full + 1 end end
+  if not st.bio_on then
+    if n >= min(MIN_LABS, #st.bio_row.labs) and full >= n and 2 * fed >= n and work >= max(1, n - 1) and not st.blackout and valve(st, false) then
+      st.bio_on, st._labs = game.tick, nil
+      E.log{event = "biolabs", step = "only", labs = n}
+    end
+  elseif n < max(1, floor(#st.bio_row.labs / 2)) or st.blackout then
+    st.bio_dark = st.bio_dark or game.tick
+    if game.tick - st.bio_dark > 3600 and valve(st, true) then
+      st.bio_on, st.bio_dark, st._labs = nil, nil, nil
+      E.log{event = "biolabs", step = "shared", labs = n}
+    end
+  else st.bio_dark = nil end
+end
+
+-- Which study goes before the goals. Early, only while enough is left to earn the 2,000 units back; late, in the gap between the discovery of Aquilo and
+-- its first pack, when nothing else on the way can start.
+function B.first(st)
+  local b = st.biolabs
+  if not st.cfg.biolabs or not b or not b.goal then return end
+  if known("planet-discovery-aquilo") then return end    -- (the ship's weapon studies come first there; `goal` is taken up behind them)
+  return st.cfg.biolabs_early and b.goal or nil
+end
+local function gate(st)
+  if known("planet-discovery-aquilo") then return true end
+  if not st.cfg.biolabs_early then return false, "Aquilo discovery" end
+  -- The nest needs the engineer. He comes home by himself once Gleba runs (`early_home`, expedition.lua).
+  if not known("captivity") and known("advanced-asteroid-processing") then return false, "too late for early, waits for the discovery" end
+  return true
+end
+
+local function build(st, b, count)
+  local r = st.bio_row
+  for i, q in ipairs(r.labs) do
+    if not q.done and q.asked and live(q[1].e) and live(q[2].e) then q.done = true end
+    if not q.asked and count(LAB) > (b.asked or 0) then
+      q.asked = true; b.asked = (b.asked or 0) + 1
+      E.MW[LAB], E.MW[BEACON] = 1.8, 0.48
+      E.emit(st, LAB, {q[1], q[2]}, {nowire = true})
+      E.log{event = "biolabs", step = "lab", n = i}
     end
   end
+  b.asked = 0
+  for _, q in ipairs(r.labs) do if q.asked and not q.done then b.asked = b.asked + 1 end end
+  -- (beacons and chests follow the first lab that stands)
+  if r.labs[1].done and known("effect-transmission") then for _, g in ipairs(r.gaps) do
+    if not g.asked then
+      g.asked = true
+      if g.box then E.cover(st, g.box.x, g.box.y, 23) end
+      local list = {}; for _, e in ipairs(g) do list[#list + 1] = e end
+      E.emit(st, "bio-beacon", list, {nowire = true})
+    elseif not g.done and live(g[1].e) and (not g.box or live(g.box.e)) then
+      g.done = true
+      if g.box then
+        local ask = {}; for _, n in ipairs(OWN) do ask[n] = 12 end
+        E.ask(g.box.e, ask)
+        g.box.e.get_requester_point().trash_not_requested = true   -- (what spoils in it is carried off)
+      end
+    end
+  end end
+  equip(st)
 end
 
 local function progress(st, b, needs, left, pressed)
-  local target = math.max(1, st.cfg.biolabs_count or (st.cfg.biolabs_early and 4 or 1))
-  if not st.bio_build then st.bio_builds = {} end
-  st.bio_builds = st.bio_builds or {st.bio_build}
-  local built = #st.bio_builds
-  if built > 0 then
-    local last = st.bio_builds[built]
-    local m, a = last[1].e, last[2].e
-    if not live(m) or not live(a) then return "construction" end
-    if a.drop_target ~= m or not live(a.pickup_target) or a.pickup_target.name ~= "lab" then return "check inserter" end
-    if built >= target then
-      if m.status == defines.entity_status.working then b.worked = b.worked or game.tick - st.t0; return "working" end
-      return m.energy > 0 and "installed" or "unpowered"
-    end
-  end
-  if not st.cfg.biolabs_early and not known("planet-discovery-aquilo") then return "Aquilo discovery" end
+  local ok, why = gate(st)
+  if not ok then return why end
   if not (st.outer_in and st.outer_in[AG]) then return "agricultural packs in home labs" end
   local function count(n) return left[n] or 0 end
   b.bioflux, b.rockets, b.eggs, b.uranium, b.cells = count(FLUX), count(ROCKET), count(EGG), count("uranium-235"), count(FUEL)
-  if b.bioflux >= 20 then st.bio_received = true end
-  local captured = known("biter-egg-handling")
-  if not st.bio_received and b.rockets < (captured and 2 or 1) and count(LAB) == 0 then stage(st, b) else close(st) end
-  if pressed or st.blackout then return "freight or power" end
-  if captured and known(LAB) and count(LAB) > 0 then
-    local parts = site(st)
-    if not parts then return "no free joint lab row" end
-    E.MW[LAB] = 0.3
-    E.emit(st, LAB, parts, {nowire = true})
-    st.bio_build = parts
-    st.bio_builds[#st.bio_builds + 1] = parts
-    return "construction"
+  b.captured = known("biter-egg-handling")
+  local asked = 0
+  for _, q in ipairs(st.bio_row and st.bio_row.labs or {}) do if q.asked then asked = asked + 1 end end
+  b.made = asked + max(0, count(LAB) - (b.asked or 0)) + (st.wip[LAB] or 0)
+  local N = st.bio_row and #st.bio_row.labs or target(st)
+  if st.bio_row then build(st, b, count); steer(st, b) end
+  local rest = max(0, N - b.made)
+  if rest == 0 then
+    b.want = 0; close(st)
+    if st.capture then st.capture.keep, st.capture.eggs = nil, nil end      -- (the last egg is out: the nest may go wild again)
+    local n, work = #standing(st), b.working or 0
+    if work > 0 then b.worked = b.worked or game.tick - st.t0 end
+    return n < N and "construction" or st.bio_on and "working" or "installed"
   end
-  if (st.wip[LAB] or 0) > 0 then return "making biolab" end
-  if (st.made[LAB] or 0) > 0 then return "collect biolab" end
+  b.want = max(0, owed(st, b) - b.bioflux - 20 * (st.wip[ROCKET] or 0))
+  if b.want > 0 then stage(st, b) else close(st) end
+  if pressed or st.blackout then return "freight or power" end
+  -- (no ground for them: said before the first pack is spent)
+  if not st.bio_row then
+    if game.tick < (b.look or 0) then return "no free joint lab row" end
+    local r = site(st)
+    if not r then b.look = game.tick + 36000; return "no free joint lab row" end
+    E.claim_rect(st, r.F:rect(r.labs[#r.labs].p - 5, 9, r.labs[1].p - r.labs[#r.labs].p + 11, 4))
+    st.bio_row = r
+    E.log{event = "biolabs", step = "site", labs = #r.labs, beacons = #r.gaps}
+    if #r.labs < target(st) then st.cfg.biolabs_count = #r.labs end
+  end
   if not known("captivity") then
-    if b.bioflux < 20 then return "import bioflux" end
+    if not known("uranium-processing") then return "uranium processing" end
     b.goal = "captivity"
+    if st.hand and not st.hand.away then Capture.start(st) end                 -- (looks for a nest meanwhile)
     return "research captivity"
   end
-  -- Request a target, not a deficit. MRP deducts stock and jobs already
-  -- underway and gives all earlier work first claim on ingredients.
   local function order(name, amount)
-    if (st.wip[name] or 0) == 0 and E.force().recipes[name].enabled then
-      needs[#needs + 1] = {{name, amount}, quiet = true}
-    end
+    if (st.wip[name] or 0) == 0 and E.force().recipes[name].enabled then needs[#needs + 1] = {{name, amount}, quiet = true} end
   end
-  if not captured then
+  if not b.captured then
+    Capture.start(st)
     if b.rockets == 0 and (st.made[ROCKET] or 0) == 0 then
       if b.bioflux < 20 then return "import bioflux" end
       order(ROCKET, 1)
       return "make capture rocket"
     end
     if count("rocket-launcher") == 0 then order("rocket-launcher", 1) end
-    return "capture-spawner required"
+    return "capture: " .. st.capture.step
   end
-  if not known("uranium-processing") then return "uranium processing" end
+  if st.capture then st.capture.keep = true end
+  if not known("effect-transmission") then b.goal = "effect-transmission" end
+  if not known(LAB) then b.goal = LAB end
+  -- What does not age is laid in while that is studied: eggs come last, for as many labs as the rest is there for.
+  if b.rockets < 2 * rest and b.bioflux >= 20 then order(ROCKET, 2 * rest) end
+  if count("lab") < rest then order("lab", rest) end
+  if not known(LAB) then return "research biolab" end
   if b.cells < 100 then return "reserve nuclear fuel" end
-  if b.uranium < 3 then return "uranium-235" end
-  if b.rockets < 2 then
-    if b.bioflux < 20 * (2 - b.rockets) then return "import bioflux" end
-    order(ROCKET, 2)
-    return "make two lab rockets"
+  local n = min(rest, floor(b.rockets / 2), floor(b.uranium / 3), floor(count("refined-concrete") / 25), count("lab"), 10)
+  b.ready = n
+  if n == 0 then
+    return b.uranium < 3 and "uranium-235" or b.rockets < 2 and (b.bioflux < 20 and "import bioflux" or "make lab rockets") or count("refined-concrete") < 25 and "refined concrete" or "make lab"
   end
-  if not known(LAB) then b.goal = LAB; return "research biolab" end
-  if count("refined-concrete") < 25 then return "refined concrete" end
-  if count("lab") == 0 then order("lab", 1); return "make lab" end
-  if b.eggs < 10 then return "ten biter eggs" end
-  if not site(st) then return "no free joint lab row" end
-  order(LAB, 1)
-  return "make biolab"
+  local have = floor(b.eggs / 10)
+  if have > 0 then
+    st.capture.eggs = nil
+    order(LAB, min(n, have))
+    return "make biolab"
+  end
+  -- (a trip for one lab only when nothing more can come soon)
+  if n < min(rest, MIN_LABS) and game.tick - (b.trip_t or game.tick) < 36000 then b.trip_t = b.trip_t or game.tick; return "parts for more labs" end
+  b.trip_t = nil
+  if Capture.tame(st) then st.capture.eggs = 10 * n; st.capture.food_spare = max(0, b.bioflux) end
+  return "fetch eggs"
 end
 
 function B.plan(st, needs, left, pressed)

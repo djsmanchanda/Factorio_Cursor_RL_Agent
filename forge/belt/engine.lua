@@ -685,7 +685,7 @@ function E.stands(st, x)
   if name == "storage-chest" and st._storages then
     local uid = x.unit_number
     if not st._storages_id[uid] then st._storages_id[uid] = true; st._storages[#st._storages + 1] = x end
-  elseif name == "lab" and st._labs then
+  elseif name == (st.bio_on and "biolab" or "lab") and st._labs then
     local uid = x.unit_number
     if not st._labs_id[uid] then st._labs_id[uid] = true; st._labs[#st._labs + 1] = x end
   end

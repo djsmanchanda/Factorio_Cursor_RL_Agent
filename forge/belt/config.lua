@@ -4,7 +4,9 @@ M.defaults = {
   plan_every = 30, report_every = 1800,
   industrial_exports = nil,               -- polar cargo from the inner planets before the refit: by itself with Aquilo in `planets`, true or false decides (exports.lua)
   trace_ticks = false,                     -- opt-in state changes every tick in ticks.tsv (forge/README.md)
-  biolabs = false,                        -- one experimental Nauvis lab after Aquilo discovery (BIOLABS.md)
+  biolabs = false,                        -- capture a nest and move research into beaconed biolabs, in the gap behind the discovery of Aquilo (BIOLABS.md)
+  biolabs_early = false,                  -- the same before it, as soon as Gleba's packs are in the labs and the engineer is home
+  biolabs_count = 6,                      -- labs in the row
   max_ticks = 400000, stop_at = "mp4",
   speed = nil,                             -- game speed to set at the start, for watching: /forge {"speed": 10}
   research = "mining-productivity-3",      -- its fourth completed level is mining productivity 4
