@@ -55,9 +55,13 @@ function M.beyond(st)
   -- slept for four hundred thousand ticks beside a hundred and seventy-five furnaces, and the copper those were for was what the rocket parts waited for)
   return min(max(0, st.beyond[2] - (home and st.cfg.scratch.outside or 0)), #st.active)
 end
--- Is there as much open out there as there ever was? (Forty at most, and the lines a new factory lives on went up far more slowly: at 1.2 million ticks one of them had made a quarter less
--- copper than the same one without the rule. So the engineer keeps all the places there were, and what robots reach gets forty of its own beside them.)
-function M.outside_full(st) return st.hand and not st.hand.away and st.cfg.scratch.outside ~= nil and st.beyond ~= nil and st.beyond[2] >= (st.cfg.scratch.bulk or 80) end
+-- A far site frees a place for robots only. Check the live queue on every placement:
+-- the coverage census can be ten seconds old and many pieces open in one pass.
+function M.can_open(st, u, cap)
+  if not st.hand or #u.ents == 0 then return true end
+  if not st.hand.away and (not st.beyond or #st.active < cap or u.vital or u.first) then return true end
+  return M.reaches(u)
+end
 -- A port gets its electricity from what stands on the grid now, not from a line that was drawn for later and starts where no robot comes.
 local function rewire(st, u, promote)
   local main = E.anchor(st)

@@ -40,8 +40,43 @@ onboard[sc]=60
 assert(M.pick(st,f,holds,60).name==plate)
 onboard[plate]=100
 assert(not M.pick(st,f,holds,60) and not M.gap(st,holds))
+-- Armory requests can unload the landing supplies before the next haul.
+do
+  ground[sc],ground[plate],onboard[sc],onboard[plate]=48,100,7,0
+  local world,part,short=M.gap(st,holds)
+  local pickup=M.pick(st,f,holds,60)
+  assert(world=='fulgora' and part==sc and short==5)
+  assert(pickup.name==sc and pickup.target==12 and pickup.amount==short, 'request only the missing amount above existing cargo')
+  onboard[sc]=12
+  assert(not M.gap(st,holds) and not M.pick(st,f,holds,60), 'materials at home and aboard jointly cover the landing kit')
+  ground[sc],ground[plate],onboard[sc],onboard[plate]=nil,nil,60,100
+end
 ground[fiber]=59
 assert(M.gap(st,holds)=='gleba')
+-- A parallel hull has spent the fiber before the hauler reaches the refit gate.
+do
+  ground[turret],ground[fiber]=0,1
+  local y={step='arm',p={valid=true,hub={}},ents={}}
+  st.polar_yard=y
+  for i=1,4 do y.ents[i]={n=turret,e={valid=true}} end
+  assert(not M.gap(st,holds) and not M.pick(st,g,holds,70), 'count installed weapons while arming')
+  y.step='ready'
+  onboard[sc]=59
+  assert(M.gap(st,holds)=='fulgora', 'still require landing supplies')
+  onboard[sc]=60
+  y.ents[4].e.valid=false
+  y.ents[5]={n=turret,g={valid=true}}
+  y.ents[6]={n='gun-turret',e={valid=true}}
+  local _,_,missing=M.gap(st,holds)
+  assert(missing==19 and M.pick(st,g,holds,70).amount==19, 'only live rocket turrets count')
+  y.ents[4].e.valid=true
+  y.p.valid=false
+  assert(M.pick(st,g,holds,70).amount==79, 'a lost ship cannot be promoted')
+  y.p.valid=true
+  y.step='build'
+  assert(M.pick(st,g,holds,70).amount==79, 'do not refit the hauler on the strength of an unfinished ship')
+  st.polar_yard=nil
+end
 st.ship.polar=true
 assert(not M.gap(st,holds) and not M.pick(st,g,holds,70))
 storage={}; defines={inventory={cargo_landing_pad_main=1}}

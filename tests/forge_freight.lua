@@ -246,6 +246,33 @@ elseif case == "delivery" then
   st.bare[EM] = 0; assert(not worth(st, lies("fulgora", EM, 212)), "with enough at home a full load is waited for")
   assert(worth(st, lies("vulcanus", V, 900))); lying[V] = 400
   assert(not worth(st, lies("vulcanus", V, 900)), "nobody wants more of these")
+  -- An urgent flight used to come back with fiber alone while agricultural packs lay ready.
+  local load = upvalue(upvalue(X.tick, "line"), "return_load")
+  local ag, fiber = "agricultural-science-pack", {name = "carbon-fiber", amount = 80, target = 80}
+  local farm = lies("gleba", ag, 843)
+  C.PLANET.gleba = {PACK = ag, LOAD = 1000, SPARE = {}}
+  package.loaded.exports.pick = function() return fiber end
+  package.loaded.exports.enabled = function() return true end
+  local route = upvalue(upvalue(X.tick, "line"), "priority_route")
+  st.trips, st.outer_in[ag], st.bare[ag] = {lies("fulgora", EM, 0), farm}, 1, 0.8
+  route(st, function() return true end)
+  assert(st.ship.route == 2 and st.ship.urgent_pack == ag, "an export elsewhere cannot divert the flight")
+  local goal, export = load(st, farm, ag, 843)
+  assert(goal == 843 and not export, "bring what the labs sent us for")
+  assert(select(2, load(st, farm, ag, 49)) == fiber, "too few packs for the rocket")
+  cargo[ag] = 60
+  assert(select(2, load(st, farm, ag, 843)) == fiber, "the liner already has the packs")
+  cargo[ag] = nil
+  route(st, function() return true end)
+  assert(st.ship.route == 2 and st.ship.urged == 2)
+  route(st, function() return true end)
+  assert(st.ship.route == 1 and not st.ship.urgent_pack, "on the third trip exports get a turn")
+  assert(select(2, load(st, farm, ag, 843)) == fiber, "regular trips still collect industry")
+  st.ship.pick = 2
+  route(st, function() return true end)
+  assert(st.ship.route == 2 and not st.ship.urgent_pack)
+  goal, export = load(st, farm, ag, 843)
+  assert(goal == 0 and not export, "the engineer needs the rocket")
   -- What comes down over home is counted once, whatever stays in the hold.
   local receive = upvalue(X.tick, "receive")
   st.liner, st.ship.p.space_location = nil, nil

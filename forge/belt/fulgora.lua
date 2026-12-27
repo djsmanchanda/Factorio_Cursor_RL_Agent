@@ -667,21 +667,21 @@ F.HASTE = {accumulator = true}
 -- into the recyclers. With one speed module in each of those (two in the plant for the solution, which has three slots) nothing waits for them, for three packs in a hundred.
 F.BRISK = {["holmium-solution"] = {1, 2}, electrolyte = {4, 1}, supercapacitor = {4, 1}, [PACK] = {4, 1}}   -- for yield, for speed
 function F.brisk(col) return col.red_belt and col.cfg and col.cfg.fulgora_brisk ~= false and not K.locked("speed-module-2") end
--- The second part of the bank is made here. If it has not come after forty minutes, home sends it.
+-- After forty minutes home can help. Keep filling the bank locally until it actually stands.
 local function banked(col)
   local open = false
-  for _, u in ipairs(col.units or {}) do if u.here and not u.done then
+  for _, u in ipairs(col.units or {}) do if u.kind == "bank" and not u.done then
     open = true
-    if col.landed and game.tick - col.landed > 144000 then u.here = nil end
+    if u.here and col.landed and game.tick - col.landed > 144000 then u.here = nil end
   end end
   local arm = col.role and col.role.bank_export
   if arm and arm.valid then arm.set_filter(1, open and "accumulator" or nil) end
   return not open
 end
-local function modules(col)
+local function modules(col, bank_ready)
   if not (col.silo and col.silo.valid and col.silo.rocket_parts > 0) then return end
   local packs = col.role and col.role[PACK]
-  local mature = packs and packs.valid and (packs.products_finished or 0) >= 20 and banked(col)
+  local mature = packs and packs.valid and (packs.products_finished or 0) >= 20 and bank_ready
   for mark, q in pairs{yield = {mature and F.YIELD_MATURE or F.YIELD, "productivity-module", "productivity-module-2"}, haste = {F.HASTE, "speed-module", "speed-module-2"}} do
     local tier = mature and not K.locked(q[3]) and 2 or not K.locked(q[2]) and 1 or 0
     local want = tier > 0 and q[tier + 1] or nil
@@ -809,7 +809,7 @@ end
 
 function F.tend(col)
   if col.breeder then breed(col) end
-  banked(col)
+  local bank_ready = banked(col)
   refill(col, col.main_strip or col)
   if col.aux then
     -- The auxiliary depends on the main line for water, batteries and circuits.
@@ -823,7 +823,7 @@ function F.tend(col)
       if arm and arm.valid then arm.set_filter(1, col.aux.running and "scrap" or nil) end
     end
   end
-  modules(col)
+  modules(col, bank_ready)
   exports(col)
   if col.clear and col.units[col.root].done then
     for _, e in pairs(col.clear) do if e.valid then e.order_deconstruction(E.force()) end end

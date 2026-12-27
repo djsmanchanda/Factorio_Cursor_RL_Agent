@@ -532,6 +532,42 @@ in configuration, pickups and Fulgora planning. On rich-4 the baseline discovere
 Separately, rich305 made 3,229 electromagnetic packs with the ten-drill rule versus 1,670 by 4.6M. The earlier tick-zero rich-4
 game reached 3,747 units by 4.7M. Its repeat with the fix (`zero27-lab2-rich-4`) is running. Freeze the new mod for future games.
 
+## 2026-12-28 03:12 IST — Forge construction work beyond the normal queue
+The home planner now checks live queue length before spending an extra construction slot.
+In spd28ou-new-rich-4 at tick 559,800 all 80 builders were idle with 98 sites open.
+The offline regression covers two placements within a coverage survey. All 204 fast tests passed.
+Use a fresh Forge freeze to measure the timing change against Wave 1. No live game changed.
+
+## 2026-12-28 03:16 IST — Forge urgent science flights
+An industrial export could override both an urgent destination and the load on arrival.
+In verify27-5fe322df-rich-4 the hauler answered Gleba at 2,988,480 but returned with zero packs at 3,047,160.
+Priority now lasts through pickup if the labs still need those packs, with a regular turn after two urgent flights.
+All 204 fast tests passed. Use fresh freezes to measure the effect on research and polar cargo.
+
+## 2026-12-28 03:36 IST — Forge colony loading in home orbit
+In rec28-w1cfg-r4 the hauler departed for Vulcanus at 1,777,440 and opened a 22-rocket Fulgora kit in flight at 1,782,060.
+Kit planning now checks home orbit and outbound orders. Hull upgrades can load alongside the kit while boarding waits.
+All 204 fast tests passed. Measure arrival times in new frozen games. Existing games are unchanged.
+
+## 2026-12-28 04:02 IST — Forge Polar turret accounting
+Both rec28-w1cfg-r4 and rec28-slots-r4 collected 81 fiber and built the Polar hull, then waited for 79 more while it stood ready.
+The hauler now credits installed rocket turrets on a promotable hull toward the refit supply check. Landing supplies and liner targets remain unchanged.
+The regression failed before the fix. All 204 fast tests passed afterward. Verify promotion and landing on a fresh freeze.
+
+## 2026-12-28 04:05 IST — Forge Fulgora accumulator supply
+In rec28-w1cfg-r4 the colony still wanted 81 accumulators from 2,196,000 through 2,328,000 while already ordering tier-two upgrades.
+Opening imports now keeps the local bank feed running and defers those upgrades until construction finishes.
+The regression failed before the fix. All 204 fast tests passed afterward, including the Fulgora supply plan check. Test timing in new freezes.
+
+## 2026-12-28 04:33 IST — Forge landing cargo already at home
+In rec28-haul-packs the hauler brought 68 superconductors at 3,070,500 and ordered them again at 3,190,320 after unloading.
+Hauler pickups now share the refit check's count of Fulgora supplies at home and aboard. The liner retains its separate armory target.
+The split-inventory test failed before the fix and all 204 fast tests passed afterward. Measure the next pickup in a new replay.
+
+## 2026-12-28 04:41 IST — Forge platform module orders
+In rec28-slots-r4 the freighter waited 76,080 ticks after the first white packs. Only four speed modules were missing across 68 reports. Wave 1 waited 6,420 ticks and rec28-w1cfg-r4 had no wait.
+The platform now keeps orders for researched modules while their machines are ghosts, then counts live requests less hub stock. The reconciliation test failed before the change and all 204 fast tests passed afterward. Measure timing in a new tick-zero game.
+
 ## 2026-12-28 04:15 IST — Forge speed work: what each gate on the way to Aquilo cost
 Branch `feat/forge-speed-wins-1227`. No game has reached the Edge. With `19dc391c`, rich-4 found Aquilo at 3,729k and 3,687k ticks
 (two configurations run by the recovery thread) against 3,898k in w12 and 3,736k in Wave 1, although Vulcanus, Fulgora and Gleba were

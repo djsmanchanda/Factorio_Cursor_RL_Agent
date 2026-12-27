@@ -216,6 +216,11 @@ for its product for a couple of minutes.
 Poles are pieces of their own, ahead of the machines beside them. Power lines may hang from any planned pole, and a pole must
 never wait for a furnace nobody can pay for yet.
 
+Once a construction crew is working, distant sites can free extra places in the build queue.
+Only sites the robots can reach use those extra places. The planner checks the number of active sites
+after each placement, even between coverage surveys. Vital work and promoted dependencies still take
+priority while the engineer is home. With the engineer away every new site must be in reach.
+
 Far roboports get a buffer chest. Logistic robots stock it four items a trip, so construction robots make short hops.
 
 ## How it grows
@@ -329,7 +334,7 @@ straight one is added. (Two finished silos of six once stood for hundreds of tho
 
 The first rocket takes nothing but the pack the hub comes in: silo and pack come before everything else once they are known. The rest of the cargo follows as it is made, and what
 rockets have taken already is struck off. All of that is the game's own automation: the platform asks for what it still misses, robots load the silo, and it launches by itself. By default a silo waits for a full rocket, so every request also
-says that whatever is left is enough.
+says that whatever is left is enough. The first order includes the speed modules for machines that are still ghosts. Once a machine stands, its own request takes over. Both counts exclude modules already in the hub.
 
 The platform stands round its hub. Each arm holds an asteroid collector and a crusher; one furnace and the assemblers take the other places. Inserters stop on
 a circuit condition, so the hub never fills with one product. The landing pad asks for packs, and one belt takes them to the labs.
@@ -412,7 +417,9 @@ The engineer reserves the current rocket load while fetching parts. After 15,000
 After 60,000 ticks without progress it can defer missing supplies. The landing pad is always required.
 See [interplanetary supply trials](INTERPLANETARY.md) for orchard selection, optional industrial pickups and the Aquilo armory.
 
-The kit is packed as soon as the hauler stands. The engineer leaves home only when it can do without: every chest of the mall must take orders from robots, which needs `logistic-system`.
+The engineer starts packing the next colony kit when the hauler is in home orbit and has no outbound order.
+For a dim planet the hauler can load the kit while its larger hull is being built. The rockets carry outstanding hull parts in addition to colony supplies.
+Boarding still waits for the upgrade to finish or its 150,000-tick allowance to expire. The engineer leaves home only when every mall chest can take orders from robots, which needs `logistic-system`.
 
 A rocket lifts a ton, and that is what a journey costs most of. It takes 100 belts, but plates and gears for 1,000. So belts and pipes are made on the spot by hand, and
 on Gleba two machines beside the water pipe mix the concrete for the silo from bricks. A silo is of no use before its last part is there: when a colony lacks

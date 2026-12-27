@@ -23,6 +23,36 @@ game.tick = game.tick + 6000
 S.request(p, {crusher = 1}, o, {crusher = 9}); assert(writes == 2 and slots.crusher.min == 9, "written again when nothing came of it")
 S.request(p, {crusher = 2}, o, {}); assert(writes == 3 and slots.crusher.min == 2, "another list at once")
 
+-- The ground must keep the module order while the machines are still ghosts.
+do
+  local item = "speed-module"
+  local ghost = {valid = true, ghost_name = "assembling-machine-2"}
+  local deck = {{mods = 2, g = ghost}, {mods = 2, g = {valid = true}}}
+  local stock, proxies = {}, {}
+  local platform = {surface = {find_entities_filtered = function(q)
+    if q.type == "item-request-proxy" then return proxies end
+    return {ghost, ghost}
+  end}, hub = {get_inventory = function() return {get_contents = function() return stock end} end}}
+  local orbit = {step = "build", p = platform, ents = deck}
+  local order = {kind = "cargo", bom = {[item] = 4}, keep = {[item] = 4}}
+  local st = {cfg = {plan_every = 30}, orbit = orbit, queue = {1}, units = {order}, built = {}, miles = {}}
+  local tend = S.tend
+  S.tend = function() return 2 end
+  game.tick = 66060
+  S.tick(st)
+  S.tend = tend
+  assert(orbit.want[item] == 4 and st.queue[1] == 1, "the initial platform bill must survive the first cargo reconciliation")
+  deck[1] = {mods = 2, e = {valid = true}}
+  proxies[1] = {item_requests = {{name = item, count = 1}}}
+  stock[1] = {name = item, count = 1}
+  assert(S.missing(platform, deck)[item] == 2, "count only the live proxy and the other ghost, less hub stock")
+  assert(not S.missing(platform)[item], "ships without a deck forecast only count real requests")
+  local locked = package.loaded.tech.locked
+  package.loaded.tech.locked = function(n) return n == item end
+  assert(not S.missing(platform, deck)[item], "unresearched modules must not hold up a working platform")
+  package.loaded.tech.locked = locked
+end
+
 -- White platforms do not take rockets while the labs stand without packs of another planet.
 local miss = 0.5
 local function world(bare)

@@ -2110,7 +2110,6 @@ local function plan(st)
   local hand_away = st.hand and st.hand.away
   local later_utility = X.first_silo(st)
   local gone = Fleet.beyond(st)   -- (what robots cannot reach takes nobody's place)
-  local outside_full = Fleet.outside_full(st)
   local space_busy_open = (st.orbit and st.orbit.step ~= "run")
     or (st.ship and st.ship.step ~= "ready" and not (st.hand and st.hand.away))
     or pressed
@@ -2186,7 +2185,7 @@ local function plan(st)
       end
     else
       -- Compute `rich` for the active-cap bypass below only if `near` was true without having evaluated `rich` yet
-      if st.hand and not rich and #active - gone >= open_cap and not u.vital and not u.poles then rich = is_rich(u, ustage) end
+      if st.hand and not rich and #active >= open_cap and not u.vital and not u.poles then rich = is_rich(u, ustage) end
       local ready = st.hand and true or not u.frame or not st.posts[u.frame] or st.posts[u.frame].active
       -- (robots need the pole before the roboport; an engineer sets a whole line of poles on one walk)
       if u.deps then for id2 in pairs(u.deps) do local v = units[id2]; if not v.done and not (st.hand and not hand_away and v.placed) then ready = false; break end end end
@@ -2226,7 +2225,7 @@ local function plan(st)
       if u.mw > 0.2 and not STEADY[ukind] and st.live_mw + u.mw > cap and u.mw > 0.2 and game.tick - st.t0 > 5400 then ready = false; held = held or i end
       -- with every robot out, one more open piece only holds up those before it
       if (st.robots_out and #active - gone >= st.cfg.crew or st.hand and #active - gone >= open_cap and not rich) and not u.vital and not u.poles then ready = false end
-      if (hand_away or outside_full and not u.vital and not u.first) and ok and ready and #u.ents > 0 and not Fleet.reaches(u) then ready = false end
+      if ok and ready and not Fleet.can_open(st, u, rich and bulk_cap or open_cap) then ready = false end
       if ok and ready then
         st.live_mw = st.live_mw + u.mw
         st.full_mw = (st.full_mw or 0) + u.mw

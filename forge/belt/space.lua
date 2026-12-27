@@ -166,8 +166,15 @@ function S.solid(tiles)
   return tiles
 end
 -- What the platform still misses, as items: blueprints less what its hub holds.
-function S.missing(p)
+function S.missing(p, ents)
   local want = {}
+  -- The proxy appears only after the machine stands. Until then keep its modules
+  -- in the bill, or in_line cancels the ground order as soon as the hub arrives.
+  if ents and not K.locked("speed-module") then
+    for _, e in ipairs(ents) do
+      if e.mods and e.g and e.g.valid then want["speed-module"] = (want["speed-module"] or 0) + e.mods end
+    end
+  end
   for _, g in pairs(p.surface.find_entities_filtered{type = {"entity-ghost", "tile-ghost"}}) do want[g.ghost_name] = (want[g.ghost_name] or 0) + 1 end
   for _, g in pairs(p.surface.find_entities_filtered{type = "item-request-proxy"}) do for _, c in pairs(g.item_requests) do want[c.name] = (want[c.name] or 0) + c.count end end
   for _, c in pairs(p.hub.get_inventory(defines.inventory.hub_main).get_contents()) do if want[c.name] then want[c.name] = want[c.name] > c.count and want[c.name] - c.count or nil end end
@@ -583,7 +590,7 @@ function S.tick(st, promote)
   elseif o.step == "build" then
     local open = S.tend(o.p, o.ents)
     -- what the platform still misses stays reserved on the ground; what is nowhere is made again
-    local want = S.missing(o.p)
+    local want = S.missing(o.p, o.ents)
     if game.tick % 600 < st.cfg.plan_every then S.request(o.p, want, o, st.stock_seen) end
     st.reserved, st.orbit_lack, o.want = {}, nil, want
     local line = in_line(st, want)
