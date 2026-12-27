@@ -152,9 +152,10 @@ local function site(st)
         local ok = bio_rect_free(st, F:rect(lo, 9, hi - lo + 1, 4)) and E.buildable(F:rect(lo, 8, hi - lo + 1, 5))
         for k = 1, ok and n or 0 do
           local q = labs[k]
+          local gplace = defines and defines.build_check_type and defines.build_check_type.ghost_place
           ok = ok and surface.find_entity("lab", {F:at(q.p - 0.5, 4.5)}) and surface.find_entity("medium-electric-pole", {F:at(q.p + 1.5, 5.5)})
-            and surface.can_place_entity{name = LAB, position = {q[1].x, q[1].y}, force = E.force()}
-            and surface.can_place_entity{name = q[2].n, position = {q[2].x, q[2].y}, direction = q[2].d, force = E.force()}
+            and surface.can_place_entity{name = LAB, position = {q[1].x, q[1].y}, force = E.force(), build_check_type = gplace}
+            and surface.can_place_entity{name = q[2].n, position = {q[2].x, q[2].y}, direction = q[2].d, force = E.force(), build_check_type = gplace}
         end
         if ok then local l, g = B.layout(F, row.drawn, row.cells, n, from); best = {row = row, F = F, labs = l, gaps = g}; break end
       end
