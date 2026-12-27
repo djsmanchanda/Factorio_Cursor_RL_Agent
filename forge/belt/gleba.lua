@@ -307,6 +307,19 @@ function G.draw(col, a, b)
   for _, k in ipairs{"food", "mash", "jelly", "flux", "rich", "egg1", "egg2", "science"} do chambers[#chambers + 1] = o.C[k] end
   for _, l in ipairs{o.belts, o.pipes, o.small, chambers, o.towers} do E.claim(col, l) end
   Fiber.reserve(col, F)
+  -- Both dead ends of the bioflux belt get their drain now, while there is room. (Added later, when spoilage lay there, it found a power pole behind one of them and a chest beside
+  -- it: science stood for a million ticks before four pieces of spoilage, with eggs and bioflux enough.)
+  for _, x in ipairs{15, -2} do
+    local parts = {F:ent("fast-inserter", x, -7, SO, 1, 1, {filter = "spoilage"}), F:ent("steel-chest", x, -8)}
+    local fits = E.free(col, parts)
+    for _, e in ipairs(parts) do fits = fits and T.ready() and E.buildable(floor(e.x), floor(e.y), 1, 1) end
+    if fits then
+      E.claim(col, parts)
+      for _, e in ipairs(parts) do o.small[#o.small + 1] = e end
+      local ax, ay = F:tile(x, -5)
+      for _, e in ipairs(o.small) do if e.filter == "bioflux" and floor(e.x) == ax and floor(e.y) == ay then e.drain = true end end
+    end
+  end
   local WAY = {yumako = {-8, 5, 0, -1}, jellynut = {-8, 7, 0, 1}, water = {16, 5, 1, 0}}
   local function way(n, shut) local w = WAY[n]; for q = 0, 3 do local x, y = F:tile(w[1] + q * w[3], w[2] + q * w[4]); local k = k2(x, y); if shut then col.occ[k] = col.occ[k] or "way" elseif col.occ[k] == "way" then col.occ[k] = nil end end end
   for n in pairs(WAY) do way(n, true) end
