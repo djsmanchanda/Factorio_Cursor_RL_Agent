@@ -46,4 +46,13 @@ local X = require("expedition")
 assert(X.ours(100, 20, 80) and X.ours(100, 0, 300))
 assert(not X.ours(nil, nil, 19), "panels the ship never asked for")
 assert(not X.ours(nil, 9, 19) and not X.ours(5, 5, 1) and not X.ours(100, 20, 79))
+
+-- The parts of the engineer's own rocket are what a rush flight is for.
+local col = {silo = {valid = true, rocket_parts = 0}, hand = {away = false}}
+local lack = X.ride_lacks(col, {["rocket-fuel"] = 100, pipe = 20}, {pipe = 20})
+assert(lack and lack["rocket-fuel"] and not lack["processing-unit"], "it does not leave without the fuel it was sent for")
+assert(not X.ride_lacks(col, {["rocket-fuel"] = 100}, {["rocket-fuel"] = 60}), "enough for one rocket")
+assert(not X.ride_lacks(col, {pipe = 20}, {}), "nothing else is waited for")
+col.hand.away = true; assert(not X.ride_lacks(col, {["rocket-fuel"] = 100}, {}), "nobody waits there")
+col.hand.away, col.silo.rocket_parts = false, 50; assert(not X.ride_lacks(col, {["rocket-fuel"] = 100}, {}), "his rocket stands ready")
 print("ok")

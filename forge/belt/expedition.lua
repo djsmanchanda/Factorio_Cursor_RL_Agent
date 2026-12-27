@@ -864,6 +864,13 @@ local function orders(st, s, list, from, least, ahead)
   s.slots = rows(sec, list, from, least, ahead, st)
 end
 
+-- What this load still lacks of the parts for the rocket of an engineer who waits beside his silo, nil when nothing.
+function X.ride_lacks(col, load, held)
+  if not (col and col.silo and col.silo.valid and (col.silo.rocket_parts or 0) < 50 and col.hand and not col.hand.away) then return nil end
+  local out
+  for n in pairs(PART) do if (held[n] or 0) < min(50, load[n] or 0) then out = out or {}; out[n] = true end end
+  return out
+end
 -- Is this cargo of a waiting rocket something the ship ordered and still lacks, and all of that?
 function X.ours(asked, held, count) local left = (asked or 0) - (held or 0); return left > 0 and count >= left end
 X.orders, X.holds, X.where, X.fly = orders, holds, where, fly   -- (for the liner and the last journey)
@@ -1731,15 +1738,8 @@ local function line(st)
     for n, q in pairs(s.load) do if (held[n] or 0) < q then full = false; break end end
     for n, q in pairs(s.first or {}) do if (held[n] or 0) < q then most = false; break end end
     -- (Sent for a hundred cans of fuel, the ship left twice without them after twenty minutes, a hundred thousand ticks each time, and the engineer stood beside a silo that lacked nothing else)
-    local ride = false
-    if s.hauler and t.col and t.col.silo and t.col.silo.valid and (t.col.silo.rocket_parts or 0) < 50 and t.col.hand and not t.col.hand.away and game.tick - s.load_t < 210000 then
-      for _, n in ipairs{"rocket-fuel", "low-density-structure", "processing-unit"} do
-        if (held[n] or 0) < min(50, s.load[n] or 0) then
-          ride = true
-          if n == "rocket-fuel" then st.ride_fuel = game.tick end
-        end
-      end
-    end
+    local ride = s.hauler and game.tick - s.load_t < 210000 and X.ride_lacks(t.col, s.load, held) or false
+    if ride and ride["rocket-fuel"] then st.ride_fuel = game.tick end
     -- What home has none of is not waited for once the rest is up, if that is at least half of the load.
     if not full and not s.mix and s.rounds > 0 and st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
       local none, up, sum = true, 0, 0
