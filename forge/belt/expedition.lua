@@ -1730,6 +1730,16 @@ local function line(st)
     local full, most = true, true
     for n, q in pairs(s.load) do if (held[n] or 0) < q then full = false; break end end
     for n, q in pairs(s.first or {}) do if (held[n] or 0) < q then most = false; break end end
+    -- (Sent for a hundred cans of fuel, the ship left twice without them after twenty minutes, a hundred thousand ticks each time, and the engineer stood beside a silo that lacked nothing else)
+    local ride = false
+    if s.hauler and t.col and t.col.silo and t.col.silo.valid and (t.col.silo.rocket_parts or 0) < 50 and t.col.hand and not t.col.hand.away and game.tick - s.load_t < 210000 then
+      for _, n in ipairs{"rocket-fuel", "low-density-structure", "processing-unit"} do
+        if (held[n] or 0) < min(50, s.load[n] or 0) then
+          ride = true
+          if n == "rocket-fuel" then st.ride_fuel = game.tick end
+        end
+      end
+    end
     -- What home has none of is not waited for once the rest is up, if that is at least half of the load.
     if not full and not s.mix and s.rounds > 0 and st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
       local none, up, sum = true, 0, 0
@@ -1739,7 +1749,7 @@ local function line(st)
         if got < q and (st.stock_seen[n] or 0) > 0 then none = false end
       end
       s.none_t = none and up >= sum / 2 and (s.none_t or game.tick) or nil
-      if s.none_t and game.tick - s.none_t > 3000 then full = true end
+      if s.none_t and not ride and game.tick - s.none_t > 3000 then full = true end
     else s.none_t = nil end
     -- (a wreck stays where it is until it is whole again, but a few panels are not worth more than ten minutes)
     local waited = game.tick - s.load_t
@@ -1775,7 +1785,8 @@ local function line(st)
       for n, q in pairs(X.silo_open(t)) do if (held[n] or 0) < min(q, s.load[n] or 0) then need_silo = true; break end end
       silo_busy = need_silo
     end
-    local late = done or not silo_busy and waited > (not s.rush and 150000 or most and 36000 or 72000)
+    if ride then done = false end
+    local late = done or not ride and not silo_busy and waited > (not s.rush and 150000 or most and 36000 or 72000)
     if missing or not s.crammed and not (late and fit) and (broken or not full or not fit) then
       if s.asked then
         -- An order says how few are enough, counted when it was written, and the silo waits at the first one it cannot fill. When nothing has come for a

@@ -176,6 +176,7 @@ M.defaults = {
   campus_mall = {["processing-unit"] = 0.15, ["low-density-structure"] = 0.1, ["electric-engine-unit"] = 0.15, ["steel-plate"] = 2.5, ["rocket-fuel"] = 0.05},
   parts_first = false,                     -- the rows for structures and rocket fuel before military science
   silo_prod = false,                       -- productivity modules in the silos at home, not speed
+  fuel_fast = false,                       -- speed modules in the machines behind the first rockets: solid fuel, rocket fuel, structures
   lds_bank = false,                        -- the second bench for structures as soon as the silo is known, not after the first white packs
   space = false, silo_rate = 0.3,         -- rocket silo, platform and space science; rocket parts a second the silo is fed for
   campus_lanes = 24, campus_spine = 175,

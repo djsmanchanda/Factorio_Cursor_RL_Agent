@@ -281,6 +281,8 @@ function M.tend(st, net, requests, standing)
       b.on = b.on or (not b.silo or st.silo and st.silo.valid) and not K.locked(n) and (st.stock_seen and st.stock_seen[n] or 0) < cap
     end
   end
+  -- The chest beside the silo keeps two hundred cans, on nobody's list, while a ship waits for a hundred. With a rocket standing ready they go back to the others.
+  local lend = st.ride_fuel and game.tick - st.ride_fuel < 1200 and st.silo and st.silo.valid and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready or false
   if game.tick % 120 < st.cfg.plan_every then
     local list, at = {}, {}
     for _, b in ipairs(st.benches) do if not b.hamper then for _, f in ipairs(b.fill) do   -- (what the loop of the mall asks for is seen to there)
@@ -290,7 +292,8 @@ function M.tend(st, net, requests, standing)
         local a = at[x.unit_number]
         if not a then a = {x = x, e = f.ent, full = {}, hold = {}, by = {}, now = b.silo}; at[x.unit_number] = a; list[#list + 1] = a end
         a.hold[f.item] = max(a.hold[f.item] or 0, f.keep + 20)
-        if b.on then a.full[f.item] = max(a.full[f.item] or 0, f.keep); a.by[f.item] = f end
+        if b.silo then x.get_requester_point().trash_not_requested = lend end
+        if b.on and not (b.silo and lend and f.item == "rocket-fuel") then a.full[f.item] = max(a.full[f.item] or 0, f.keep); a.by[f.item] = f end
       end
     end end end
     local carry = 1 + E.force().worker_robots_storage_bonus

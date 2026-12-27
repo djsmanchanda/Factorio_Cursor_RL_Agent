@@ -336,14 +336,46 @@ end
 -- the hauler waited seventy thousand ticks for a hundred cans, and the engineer on Vulcanus two hundred thousand for his ride.
 local PACK_PACE = {"green/logistic-science-pack", "blue/chemical-science-pack", "red/automation-science-pack", "engine/engine-unit", "advanced/advanced-circuit"}
 local PACE = {"c-rocketfuel/rocket-fuel", "c-structure/low-density-structure", "c-utility/utility-science-pack"}
+-- (`fuel_fast`: everything the first rockets wait for. Fuel most of all: two refineries and five plants make fourteen cans a minute on the second bus where its silo takes thirty, and the bench
+-- five. Structures and chips lay by the hundred for four hundred thousand ticks while the engineer on Vulcanus waited for one load of a hundred cans.)
+local SHOP_FAST = {["electric-engine-unit"] = 1, ["processing-unit"] = 1, ["rocket-fuel"] = 2, ["solid-fuel-from-light-oil"] = 2, ["low-density-structure"] = 2, ["advanced-oil-processing"] = 2}
+local FUEL_FAST = {["solid-fuel-from-petroleum-gas"] = true, ["solid-fuel-from-light-oil"] = true, ["solid-fuel-from-heavy-oil"] = true, ["advanced-oil-processing"] = true}
+-- Orders written since unit `n0` go to the front of the line. (At its end, modules for four machines waited two hundred thousand ticks behind a thousand furnaces.)
+local function forward(st, n0)
+  local q, rest = {}, {}
+  for _, id in ipairs(st.queue) do if id > n0 then st.units[id].first = true; q[#q + 1] = id else rest[#rest + 1] = id end end
+  if #q == 0 then return end
+  for _, id in ipairs(rest) do q[#q + 1] = id end
+  st.queue = q; E.reorder(st)
+end
+local function fuel_mods(st)
+  if not st.cfg.fuel_fast or not (st.hand and st.crew_up) or K.locked("speed-module") then return end
+  local tier = not K.locked("speed-module-2") and settled(st) and 2 or 1
+  local item, list = MODULE[tier], {}
+  st.fuel_mod = st.fuel_mod or {}
+  for _, u in ipairs(st.units) do if u.done and not u.remove and u.kind:find("%-fuel$") then for _, e in pairs(u.ents) do
+    local m = e.recipe and FUEL_FAST[e.recipe] and e.e
+    if m and m.valid and (st.fuel_mod[m.unit_number] or 0) < tier then
+      st.fuel_mod[m.unit_number] = tier
+      list[#list + 1] = {n = e.n, x = e.x, y = e.y, e = m}
+    end
+  end end end
+  if #list > 0 then
+    local n0 = #st.units
+    E.modules(st, "up-speed", list, item, "c-fuel")
+    forward(st, n0)
+    E.log{event = "grow", area = "fuel", step = item, units = #list}
+  end
+end
 local function shop_engine_mods(st)
   if not (st.hand and st.crew_up) or K.locked("speed-module") then return end
+  local level = st.cfg.fuel_fast and 2 or 1
   st.shop_speed_ids = st.shop_speed_ids or {}
   local s, list = E.surface(), {}
   for _, u in ipairs(st.units) do
     if u.done and u.kind == "shop" and not u.remove then
       for _, e in pairs(u.ents) do
-        if e.recipe == "electric-engine-unit" or e.recipe == "processing-unit" then
+        if (SHOP_FAST[e.recipe or ""] or 9) <= level then
           local m = (e.e and e.e.valid) and e.e or s.find_entity(e.n, {e.x, e.y})
           local key = m and m.valid and (m.unit_number or (e.x .. "," .. e.y))
           if key and not st.shop_speed_ids[key] and m.get_module_inventory then
@@ -358,7 +390,9 @@ local function shop_engine_mods(st)
     end
   end
   if #list > 0 then
+    local n0 = #st.units
     E.modules(st, "up-speed", list, "speed-module")
+    if level > 1 then forward(st, n0) end
     E.log{event = "grow", area = "shop-speed", step = "speed-module", units = #list}
   end
 end
@@ -384,6 +418,7 @@ end
 local function pace(st, open_line, power_up)
   if st.cfg.pace == false or not (st.hand and st.crew_up) or K.locked("speed-module") then return end
   shop_engine_mods(st)
+  fuel_mods(st)
   silo_mods(st)
   if game.tick - (st.pace_t or -1e9) < 7200 or (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
   -- Unfreeze early science pack rows (step 0 speed modules only) while the factory is still building.

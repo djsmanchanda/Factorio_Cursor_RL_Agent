@@ -2365,7 +2365,26 @@ end
 
 local WATCH = {"iron-gear-wheel", "iron-plate", "copper-plate", "steel-plate", "stone-brick", "coal", "plastic-bar", "electronic-circuit", "advanced-circuit",
   "automation-science-pack", "logistic-science-pack", "chemical-science-pack", "production-science-pack", "military-science-pack", "utility-science-pack",
-  "processing-unit", "low-density-structure", "flying-robot-frame", "battery", "electric-engine-unit", "solid-fuel"}
+  "processing-unit", "low-density-structure", "flying-robot-frame", "battery", "electric-engine-unit", "solid-fuel", "rocket-fuel"}
+-- What the machines behind every rocket are doing, by state: how many work, and what the others wait for.
+local ROCKET = {fuel = "c-rocketfuel/rocket-fuel", structure = "c-structure/low-density-structure", chip = "c-processing/processing-unit"}
+local function rocketry(st)
+  if not (st.silo and st.silo.valid and st.areas) then return nil end
+  local names, out = {}, {}
+  for k, v in pairs(defines.entity_status) do names[v] = k end
+  local function count(l, m) if m and m.valid then local s = names[m.status] or "?"; l[s] = (l[s] or 0) + 1 end end
+  for k, key in pairs(ROCKET) do
+    local a, l = st.areas[key], {}
+    for _, r in ipairs(a and a.work or {}) do count(l, r.e) end
+    if next(l) then out[k] = l end
+  end
+  local solid = {}
+  for _, u in ipairs(st.units) do if u.done and u.kind == "c-fuel" then for _, e in pairs(u.ents) do if e.recipe and e.e and e.e.valid then
+    local s = solid[e.recipe] or {}; solid[e.recipe] = s; count(s, e.e)
+  end end end end
+  out.solid = next(solid) and solid or nil
+  return out
+end
 local function report(st)
   local net = network()
   local stats = E.force().get_item_production_statistics(storage.world or "nauvis")
@@ -2507,7 +2526,7 @@ local function report(st)
   -- what waits in the chests of the taps; -1: no chest yet
   local taps = {}
   for item, c in pairs(st.tap_chest) do taps[item] = c.valid and c.get_inventory(defines.inventory.chest).get_item_count(item) or -1 end
-  E.log{event = "report", biolabs = st.biolabs, ring = st.ring and st.ring.on and {n = st.ring.n, live = st.ring.live, owed = st.ring.owed} or nil, ahead = st.ahead and {want = st.ahead.want, tiles = st.ahead.tiles, open = st.ahead.open, far = st.ahead.far} or nil, taps = taps, rows = rows, used = used, chests = chests, hand = st.hand and st.hand.c.valid and {doing = st.hand.doing, at = {floor(st.hand.c.position.x), floor(st.hand.c.position.y)}, stats = st.hand.stats, time = st.hand.time, need = st.hand.need, pocket = st.hand.pocket, craft = st.hand.c.crafting_queue_size, burn = #st.hand.burn, todo = #st.hand.todo, dig = st.hand.dig and st.hand.dig.n} or nil, orbit = st.orbit and {step = st.orbit.step, want = st.orbit.want, lack = st.orbit_lack, parts = st.silo and st.silo.valid and st.silo.rocket_parts, diag = st.orbit.step == "run" and S.diag(st.orbit) or nil} or nil, far = X.report(st), pulls = st.pulls, lack = st.lack, mall = busy, late = late, flow = flow, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock, short = st.short, waiting = st.why,
+  E.log{event = "report", rocketry = rocketry(st), biolabs = st.biolabs, ring = st.ring and st.ring.on and {n = st.ring.n, live = st.ring.live, owed = st.ring.owed} or nil, ahead = st.ahead and {want = st.ahead.want, tiles = st.ahead.tiles, open = st.ahead.open, far = st.ahead.far} or nil, taps = taps, rows = rows, used = used, chests = chests, hand = st.hand and st.hand.c.valid and {doing = st.hand.doing, at = {floor(st.hand.c.position.x), floor(st.hand.c.position.y)}, stats = st.hand.stats, time = st.hand.time, need = st.hand.need, pocket = st.hand.pocket, craft = st.hand.c.crafting_queue_size, burn = #st.hand.burn, todo = #st.hand.todo, dig = st.hand.dig and st.hand.dig.n} or nil, orbit = st.orbit and {step = st.orbit.step, want = st.orbit.want, lack = st.orbit_lack, parts = st.silo and st.silo.valid and st.silo.rocket_parts, diag = st.orbit.step == "run" and S.diag(st.orbit) or nil} or nil, far = X.report(st), pulls = st.pulls, lack = st.lack, mall = busy, late = late, flow = flow, built = st.built, planned = st.planned, queue = #st.queue, active = #st.active, idle = st.idle, made = made, stock = stock, short = st.short, waiting = st.why,
     head = head, front = st.front and {st.front, st.labs_for} or nil, by_hand = st.hand and st.by_hand or nil, held = st.held and true or false, fleet = net and {net.all_construction_robots, net.all_logistic_robots}, room = E.room(), solar = st.solar_planned, cut_off = #st.dark, load = st.live_mw, supply = generation(st), stuck = st.stuck, ghosted = st.ghosted, power = st.eei and st.eei.valid and st.eei.energy / 5e8,
     target = {G.target(st)}, research = {tech.level, E.force().research_progress}, study = E.force().current_research and E.force().current_research.name, wall = st.wall, locked = st.cfg.known and K.needs(st) or nil, bots = net and {net.available_construction_robots, net.available_logistic_robots}}
 end
