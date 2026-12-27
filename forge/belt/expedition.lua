@@ -923,8 +923,8 @@ function step.find(st, t)
   if not t.col then t.step = "dead"; return end
   if s.hauler and game.tick - (s.sent or -1e9) < 2400 then return end   -- (what is in the air is on nobody's list)
   -- Select the core from the same units that actually fit this hold.
-  local kit, part, _, core = Manifest.kit(C, t.col, cap(st))
-  t.kit, t.part, t.core = kit, part, core
+  local kit, part, _, core, extra = Manifest.kit(C, t.col, cap(st))
+  t.kit, t.part, t.core, t.extra = kit, part, core, extra
   -- spare parts for the freighter come on top
   local all, way = {}, on_way(st)
   for n, q in pairs(t.kit) do local d = q - holds(st, n) - (way[n] or 0); if d > 0 then all[n] = d end end
@@ -1040,7 +1040,10 @@ function step.kit(st, t)
     t.progress = t.least and game.tick or max(st.ship.sent or 0, t.kit_t or game.tick)
     t.least = missing
   end
-  local expired = game.tick - t.progress >= 4 * REPACK
+  -- (for what only the silo takes nobody waits that long: it can come on the next flight)
+  local late = next(lack) ~= nil
+  for n, d in pairs(lack) do late = late and d <= (t.extra and t.extra[n] or 0) end
+  local expired = game.tick - t.progress >= (late and 1 or 4) * REPACK
   if pending(st) > 0 then
     if X.busy(st) then check_load(st, t, expired); return end
     if game.tick - max(st.ship.sent or 0, t.kit_t or 0, t.packed or 0) < REPACK then return end

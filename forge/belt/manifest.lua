@@ -60,10 +60,25 @@ local function stacks(b)
   return n
 end
 
+-- What the silo takes, and its first rocket. (All of it used to follow on a second flight. The engineer stood on Gleba for a hundred thousand ticks and more meanwhile: robots
+-- brought the steel and the bricks to a waiting rocket one kind after the other, and the last chips or cans of fuel went into the silo at home instead of the hold.)
+local function silo_bill(C, P, col, order)
+  if not P.SILO_KIT or col.cfg.silo_kit == false then return {} end
+  local there = false
+  for _, id in ipairs(order) do there = there or col.units[id].kind == "silo" end
+  if not there then return {} end
+  local with, without = C.bill(col, #order, order, true), C.bill(col, #order, order)
+  for item, q in pairs(P.STOCK) do with[item] = (with[item] or 0) + ceil(q / 2) end
+  for item, q in pairs(without) do with[item] = (with[item] or 0) - q end
+  return with
+end
+
+-- The fifth value is what of the kit only the silo needs: nobody waits long for that.
 function M.kit(C, col, room)
   local P = C.PLANET[col.world]
   local order, core = M.order(col, P)
   local kit = C.bill(col, #order, order)
+  local silo, extra = silo_bill(C, P, col, order), {}
   -- Most haulers fit the whole survey. For smaller holds skip a unit
   -- together with anything that needs it, then try the next complete unit.
   if stacks(kit) > room then
@@ -86,15 +101,24 @@ function M.kit(C, col, room)
   end
   -- Repair stock uses spare room, never displacing a construction order.
   local left = room - stacks(kit)
-  for n, q in pairs(P.SPARE) do
+  local function fill(n, q)
     local have, size = kit[n] or 0, prototypes.item[n].stack_size
     local add = math.min(q, left * size + (-have) % size)
-    if add > 0 then
-      kit[n] = have + add
-      left = left - ceil(kit[n] / size) + ceil(have / size)
-    end
+    if add <= 0 then return 0 end
+    kit[n] = have + add
+    left = left - ceil(kit[n] / size) + ceil(have / size)
+    return add
   end
-  return kit, #order, order, C.bill(col, core, order)
+  for n, q in pairs(P.SPARE) do fill(n, q) end
+  -- A little more than the drawing asks for. (Three plates short, the last chamber of one colony waited a hundred and twenty thousand ticks for the next ship.)
+  for n, q in pairs(P.MARGIN or {}) do fill(n, q) end
+  -- And of the silo whatever still fits, small loads first.
+  local names = {}
+  for n, q in pairs(silo) do if q > 0 then names[#names + 1] = n end end
+  local function load(n) return silo[n] / prototypes.item[n].stack_size end
+  table.sort(names, function(a, b) if load(a) ~= load(b) then return load(a) < load(b) end return a < b end)
+  for _, n in ipairs(names) do local add = fill(n, silo[n]); if add > 0 then extra[n] = add end end
+  return kit, #order, order, C.bill(col, core, order), extra
 end
 
 return M

@@ -71,6 +71,25 @@ if case == "assembly" then
     assert(not core[gear] and kit[gear]>=1700 and not kit["rocket-silo"] and col.queue[2]==2 and order[2]==base)
     local tiny = M.kit(C, col, 2)
     assert(tiny[pad]==1 and tiny.landfill==10 and not tiny[concrete] and not tiny["assembling-machine-2"])
+    -- Where the silo flies with the kit it brings the parts of its first rocket, comes last and never holds up the core.
+    local P = C.PLANET[t.world]
+    P.SILO_KIT = true
+    local all, _, last, first = M.kit(C, col, 200)
+    assert(all["rocket-silo"]==1 or all["steel-plate"]>kit["steel-plate"], "the silo is in the kit")
+    for _, n in ipairs{"low-density-structure", "rocket-fuel"} do assert(all[n]==(kit[n] or 0)+P.STOCK[n]/2, "one rocket of "..n) end
+    assert(col.units[last[#last]].kind=="silo" and not first["rocket-silo"] and first["steel-plate"]==core["steel-plate"])
+    local small = M.kit(C, col, 2)
+    assert(small[pad]==1 and not small["rocket-silo"], "a full hold leaves the silo behind, not the colony")
+    -- A few spare plates always, and of the silo as much as there is room for: what is light first.
+    P.MARGIN = {["electronic-circuit"] = 7}
+    local need = 0; for _, q in pairs(kit) do need = need + math.ceil(q / 100) end
+    local some, _, _, _, extra = M.kit(C, col, need + 3)
+    assert(some["electronic-circuit"]==kit["electronic-circuit"]+7 and next(extra), "the margin and a part of the silo")
+    for n, q in pairs(extra) do assert(some[n]>=q and not (n=="electronic-circuit")) end
+    P.MARGIN = nil
+    col.cfg.silo_kit = false
+    assert(not M.kit(C, col, 200)["rocket-silo"], "unless told otherwise")
+    col.cfg.silo_kit, P.SILO_KIT = nil, nil
   end
 elseif case == "reservations" then
   st.stock_seen = {[concrete]=80,[gear]=632}

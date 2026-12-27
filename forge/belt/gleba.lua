@@ -33,6 +33,8 @@ G.MADE = {
 }
 G.WAYS = {nutrients = "nutrients-from-spoilage"}
 G.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-fuel"] = 100}
+G.SILO_KIT = true   -- its silo flies with the landing kit as far as there is room (manifest.lua); `silo_kit = false` sends all of it later
+G.MARGIN = {["iron-plate"] = 60, ["electronic-circuit"] = 15, landfill = 4, ["steel-plate"] = 20}
 G.LOAD = 200                        -- packs that are worth a flight: they rot within the hour
 G.SPARE = {["transport-belt"] = 20, ["medium-electric-pole"] = 5, pipe = 10, inserter = 2, ["fast-inserter"] = 2, ["gun-turret"] = 5, ["firearm-magazine"] = 60, ["repair-pack"] = 50}
 -- Guaranteed opening items in build order, for pre-loading the freighter before the planet is surveyed.

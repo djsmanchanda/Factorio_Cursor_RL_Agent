@@ -174,9 +174,10 @@ local function stock(col)
 end
 -- Everything still to be put down or filled in, as items. `first`: only that many pieces of the queue, and without the silo, whose steel and concrete
 -- fill a hold of their own.
-function C.bill(col, first, order)
+-- (`silo`: count that too, although only the first pieces were asked for)
+function C.bill(col, first, order, silo)
   local b = {}
-  for i, id in ipairs(order or col.queue) do if not (first and (i > first or col.units[id].kind == "silo") or col.initial_only and not col.units[id].early) then for n, q in pairs(col.units[id].bom) do b[n] = (b[n] or 0) + q end end end
+  for i, id in ipairs(order or col.queue) do if not (first and (i > first or not silo and col.units[id].kind == "silo") or col.initial_only and not col.units[id].early) then for n, q in pairs(col.units[id].bom) do b[n] = (b[n] or 0) + q end end end
   for _, id in ipairs(col.active) do
     local u = col.units[id]
     for _, e in pairs(u.ents) do if not (e.e and e.e.valid) then b[e.item or e.n] = (b[e.item or e.n] or 0) + 1 end end
