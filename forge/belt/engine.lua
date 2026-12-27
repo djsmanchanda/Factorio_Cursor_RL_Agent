@@ -132,10 +132,11 @@ local function node(st, e) st.grid[#st.grid + 1] = {x = e.x, y = e.y, r = WIRE[e
 -- Shortest chain of medium poles from node c to within reach of (x, y): best-first over free tiles.
 local RING = {}
 for dx = -9, 9 do for dy = -9, 9 do local r = (dx * dx + dy * dy) ^ 0.5; if r >= 2 and r <= 9.5 then RING[#RING + 1] = {dx, dy} end end end
-local function chain(st, c, x, y, r, steps, reverse)
+local function chain(st, c, x, y, r, steps, reverse, beam)
   local open, seen = {{x = c.x, y = c.y, r = c.r, n = 0}}, {}
   local kind = st.pole or "medium-electric-pole"
   local span = WIRE[kind]
+  local keep = beam or 12
   -- When a long approach stalls, leave the constrained end first. Favour
   -- progress over exploring many equivalent near-straight prefixes.
   local advance = reverse and span * 0.5 or span - 0.4
@@ -155,7 +156,7 @@ local function chain(st, c, x, y, r, steps, reverse)
       end
       return out
     end
-    -- keep only the dozen free tiles that get closest, or the search drowns in near-identical spots
+    -- keep only the best free tiles that get closest, or the search drowns in near-identical spots
     local near = {}
     for _, o in ipairs(RING) do
       local tx, ty = floor(q.x) + o[1], floor(q.y) + o[2]
@@ -165,7 +166,7 @@ local function chain(st, c, x, y, r, steps, reverse)
       end
     end
     table.sort(near, function(a, b) if a[1] ~= b[1] then return a[1] < b[1] end return a[4] < b[4] end)
-    for i = 1, min(12, #near) do
+    for i = 1, min(keep, #near) do
       local c2 = near[i]
       seen[c2[4]] = true
       open[#open + 1] = {x = c2[2] + 0.5, y = c2[3] + 0.5, r = span, n = q.n + 1, up = q}
@@ -173,10 +174,10 @@ local function chain(st, c, x, y, r, steps, reverse)
   end
 end
 -- Fewest big poles from the grid to within reach of (x, y): breadth-first over free 2x2 spots, for pieces walled in by belts.
-function E.span(st, x, y, r)
+function E.span(st, x, y, r, rad, step)
   local spots = {}
-  local x0, y0 = floor(x), floor(y)
-  for a = x0 - 66, x0 + 66, 2 do for b = y0 - 66, y0 + 66, 2 do
+  local x0, y0, R, S = floor(x), floor(y), rad or 66, step or 2
+  for a = x0 - R, x0 + R, S do for b = y0 - R, y0 + R, S do
     if T.firm(a - 1, b - 1, 2, 2) and not st.occ[(a - 1) * 4096 + b - 1] and not st.occ[a * 4096 + b - 1] and not st.occ[(a - 1) * 4096 + b] and not st.occ[a * 4096 + b] then
       spots[#spots + 1] = {x = a, y = b}
     end
@@ -262,6 +263,19 @@ function E.wire(st, x, y, r)
       end
     end
     if not last then last = chain(st, c, x, y, r, 3000) end
+    -- Deeper reverse-escape fallback for walled-in blocks on dense default-settings seeds
+    if not last then
+      for _, g in ipairs(tried) do
+        last = chain(st, {x = x, y = y, r = r}, g.x, g.y, g.r, 3000, true, 24)
+        if last then afresh(g); break end
+      end
+    end
+    if not last and not st.pole then
+      local far
+      last, far = E.span(st, x, y, r, 128, 2)
+      if not last then last, far = E.span(st, x, y, r, 80, 1) end
+      if last then afresh(far) end
+    end
   end
   if not last then local m, tags = {}, {}
     for a = floor(x) - 14, floor(x) + 14 do for b = floor(y) - 14, floor(y) + 6 do local o = st.occ[a * 4096 + b]; if type(o) == "string" then tags[o] = (tags[o] or 0) + 1 end end end

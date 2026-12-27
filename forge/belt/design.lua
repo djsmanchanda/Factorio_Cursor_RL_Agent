@@ -1072,8 +1072,13 @@ end
 
 local function run_belt(st, name, sx, sy, sd, gx, gy, gd, probe)
   local e = R.belt(st, sx, sy, sd, gx, gy, gd)
-  -- red undergrounds nobody can make yet: only where nothing else gets through
-  if not e and st.cfg.red_hops == "last" and not name:find("mall") then
+  -- Bus 1 must stay purely yellow while fast undergrounds are locked, or pre-logistics-2 iron/gear lines deadlock green science.
+  if not e and not st.later and st.cfg.red_hops == "last" and R.PATIENCE < 3 then
+    local p = R.PATIENCE
+    R.PATIENCE = 3; e = R.belt(st, sx, sy, sd, gx, gy, gd); R.PATIENCE = p
+  end
+  -- red undergrounds nobody can make yet: only on the second bus (st.later), never on bus 1 or the mall
+  if not e and st.cfg.red_hops == "last" and st.later and not name:find("mall") then
     R.FAST_COST = 12; e = R.belt(st, sx, sy, sd, gx, gy, gd); R.FAST_COST = nil
     if e and not probe then local n = 0; for _, q in ipairs(e) do if q.n:find("^fast") then n = n + 1 end end; E.log{event = "red", what = name, n = n} end
   end
@@ -1715,7 +1720,14 @@ local function crude(st, o, gx, gy, want, leave)
     end
     jack = {n = "pumpjack", x = wells[1].x, y = wells[1].y}
     if E.free(st, {jack}) then
-      pipes, tag = R.pipe(st, jack_starts(wells[1]), gx, gy, true)
+      local starts = jack_starts(wells[1])
+      pipes, tag = R.pipe(st, starts, gx, gy, true)
+      if not pipes and R.why == "budget" and R.PATIENCE < 6 then
+        local op, oh = R.PATIENCE, R.HASTE
+        R.PATIENCE, R.HASTE = 6, 1.6
+        pipes, tag = R.pipe(st, starts, gx, gy, true)
+        R.PATIENCE, R.HASTE = op, oh
+      end
       if pipes then break end
     end
     for _, w in ipairs(wells) do shut[w.x * 4096 + w.y] = true end
@@ -2457,8 +2469,8 @@ local function settle(st, P, sites, most)
         if extra > 0 and not (E.buildable(x, y, w, h) and (not P.campus or E.rect_free(st, x, y, w, h))) then break end
         local mark = P.campus and D.mark(st)
         d, why = attempt(st, s, P)
-        -- a site that only fails for want of longer undergrounds is still better than the next one
-        if not d and st.cfg.red_hops == "last" and why:find("^line") then
+        -- a site that only fails for want of longer undergrounds is still better than the next one (second bus only; bus 1 stays yellow while locked)
+        if not d and st.cfg.red_hops == "last" and st.later and why:find("^line") then
           R.FAST_COST = 12; d, why = attempt(st, s, P); R.FAST_COST = nil
         end
         if mark and not d then D.restore(st, mark) end
