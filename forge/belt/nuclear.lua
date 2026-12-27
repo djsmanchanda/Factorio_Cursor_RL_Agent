@@ -70,6 +70,7 @@ local function connect(st, p)
   local tx, ty = g:tile(1, 3)
   for i = 6, 10 do E.set(st, "occ", key(G:tile(x + 1, i)), nil) end
   local sx, sy = G:tile(x + 1, 6)
+  E.refluid(st)
   local pipes = R.pipe(st, {{sx, sy, 1 + G:dir(8) / 4}}, tx, ty)
   if not pipes then return end
   E.claim(st, pipes)

@@ -356,6 +356,7 @@ function M.open(st, promote)
   for _, o in ipairs(st.D.oils or {}) do if o.drawn then nets[#nets + 1] = o.crude; fields[o.crude] = o; for _, j in ipairs(o.jacks) do nets[#nets + 1] = j.pipes; fields[j.pipes] = o end end end
   if #nets == 0 then return end
   R.norm_ug(st.ug)
+  local lost = E.refluid(st)
   st.shop = {}
   T.survey(E.surface())
   local plain = {}
@@ -439,7 +440,7 @@ function M.open(st, promote)
       local ids = {}
       for i = n0 + 1, #st.units do ids[#ids + 1] = i end
       promote(st, ids)
-      E.log{event = "shop", pieces = #o.pipes + #o.works, deep = deep, water = #wet, crude = #run, gas = link and #link + 1 or 0}
+      E.log{event = "shop", pieces = #o.pipes + #o.works, deep = deep, water = #wet, crude = #run, gas = link and #link + 1 or 0, lost = lost}
       return
     end
     why = not clear and "buried pipe" or wet and "no crude, or too far for one pipeline" or "no water"

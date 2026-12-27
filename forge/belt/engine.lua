@@ -85,6 +85,20 @@ function E.claim(st, ents)
     end
   end
 end
+-- Every tile of what stands or is drawn and carries a fluid, once more. A pipe laid long after the drawing has to keep clear of all of them. (The water for a workshop ran past the open end of
+-- one of the first steam engines, which the drawing had forgotten, and took its steam instead. The refinery got not a drop: no engines, no silo, and that map stood still for good.)
+function E.refluid(st)
+  local n = 0
+  for _, u in ipairs(st.units or {}) do if not u.remove then for _, e in pairs(u.ents) do if FLUID[e.n] then
+    local w, h = size(e.n, e.d)
+    local x0, y0 = floor(e.x - w / 2 + 0.01), floor(e.y - h / 2 + 0.01)
+    for x = x0, x0 + w - 1 do for y = y0, y0 + h - 1 do
+      local k = x * 4096 + y
+      if not st.fl[k] then st.fl[k] = true; n = n + 1 end
+    end end
+  end end end end
+  return n
+end
 -- Reserve a footprint during routing or pole search. Keep an enclosing drawing's journal intact.
 function E.provisional(st, ents)
   local outer = st.journal
