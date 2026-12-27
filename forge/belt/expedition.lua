@@ -1118,10 +1118,24 @@ function step.ride(st, t)
 end
 -- One rocket lifts 25 rockets, or what five hundred are made of. The machine of the hub that makes magazines from plates makes most of them on board (`Edge.brew`, X.tick),
 -- a batch at a time, while the rest comes up finished. How many that are:
-local BREW, BATCH = {["assembling-machine-2"] = 700, ["assembling-machine-3"] = 1100}, 350
+local BREW, BATCH, LATER = {["assembling-machine-2"] = 700, ["assembling-machine-3"] = 1100}, 350, 150
 local function brewed(st)
   local n = 0
   if st.cfg.polar_brew ~= false then for _, e in ipairs(st.ship.ents) do if e.recipe == Ship.AMMO then n = max(n, BREW[e.n] or 0) end end end
+  return n
+end
+-- On later rounds the hub keeps a small batch of what they are made of on its list, and no more than there are rockets to make: in the end nothing of it takes up room.
+local function batch(st, list, load)
+  local k = brewed(st) > 0 and min(LATER, max(0, Polar.stores.rocket - holds(st, "rocket"))) or 0
+  list.explosives, list["iron-plate"] = k > 0 and k or nil, load + 2 * k > 0 and load + 2 * k or nil
+end
+-- Slots that its own stores will still take before it leaves.
+local function due_stores(st)
+  local n = brewed(st) > 0 and ceil(LATER / prototypes.item.explosives.stack_size) + ceil(2 * LATER / prototypes.item["iron-plate"].stack_size) or 0
+  for i, q in pairs(Polar.stores) do
+    local size, have = prototypes.item[i].stack_size, holds(st, i)
+    n = n + max(0, ceil(q / size) - ceil(have / size))
+  end
   return n
 end
 -- The first kit is freighted by hand. Subsequent orders specify total stock,
@@ -1135,11 +1149,9 @@ local function polar_stores(st, list, missing)
       if k > 0 then list[n] = (list[n] or 0) + k end
     end
   end
-  -- (on later rounds the hub keeps a batch of what they are made of on its list)
-  local own = not missing and brewed(st) or 0
-  if own > 0 then
-    list.rocket = list.rocket - own
-    list.explosives, list["iron-plate"] = (list.explosives or 0) + BATCH, (list["iron-plate"] or 0) + 2 * BATCH
+  if not missing and brewed(st) > 0 then
+    list.rocket = list.rocket - brewed(st)
+    batch(st, list, 0)
   end
   return list
 end
@@ -1416,10 +1428,11 @@ local function worth(st, t)
   return false
 end
 -- Room for cargo: the hauler's bays count in full.
-local function berth(st)
+-- (The first load of the ship to Aquilo filled it to the last slot, and none was left for its magazines and rockets: it hung over home for eight hundred thousand ticks.)
+local function berth(st, t)
   local h = hub(st)
   local room = HOLD + (h and max(0, #h.get_inventory(HUB) - 64) or 0)
-  return h and st.ship.polar and min(room, max(4, h.get_inventory(HUB).count_empty_stacks() - 3)) or room
+  return h and st.ship.polar and min(room, max(4, h.get_inventory(HUB).count_empty_stacks() - 3 - (t and t.world == "aquilo" and due_stores(st) or 0))) or room
 end
 -- What the next flight takes to a colony. `aboard`: what is on its way there already.
 -- What builds the colony comes before what builds its silo, and small orders first: a colony that lacks a few belts should not wait for a thousand
@@ -1522,7 +1535,7 @@ local function gather(st)
     -- (what the hold still has for them is as good as there)
     local aboard = {}
     if not at_home then for n in pairs(s.load or t.kit or {}) do aboard[n] = holds(st, n) end end
-    list = choose(t, aboard, berth(st))
+    list = choose(t, aboard, berth(st, t))
     -- set aside, and made if it is not there
     st.standing = {{"barrel", 4}, {"iron-stick", 64}}
     for n, q in pairs(list) do st.standing[#st.standing + 1] = {n, q} end
@@ -1635,7 +1648,7 @@ local function line(st)
         -- without waiting for the stockpile or for a load of science.
         s.load, s.soon, s.first, s.rush = {}, {}, {}, true
       else
-        s.load, s.soon, s.first, s.rush = choose(t, nil, berth(st))
+        s.load, s.soon, s.first, s.rush = choose(t, nil, berth(st, t))
       end
       -- (a hauler that brought the whole colony comes back while most of it is still in the hands of robots, on nobody's list. Called urgent, two poles and an inserter sent it off with an empty
       -- hold, and the material of the silo came seventy thousand ticks later)
@@ -1645,12 +1658,15 @@ local function line(st)
       local list, fix = {}, S.missing(s.p)
       s.fix = next(fix) and fix or nil
       for n, k in pairs(s.load) do list[n] = k end
-      if t.world == "aquilo" then polar_stores(st, list) end
+      if t.world == "aquilo" then
+        polar_stores(st, list)
+        if brewed(st) > 0 then batch(st, list, s.load["iron-plate"] or 0) end
+      end
       for n, k in pairs(fix) do list[n] = (list[n] or 0) + k end
       for n, q in pairs(spare(st)) do if holds(st, n) < q / 2 then list[n] = (list[n] or 0) + q end end
       if s.fix and holds(st, Ship.AMMO) < 100 then list[Ship.AMMO] = 200 end
       local few = Ship.KEEP - holds(st, Ship.AMMO) - 25
-      if few > 0 then -- (what came up on arrival counts. It was ordered twice, and nine to eighteen stacks of plates nobody had asked for left the concrete of a silo behind)
+      if few > 0 and not (s.polar and t.world == "aquilo") then -- (what came up on arrival counts. It was ordered twice, and nine to eighteen stacks of plates nobody had asked for left the concrete of a silo behind)
         list["iron-plate"] = (list["iron-plate"] or 0) + min(1000, max(0, 4 * few - holds(st, "iron-plate"))); s.first["iron-plate"] = s.first["iron-plate"] or 0 end
       s.all, s.crammed, s.asked, s.parted, s.direct, s.rounds, s.mix, s.on, s.on_t = list, nil, nil, nil, nil, 0, nil, nil, game.tick
       E.log{event = "ship", step = "loads", to = t.world, list = s.load, fix = s.fix}
@@ -1658,7 +1674,7 @@ local function line(st)
     end
     -- (enough magazines: no more plates for them. The rest of a thousand, no longer of any use, kept the silo from the steel for thirty thousand ticks)
     local own = s.load["iron-plate"] or 0
-    if s.all and (s.all["iron-plate"] or 0) > own and holds(st, Ship.AMMO) >= Ship.KEEP - 25 and st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
+    if s.all and not (s.polar and t.world == "aquilo") and (s.all["iron-plate"] or 0) > own and holds(st, Ship.AMMO) >= Ship.KEEP - 25 and st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
       s.all["iron-plate"] = own > 0 and own or nil
       if s.asked then orders(st, s, s.all, at, nil, s.first) end
     end
@@ -1770,6 +1786,7 @@ local function line(st)
     if t.world == "aquilo" then
       local _, roles = Polar.tend(s.p, s.ents)
       if not Polar.ready(s.p, s.ents, roles) then
+        if brewed(st) > 0 then batch(st, s.all, s.load["iron-plate"] or 0) end
         again(st, s, s.all, at)
         return
       end

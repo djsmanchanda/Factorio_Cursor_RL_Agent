@@ -287,7 +287,14 @@ elseif case == "hold" then
   aboard.explosives, game.tick = 0, game.tick + 8000
   assert(brew(st) == 0 and #orders == 2, "and then it is done")
   local later = upvalue(step.commission, "polar_stores")(st, {})
-  assert(later.rocket == 600 and later.explosives == 350 and later["iron-plate"] == 700, "on later rounds too")
+  assert(later.rocket == 600 and later.explosives == 150 and later["iron-plate"] == 300, "on later rounds too")
+  -- Of what is free its own stores come first: what they still take is not there for a colony.
+  local due = upvalue(upvalue(X.tick, "line"), "berth")
+  aboard.rocket, aboard["firearm-magazine"], aboard["uranium-fuel-cell"], free = 600, 1000, 20, 25
+  st.ship.polar = true
+  assert(due(st, {world = "gleba"}) > due(st, {world = "aquilo"}) + 15)
+  aboard.rocket = 1580; local small = upvalue(step.commission, "polar_stores")(st, {})
+  assert(not small.explosives and not small["iron-plate"], "nothing to brew, nothing in the way")
   -- An order is not written anew before the silo had time to fill a rocket, and what lies at home stands in front.
   local again, wrote = upvalue(step.wait, "again"), {}
   for i = 1, 20 do if debug.getupvalue(again, i) == "orders" then debug.setupvalue(again, i, function(_, _, _, _, _, ahead) wrote[#wrote + 1] = ahead end) end end
