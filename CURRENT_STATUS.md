@@ -563,3 +563,7 @@ The regression failed before the fix. All 204 fast tests passed afterward, inclu
 In rec28-haul-packs the hauler brought 68 superconductors at 3,070,500 and ordered them again at 3,190,320 after unloading.
 Hauler pickups now share the refit check's count of Fulgora supplies at home and aboard. The liner retains its separate armory target.
 The split-inventory test failed before the fix and all 204 fast tests passed afterward. Measure the next pickup in a new replay.
+
+## 2026-12-28 04:41 IST — Forge platform module orders
+In rec28-slots-r4 the freighter waited 76,080 ticks after the first white packs. Only four speed modules were missing across 68 reports. Wave 1 waited 6,420 ticks and rec28-w1cfg-r4 had no wait.
+The platform now keeps orders for researched modules while their machines are ghosts, then counts live requests less hub stock. The reconciliation test failed before the change and all 204 fast tests passed afterward. Measure timing in a new tick-zero game.

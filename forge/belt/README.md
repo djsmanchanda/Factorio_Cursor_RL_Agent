@@ -334,7 +334,7 @@ straight one is added. (Two finished silos of six once stood for hundreds of tho
 
 The first rocket takes nothing but the pack the hub comes in: silo and pack come before everything else once they are known. The rest of the cargo follows as it is made, and what
 rockets have taken already is struck off. All of that is the game's own automation: the platform asks for what it still misses, robots load the silo, and it launches by itself. By default a silo waits for a full rocket, so every request also
-says that whatever is left is enough.
+says that whatever is left is enough. The first order includes the speed modules for machines that are still ghosts. Once a machine stands, its own request takes over. Both counts exclude modules already in the hub.
 
 The platform stands round its hub. Each arm holds an asteroid collector and a crusher; one furnace and the assemblers take the other places. Inserters stop on
 a circuit condition, so the hub never fills with one product. The landing pad asks for packs, and one belt takes them to the labs.
