@@ -59,8 +59,12 @@ local function remote(col, net, surface)
             if n.network_id == net.network_id then covered = true end
           end
           if not covered then return false end
-          local item = e.item or e.n
-          need[item] = (need[item] or 0) + 1
+          -- (what a demolisher broke robots put back when the part comes. One underground belt, of which there was no other, called off a pickup with the rocket ready and the ship on its way:
+          -- a hundred thousand ticks)
+          if u.kind ~= "mend" then
+            local item = e.item or e.n
+            need[item] = (need[item] or 0) + 1
+          end
         end
       end
       ::next::

@@ -24,6 +24,14 @@ col.dark, col.units, col.queue = {}, {{aside = true, extra = {egg = 1}, ents = {
 assert(why() == "go")
 col.stock_seen = {}
 col.units[1].aside = nil; assert(why() == "local work"); col.units[1].aside = true
+-- What a demolisher broke is mended by robots as soon as the part comes; other pieces without their parts still need him.
+surface.find_logistic_networks_by_construction_area = function() return {net} end
+net.get_item_count = function() return 0 end
+col.units[2] = {kind = "mend", ents = {{n = "fast-underground-belt", x = 5, y = 5}}}; col.queue = {1, 2}
+assert(why() == "go", "one belt is no reason to stay")
+col.units[2].kind = "works"; assert(why() == "local work")
+col.units[2].kind = "mend"; surface.find_logistic_networks_by_construction_area = function() return {} end; assert(why() == "local work", "no robot gets there")
+col.units[2], col.queue = nil, {1}
 col.crew_for = "carbon-fiber"; assert(why() == "carbon-fiber")
 H.observe(col, P, {get_input_count = function() return 1 end}, 1000); assert(not col.rescue, "he has not left")
 col.departed = 900; H.observe(col, P, {get_input_count = function() return 2 end}, 1000); assert(col.rescue == 1000, "so somebody goes there")
