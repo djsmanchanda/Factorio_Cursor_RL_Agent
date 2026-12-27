@@ -69,4 +69,15 @@ st.ring.n["steel-plate"] = 50; st.cargo = nil; st.queue = {5}; st.units[5] = {id
 assert(bar == 33, "a rocket in line does as well")
 st.stock_seen["steel-plate"] = 900; game.tick = 8700; A.tick(st, counter); assert(bar == 6, "until there is enough")
 st.queue = {}; n = 4
+-- Tiles nobody asks for wait while structures are short; tiles somebody asks for do not.
+locked["space-platform-foundation"] = nil
+local T, L, tbar = "space-platform-foundation", "low-density-structure", 3
+st.part_chest = {{T, {valid = true, unit_number = 7, get_inventory = function() return {get_bar = function() return tbar end, set_bar = function(b) tbar = b end} end}, 0, 0}}
+local function look(tiles, lds, more) st.stock_seen = {["steel-plate"] = 9000, [T] = tiles, [L] = lds}; st.standing_more = more; game.tick = game.tick + 2100; A.tick(st, counter); return tbar end
+assert(look(400, 0) == 1 and A.order(st, {["steel-plate"] = 9000, ["copper-plate"] = 9000}) == nil, "enough tiles and no structures")
+assert(look(400, 0) == 1 and look(400, 500) == 3, "open again as it was once there are structures")
+assert(look(400, 0, {{T, 350}}) == 3, "the next ship asks for them")
+assert(look(60, 0) == 3, "a few are always kept")
+st.cfg.tile_hold = false; assert(look(400, 0) == 3); st.cfg.tile_hold = nil
+locked[L] = true; assert(look(400, 0) == 3, "nobody can make structures yet")
 print("ok")

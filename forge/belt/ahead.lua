@@ -99,6 +99,17 @@ local function boxes(st)
   st.boxes = out
   return out
 end
+-- Tiles enough for all that is drawn, and hardly a structure in the chests: then the copper of ten plates a tile is worth more in the next rocket. (The row for tiles fills its chests whatever is
+-- asked for. It made four hundred that nobody had a use for, as much copper as in two hundred structures, while the freighter waited two hundred thousand ticks for those.)
+A.SCARCE, A.SPARE = 200, 100
+function A.hold(st)
+  if st.cfg.tile_hold == false or not st.hand or not st.ahead or K.locked("low-density-structure") then return false end
+  local seen, due = st.stock_seen or {}, A.SPARE
+  -- (what the ships in orbit ask the ground for stands on lists of its own, not in the line)
+  for _, l in ipairs{st.standing or {}, st.standing_more or {}, st.standing_yard or {}, st.cargo or {}} do for _, q in ipairs(l) do if q[1] == TILE then due = due + q[2] end end end
+  due = due + ((st.orbit and st.orbit.want or {})[TILE] or 0)
+  return (st.ahead.tiles or 0) <= 0 and (seen["low-density-structure"] or 0) < A.SCARCE and (seen[TILE] or 0) >= due
+end
 -- `counter(run, item, n)` puts arms with chests along a belt, ahead of everything in line (control.lua).
 function A.tick(st, counter)
   if not st.hand or not st.miles.blue or not st.stock_seen or game.tick % 300 >= st.cfg.plan_every then return end
@@ -116,6 +127,15 @@ function A.tick(st, counter)
       L.store = true
       if #run > 0 then counter(run, L.item, 3) end
       break
+    end end
+  end
+  local hold = A.hold(st)
+  if hold ~= (st.tile_held or false) then
+    st.tile_held = hold or nil
+    for _, q in ipairs(st.part_chest or {}) do if q[1] == TILE and q[2].valid then
+      st.tile_bar = st.tile_bar or {}
+      local inv, k = q[2].get_inventory(CHEST), q[2].unit_number
+      if hold then st.tile_bar[k] = inv.get_bar(); inv.set_bar(1) elseif st.tile_bar[k] then inv.set_bar(st.tile_bar[k]); st.tile_bar[k] = nil end
     end end
   end
   st.ahead.open, st.ahead.far = 0, 0
@@ -139,7 +159,7 @@ function A.tick(st, counter)
 end
 -- Tiles for the platforms, a few at a time and after everything else, as soon as anybody knows how and as long as there is far more steel than the build asks for.
 function A.order(st, left)
-  if not st.ahead or K.locked(TILE) then return end
+  if not st.ahead or K.locked(TILE) or A.hold(st) then return end
   local k = min(st.ahead.tiles or 0, A.TILES, floor(((left["steel-plate"] or 0) - (st.ahead.far or 0) - A.FLOOR) / 20), floor(((left["copper-plate"] or 0) - A.FLOOR / 2) / 10))
   if k > 0 then return {{TILE, (left[TILE] or 0) + k}} end
 end
