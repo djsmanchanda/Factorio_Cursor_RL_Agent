@@ -553,3 +553,8 @@ All 204 fast tests passed. Measure arrival times in new frozen games. Existing g
 Both rec28-w1cfg-r4 and rec28-slots-r4 collected 81 fiber and built the Polar hull, then waited for 79 more while it stood ready.
 The hauler now credits installed rocket turrets on a promotable hull toward the refit supply check. Landing supplies and liner targets remain unchanged.
 The regression failed before the fix. All 204 fast tests passed afterward. Verify promotion and landing on a fresh freeze.
+
+## 2026-12-28 04:05 IST — Forge Fulgora accumulator supply
+In rec28-w1cfg-r4 the colony still wanted 81 accumulators from 2,196,000 through 2,328,000 while already ordering tier-two upgrades.
+Opening imports now keeps the local bank feed running and defers those upgrades until construction finishes.
+The regression failed before the fix. All 204 fast tests passed afterward, including the Fulgora supply plan check. Test timing in new freezes.

@@ -161,7 +161,19 @@ do
   }
   defines = {entity_status = {no_minable_resources = 1, working = 2}}
   col.role["electromagnetic-science-pack"] = {valid = true, products_finished = 25}
+  -- Imports can supplement a slow local bank without declaring the bank complete.
+  local filter
+  col.role.bank_export = {valid = true, set_filter = function(_, n) filter = n end}
+  local bank = {kind = "bank", here = true, ents = {}}
+  col.units[#col.units + 1] = bank
+  game, col.landed = {tick = 145301}, 1000
+  local premature = tend()
+  assert(not bank.here, "home may send missing accumulators after the allowance")
+  assert(not premature and not scrap_mod and not fast, "defer upgrades until the bank stands")
+  assert(not tend() and filter == "accumulator", "the local machine keeps supplying the bank alongside imports")
+  bank.done = true
   local q2 = tend()
+  assert(filter == nil, "leave every accumulator for science when the bank is complete")
   assert(q2 and q2.n == 4 and q2.item == "productivity-module-2", "tier-2 prod upgrade once mature")
   assert(fast and fast.n == 1 and fast.item == "speed-module-2", "tier-2 speed upgrade once mature")
   assert(scrap_mod and scrap_mod.n == 3 and scrap_mod.item == "speed-module-2", "speed-module-2 on live drills + drain/recover recyclers")

@@ -10,6 +10,10 @@ Once the silo stands, the colony requests finished parts for a replacement strip
 
 The reserve covers the recorded shortage of six drills, 59 belts and four underground belts. A longer route, a new roboport or two simultaneous replacements may still require another delivery. No strip can extend an island indefinitely.
 
+## Accumulator supply
+
+After 144,000 ticks on the ground, Nauvis can supply the unfinished part of the bank. Local production keeps contributing until the last bank section is built. That completion releases the accumulator output for science and allows the second tier of upgrades once the plant has finished 20 crafts.
+
 ## Polar cargo
 
 With `industrial_exports = true`, the existing plate provider feeds science above a circuit-controlled floor. A second inserter takes superconductors from the plant to a one-stack passive provider. The direct arm to the capacitor plant stays in place. Both providers are covered by the colony's logistic network.
