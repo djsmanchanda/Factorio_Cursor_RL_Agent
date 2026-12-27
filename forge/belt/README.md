@@ -75,7 +75,10 @@ lies nearest, where a quick arm reaches it; long arms fetch the rest.
 **A building camp** ([camp.lua](camp.lua)): robots that live at the mall take five thousand ticks to the second bus and back. The engineer takes them along instead: a
 roboport, up to sixty robots and a chest of parts go up where most of the next step lies, and move on when little is left to do there.
 
-**Wooden poles carry the first sixteen steps** (`scratch.wood`), as medium ones need steel and a technology. The engineer fells enough for the poles of a step in one go.
+**Wooden poles carry the first 18 steps** by default (`scratch.wood`), as medium ones need steel and a technology.
+If the search from the wooden grid runs out of steps, try from the new block back to the grid and emit the poles in grid order.
+Check the wooden grid on its own. Later poles can conceal an early gap in a completed drawing.
+The engineer fells enough for the poles of a step in one go.
 
 What else differs from a start with research:
 

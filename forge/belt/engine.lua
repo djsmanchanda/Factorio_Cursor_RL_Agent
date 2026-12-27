@@ -132,21 +132,27 @@ local function node(st, e) st.grid[#st.grid + 1] = {x = e.x, y = e.y, r = WIRE[e
 -- Shortest chain of medium poles from node c to within reach of (x, y): best-first over free tiles.
 local RING = {}
 for dx = -9, 9 do for dy = -9, 9 do local r = (dx * dx + dy * dy) ^ 0.5; if r >= 2 and r <= 9.5 then RING[#RING + 1] = {dx, dy} end end end
-local function chain(st, c, x, y, r, steps)
+local function chain(st, c, x, y, r, steps, reverse)
   local open, seen = {{x = c.x, y = c.y, r = c.r, n = 0}}, {}
   local kind = st.pole or "medium-electric-pole"
   local span = WIRE[kind]
+  -- When a long approach stalls, leave the constrained end first. Favour
+  -- progress over exploring many equivalent near-straight prefixes.
+  local advance = reverse and span * 0.5 or span - 0.4
   for _ = 1, steps or st.pole and 1200 or 150 do
     local bi, bv
     for i, q in ipairs(open) do
-      local v = q.n * (span - 0.4) + ((q.x - x) ^ 2 + (q.y - y) ^ 2) ^ 0.5
+      local v = q.n * advance + ((q.x - x) ^ 2 + (q.y - y) ^ 2) ^ 0.5
       if not bv or v < bv then bi, bv = i, v end
     end
     if not bi then return nil end
     local q = table.remove(open, bi)
     if ((q.x - x) ^ 2 + (q.y - y) ^ 2) ^ 0.5 <= min(q.r, r) then
       local out = {}
-      while q.up do table.insert(out, 1, {n = kind, x = q.x, y = q.y}); q = q.up end
+      while q.up do
+        table.insert(out, reverse and #out + 1 or 1, {n = kind, x = q.x, y = q.y})
+        q = q.up
+      end
       return out
     end
     -- keep only the dozen free tiles that get closest, or the search drowns in near-identical spots
@@ -232,6 +238,9 @@ function E.wire(st, x, y, r)
     out = {dep = g.e}
   end
   local last = chain(st, c, x, y, r)
+  if not last and st.pole then
+    last = chain(st, {x = x, y = y, r = r}, c.x, c.y, c.r, 1200, true)
+  end
   if not last and not st.pole then
     local far
     last, far = E.span(st, x, y, r)

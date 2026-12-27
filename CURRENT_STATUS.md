@@ -503,3 +503,5 @@ packs before and after: playground 1,537 and 5,212, plain-1716983420 2,614 and 6
 still running to 4.6M: rich-3051748211 6,136 against 36 at 3.54M, and it goes on to Fulgora; playground 3,340 against 2,827 at 3.35M; rich-1 the same game as before at 3.86M. One run each.
 Open: rich-3051748211's farm of 6 and 11 plots loses its last egg near 1.0M in the isolated colony. A start with too few eggs can still wait for ever: the first version of this fix met that on playground and made
 no pack by 5.4M. No game from tick zero. Lifecycle: mod update, standing colonies gain at once.
+
+2026-12-27 06:07 IST — Three plain-3820122461 drawings had 37 disconnected wooden poles even though the finished grid passed. Forge now retries the wire search from the destination. Long-barrier regression and fast 152/152 passed. Fresh drawings only. Exact map rerun pending.
