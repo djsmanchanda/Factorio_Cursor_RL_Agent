@@ -537,7 +537,8 @@ function H.plan(st)
     for _, f in ipairs(b.fill) do
       local x = alive(f)
       if b.hamper then f.keep = b.hamper.keep or 0 end
-      if x and x.name == "requester-chest" and (b.hamper or x.logistic_network) then x = nil end   -- (robots see to it from then on)
+      -- (robots see to it from then on, but for ore: that lies in no chest, and somebody has to dig it)
+      if x and x.name == "requester-chest" and (b.hamper or x.logistic_network and f.item ~= "iron-ore") then x = nil end
       local d = x and b.on and f.keep - x.get_item_count(f.item) or 0
       f.lack = d > 0.3 * f.keep and d or nil
       if f.lack and (st.outpost or not SPACE_ITEM[f.item]) then
@@ -1320,6 +1321,12 @@ function H.wanted(st, b)
   for n in pairs(b.give) do if (st.short and st.short[n] or 0) > 0 then return true end end
   return false
 end
+-- Is `n`, which has to be dug by hand, all that keeps such a bench from its work? (Sixty pieces of iron ore for the concrete of the silo. To dig them was worth less than any other errand, and
+-- in a busy base there is always another one: the silo waited seven hundred thousand ticks for them, with its engines, chips and steel lying ready.)
+function H.dug(st, n)
+  for _, b in ipairs(st.benches or {}) do if b.on and H.wanted(st, b) then for _, f in ipairs(b.fill) do if f.item == n and f.lack then return true end end end end
+  return false
+end
 -- What it is worth to bring `mine` pieces to the chest `f` of a bench that holds `has`. One that makes what the factory lacks is filled before it runs dry, but not for a handful. (Two
 -- machines stood still for fifty-four thousand ticks for want of circuits. The silo waited for ninety blue chips and nothing else, and the engineer had the circuits in the bag all the time.)
 function H.feed(st, b, f, has, mine, now)
@@ -1547,6 +1554,7 @@ local function decide(st, h, hx, hy)
   local function VALUE(n)
     if st.outpost then return 60 end
     if n == "coal" then return h.dry and 1500 or coal < max(3, h.low or 0) and 200 or 15 end
+    if H.dug(st, n) then return 15000 end
     if n == "iron-ore" then return h.first and h.first["iron-plate"] and 50 or 10 end
     -- what the very next piece lacks and nothing else gives: with nothing else to build the way there does not count, or the nearest errand always wins
     return h.first and h.first[n] and (ready == 0 and 6000 or 250) or 15

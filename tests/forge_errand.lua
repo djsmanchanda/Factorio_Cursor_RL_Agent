@@ -34,6 +34,12 @@ assert(H.feed(st, bench, fill(800), 0, 600, 0) == 15000 and H.feed(st, bench, fi
 assert(H.feed(st, bench, fill(500), 300, 600, 0) == 60 and H.feed(st, bench, fill(800), 0, 40, 0) == 200)
 st.short = {["steel-plate"] = 50}
 assert(H.feed(st, bench, fill(800), 0, 600, 0) == 200)
+-- ore for a bench whose product the factory lacks is worth a walk; without that need, or with the chest full, it is not
+local mixer = {on = true, give = {concrete = 0.75}, fill = {{item = "iron-ore", keep = 60, lack = 60}, {item = "stone-brick", keep = 300}}}
+local yard = {short = {concrete = 200}, benches = {mixer}}
+assert(H.dug(yard, "iron-ore") and not H.dug(yard, "stone-brick") and not H.dug(yard, "stone"))
+yard.short = {}; assert(not H.dug(yard, "iron-ore"))
+yard.short, mixer.fill[1].lack = {concrete = 200}, nil; assert(not H.dug(yard, "iron-ore"))
 -- the chest beside the silo as before
 assert(H.feed(st, {give = {["rocket-part"] = 0}, silo = true}, {keep = 100, lack = 100}, 0, 20, 0) == 15000)
 -- two machines side by side share what the engineer brings, and one with plenty leaves it to the other
