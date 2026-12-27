@@ -531,3 +531,9 @@ in configuration, pickups and Fulgora planning. On rich-4 the baseline discovere
 4,104,600 without discovery. Progress stalled at 99.684% while 212 electromagnetic packs waited on Fulgora at 3,999,600.
 Separately, rich305 made 3,229 electromagnetic packs with the ten-drill rule versus 1,670 by 4.6M. The earlier tick-zero rich-4
 game reached 3,747 units by 4.7M. Its repeat with the fix (`zero27-lab2-rich-4`) is running. Freeze the new mod for future games.
+
+## 2026-12-28 03:12 IST — Forge construction work beyond the normal queue
+The home planner now checks live queue length before spending an extra construction slot.
+In spd28ou-new-rich-4 at tick 559,800 all 80 builders were idle with 98 sites open.
+The offline regression covers two placements within a coverage survey. All 204 fast tests passed.
+Use a fresh Forge freeze to measure the timing change against Wave 1. No live game changed.

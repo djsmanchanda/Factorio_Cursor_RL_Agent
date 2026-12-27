@@ -13,11 +13,21 @@ local function world(near, far, hand)
   for i = 1, near + far do st.units[i] = {ents = {{x = i <= near and 10 or 400, y = 0}}}; st.active[i] = i end
   return st
 end
-local st = world(10, 70, {away = false})
-assert(M.beyond(st) == 30 and not M.outside_full(st), "forty count as before, the other thirty take nobody's place")
-st = world(10, 80, {away = false}); assert(M.beyond(st) == 40 and M.outside_full(st), "eighty is all there ever was out there")
-st = world(60, 20, {away = false}); assert(M.beyond(st) == 0 and not M.outside_full(st), "there is room for more of them")
-st = world(10, 70, {away = false}); st.crew_up = false; assert(M.beyond(st) == 0 and not M.outside_full(st), "nobody but the engineer builds yet")
-st = world(10, 70, {away = true}); assert(M.beyond(st) == 70 and not M.outside_full(st), "nobody goes there from another planet")
-st = world(10, 70); assert(M.beyond(st) == 0 and not M.outside_full(st))
+local near, far = {ents = {{x = 10, y = 0}}}, {ents = {{x = 400, y = 0}}}
+local st = world(9, 70, {away = false})
+assert(M.beyond(st) == 30 and M.can_open(st, far, 80), "the engineer keeps the ordinary places")
+st.active[80] = 80
+st.units[80] = far
+assert(not M.can_open(st, far, 80), "the next far site cannot consume a robot place in the same pass")
+assert(M.can_open(st, near, 80), "robots can still take nearby work")
+assert(M.can_open(st, far, 120), "later construction uses its own limit")
+assert(M.can_open(st, {ents = far.ents, first = true}, 80), "promoted dependencies still go first")
+st = world(10, 80, {away = false})
+assert(M.beyond(st) == 40 and not M.can_open(st, far, 80))
+st = world(10, 70, {away = false}); st.crew_up = false
+assert(M.beyond(st) == 0 and M.can_open(st, far, 80), "nobody but the engineer builds yet")
+st = world(10, 70, {away = true})
+assert(M.beyond(st) == 70 and not M.can_open(st, far, 120), "nobody goes there from another planet")
+assert(M.can_open(st, near, 80) and M.can_open(st, {ents = {}}, 80))
+st = world(10, 70); assert(M.beyond(st) == 0 and M.can_open(st, far, 80))
 print("ok")

@@ -216,6 +216,11 @@ for its product for a couple of minutes.
 Poles are pieces of their own, ahead of the machines beside them. Power lines may hang from any planned pole, and a pole must
 never wait for a furnace nobody can pay for yet.
 
+Once a construction crew is working, distant sites can free extra places in the build queue.
+Only sites the robots can reach use those extra places. The planner checks the number of active sites
+after each placement, even between coverage surveys. Vital work and promoted dependencies still take
+priority while the engineer is home. With the engineer away every new site must be in reach.
+
 Far roboports get a buffer chest. Logistic robots stock it four items a trip, so construction robots make short hops.
 
 ## How it grows
