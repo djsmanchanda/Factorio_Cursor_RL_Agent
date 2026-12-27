@@ -1203,6 +1203,18 @@ local function brew(st)
   end
   return s.brew + parts
 end
+-- What the ship to Aquilo still lacks is written anew now and then, with what lies ready at home in front. (It was written anew every second, and the silo began anew as
+-- often: a finished rocket stood before two thousand magazines for four hundred thousand ticks, and the cells ran out over that.)
+local function again(st, s, list, from)
+  if game.tick < (s.again_t or 0) then return end
+  s.again_t = game.tick + 7200
+  local ready = {}
+  for n, q in pairs(list) do
+    local d = q - holds(st, n)
+    if d > 0 and (st.stock_seen[n] or 0) >= min(d, LIFT / prototypes.item[n].weight) then ready[n] = true end
+  end
+  orders(st, s, list, from, nil, ready)
+end
 function step.commission(st, t)
   local s = st.ship
   -- (the last rocket has left, but what it carries docks half a minute later: ordered again at once, four more rocket turrets waited for fiber there was none of)
@@ -1229,7 +1241,7 @@ function step.wait(st, t)
   if t.world == "aquilo" then
     local _, roles = Polar.tend(s.p, s.ents)
     if not Polar.ready(s.p, s.ents, roles) then
-      orders(st, s, polar_stores(st, {}), where(st))
+      again(st, s, polar_stores(st, {}), where(st))
       return
     end
   end
@@ -1757,7 +1769,7 @@ local function line(st)
     if t.world == "aquilo" then
       local _, roles = Polar.tend(s.p, s.ents)
       if not Polar.ready(s.p, s.ents, roles) then
-        orders(st, s, s.all, at, nil, s.first)
+        again(st, s, s.all, at)
         return
       end
     end

@@ -9,7 +9,7 @@ local BOX, REQ, ARM = "passive-provider-chest", "requester-chest", "fast-inserte
 local PLANTS, BENCHES = 2, 3
 
 local function bound(st)
-  if st.cfg.rocketry == false or not (st.robots_up and st.trips) or st.ship and st.ship.polar and st.rocketry then return false end
+  if st.cfg.rocketry == false or st.rocketry and st.fuel_tap or not (st.robots_up and st.trips) then return false end
   local polar = false
   for _, t in ipairs(st.trips) do
     if t.world == "aquilo" then polar = true
@@ -18,11 +18,11 @@ local function bound(st)
   return polar and not K.locked("rocket") and not K.locked("explosives") and not K.locked(REQ)
 end
 
--- Sulfur goes from its plants straight to where it is used and lies in no chest. An arm beside a belt that carries it takes some off.
-local function sulfur(st)
+-- Sulfur goes from its plants straight to where it is used and lies in no chest, and so does solid fuel. An arm beside a belt that carries it takes some off.
+local function off(st, item, bar)
   local base, belts = st.ports[1], {}
   for _, b in pairs(E.surface().find_entities_filtered{type = "transport-belt", force = "player"}) do
-    if b.get_item_count("sulfur") > 0 then
+    if b.get_item_count(item) > 0 then
       local x, y = floor(b.position.x), floor(b.position.y)
       belts[#belts + 1] = {x = x, y = y, far = abs(x - base.x) + abs(y - base.y)}
     end
@@ -31,8 +31,8 @@ local function sulfur(st)
   for _, b in ipairs(belts) do for k = 0, 3 do
     local dx, dy = R.DX[k + 1], R.DY[k + 1]
     local parts = {
-      {n = "inserter", x = b.x + 0.5 + dx, y = b.y + 0.5 + dy, d = (4 * k + 8) % 16, filter = "sulfur"},
-      {n = BOX, x = b.x + 0.5 + 2 * dx, y = b.y + 0.5 + 2 * dy, bar = 4},
+      {n = "inserter", x = b.x + 0.5 + dx, y = b.y + 0.5 + dy, d = (4 * k + 8) % 16, filter = item},
+      {n = BOX, x = b.x + 0.5 + 2 * dx, y = b.y + 0.5 + 2 * dy, bar = bar},
     }
     if T.clear(floor(parts[1].x), floor(parts[1].y), 1, 1) and T.clear(floor(parts[2].x), floor(parts[2].y), 1, 1) and E.free(st, parts) then
       local mark = #st.journal
@@ -62,7 +62,7 @@ local function draw(st)
   for _, l in ipairs{st.D2 and st.D2.acid and st.D2.acid.water or false} do for _, p in ipairs(l or {}) do water[#water + 1] = p end end
   for _, p in ipairs(st.D2 and st.D2.rows or {}) do for _, q in ipairs(p.water or {}) do water[#water + 1] = q end end
   local parts = {}
-  local tap = sulfur(st)
+  local tap = off(st, "sulfur", 4)
   if not tap then return false, "no sulfur" end
   parts[1] = tap
   for _ = 1, PLANTS do
@@ -82,14 +82,27 @@ local function draw(st)
   return true, #parts - 2
 end
 
-function M.tick(st)
-  if st.rocketry or game.tick < (st.next_rocketry or 0) or not bound(st) then return end
+-- Forty pieces of solid fuel go to Aquilo, for its coolant. Nobody at home had any to give: the kit waited for them and went without.
+local function fuel(st)
+  local tap = off(st, "solid-fuel", 3)
+  if not tap then return false, "no solid fuel" end
+  E.cover(st, tap[2].x, tap[2].y, 23)
+  E.emit(st, "rocketry", tap)
+  return true
+end
+local function try(st, name, f)
+  if st[name] or game.tick < (st["next_" .. name] or 0) then return end
   local saved, tag = st.journal, st.tag
   st.journal = {}
-  local ok, why = draw(st)
+  local ok, why = f(st)
   if not ok then E.rollback(st, 0) end
   st.journal, st.tag = saved, tag
-  st.rocketry, st.next_rocketry = ok or nil, game.tick + 36000
-  E.log{event = "rocketry", ok = ok, why = not ok and why or nil, plants = ok and why or nil}
+  st[name], st["next_" .. name] = ok or nil, game.tick + 36000
+  E.log{event = name, ok = ok, why = not ok and why or nil, plants = ok and why or nil}
+end
+function M.tick(st)
+  if not bound(st) then return end
+  try(st, "rocketry", draw)
+  try(st, "fuel_tap", fuel)
 end
 return M

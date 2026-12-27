@@ -288,6 +288,12 @@ elseif case == "hold" then
   assert(brew(st) == 0 and #orders == 2, "and then it is done")
   local later = upvalue(step.commission, "polar_stores")(st, {})
   assert(later.rocket == 600 and later.explosives == 350 and later["iron-plate"] == 700, "on later rounds too")
+  -- An order is not written anew before the silo had time to fill a rocket, and what lies at home stands in front.
+  local again, wrote = upvalue(step.wait, "again"), {}
+  for i = 1, 20 do if debug.getupvalue(again, i) == "orders" then debug.setupvalue(again, i, function(_, _, _, _, _, ahead) wrote[#wrote + 1] = ahead end) end end
+  st.stock_seen["firearm-magazine"], aboard["firearm-magazine"] = 900, 100
+  for _ = 1, 3 do again(st, st.ship, {["firearm-magazine"] = 900, ["solid-fuel"] = 40}) end
+  assert(#wrote == 1 and wrote[1]["firearm-magazine"] and not wrote[1]["solid-fuel"])
   st.cfg.polar_brew, st.ship.brew = false, nil
   assert(upvalue(step.commission, "polar_stores")(st, {}).rocket == 1300)
   assert(brew(st) == 0 and #orders == 2)
