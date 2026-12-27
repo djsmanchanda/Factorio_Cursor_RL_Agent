@@ -77,7 +77,18 @@ function Y.tick(st, X)
     if not Y.drain_old(st, st.retired_hauler) then st.retired_hauler = nil end
   end
   if st.cfg.parallel_polar == false or not has_aquilo(st) then return end
-  if st.ship and st.ship.polar then st.standing_yard = nil; return end
+  if st.ship and st.ship.polar then
+    st.standing_yard = nil
+    local y = st.polar_yard
+    if y then
+      if y.p and y.p.valid and y.p.hub then
+        y.p.hub.request_missing_construction_materials = false
+        if (y.out and y.out.slots or 0) > 0 then X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out, {}, home()) end
+      end
+      st.polar_yard = nil
+    end
+    return
+  end
   local y = st.polar_yard
   if not y then
     -- Start once the inner Liner is running and Polar's weapons/reactor are unlocked.

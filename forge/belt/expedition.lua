@@ -922,8 +922,8 @@ function step.find(st, t)
   if st.hand and st.hand.away then return end
   -- magazines before cargo: a hold full of parts has no room for them. A rocket of plates is worth 250.
   local s, at = st.ship, where(st)
+  if t.world == "aquilo" and (at ~= (storage.world or "nauvis") or s.to or s.growing or pending(st) > 0) then return end
   if t.world == "aquilo" and not s.polar then
-    if at ~= (storage.world or "nauvis") or s.to or s.growing or pending(st) > 0 then return end
     local world, item, missing = Exports.gap(st, holds)
     if world then
       if t.waiting_for ~= item then
@@ -1275,7 +1275,13 @@ function step.wait(st, t)
   if t.world == "aquilo" then
     local _, roles = Polar.tend(s.p, s.ents)
     if not Polar.ready(s.p, s.ents, roles) then
-      again(st, s, polar_stores(st, {}), where(st))
+      local at, home_world = where(st), storage.world or "nauvis"
+      if at and at ~= home_world and not s.to then
+        orders(st, s, {}, at)
+        fly(st, home_world)
+      elseif at == home_world then
+        again(st, s, polar_stores(st, {}), at)
+      end
       return
     end
   end
@@ -2126,7 +2132,13 @@ function X.tick(st)
   end
   -- one journey at a time; the line runs in between
   for _, t in ipairs(st.trips) do
-    if step[t.step] then step[t.step](st, t); if t.step ~= "find" and t.step ~= "fetch" then return end; break end
+    if step[t.step] then
+      local was = t.step
+      step[was](st, t)
+      if was == "commission" or (t.step ~= "find" and t.step ~= "fetch") then return end
+      if t.world == "aquilo" and st.ship.polar and E.force().technologies[TECH.aquilo].researched then return end
+      break
+    end
   end
   if pending(st) == 0 and Edge.tick(st, X) then return end
   if pending(st) == 0 then preload(st, nil, false) end
