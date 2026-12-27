@@ -209,60 +209,78 @@ end
 function S.steer(p, ents, eager)
   local hub, arms, level, low = p.hub.get_inventory(defines.inventory.hub_main), {}, {}, 1
   for _, e in ipairs(ents) do if e.arm and e.e and e.e.valid then arms[e.arm] = arms[e.arm] or {}; arms[e.arm][e.part] = e.e end end
-  for i, k in ipairs(KINDS) do level[i] = hub.get_item_count(k.gives) / k.keep; if level[i] < level[low] then low = i end end
+  for j, k in ipairs(KINDS) do level[j] = hub.get_item_count(k.gives) / k.keep; if level[j] < level[low] then low = j end end
   local loose = 0
   for _, k in ipairs(KINDS) do loose = loose + hub.get_item_count(k.chunk) end
-  for i = 1, #ARMS do local a = arms[i] or {}; if a.crusher and a.out and a.back and a.feed and a.catch then
+  for i = 1, #ARMS do local a = arms[i] or {}; if a.catch then
+    -- Steer collector filters even before the crusher stands, so an early collector never fills all 39 slots with metallic/carbonic chunks and starves oxide.
     local box, lies, f = a.catch.get_inventory(defines.inventory.chest), {}, 0
-    for i, k in ipairs(KINDS) do
+    local free = box.count_empty_stacks()
+    for j, k in ipairs(KINDS) do
       local n = box.get_item_count(k.chunk)
-      lies[i] = n + hub.get_item_count(k.chunk)
-      if n < 10 then f = f + 1; a.catch.set_filter(f, k.chunk) end
+      lies[j] = n + hub.get_item_count(k.chunk)
+      if n < 8 and (j == low or free > 10) then f = f + 1; a.catch.set_filter(f, k.chunk) end
     end
-    for i = f + 1, #KINDS do a.catch.set_filter(i, nil) end
-    local now = a.crusher.get_recipe()
-    now = now and now.name
-    local kind, over
-    for i, k in ipairs(KINDS) do if now == k.recipe then kind = i elseif now == k.again then kind, over = i, true end end
-    local to, again = kind, over
-    -- (it stays with what it is at until that is used up or there is enough of it, or something else is nearly gone)
-    if not kind or over or lies[kind] == 0 or level[kind] >= 1 or level[low] < 0.25 and lies[low] > 0 then
-      local best
-      for i in ipairs(KINDS) do if level[i] < 1 and lies[i] > 0 and (not best or level[i] < level[best]) then best = i end end
-      if best and (best == low or level[low] > 0.5 or K.locked(KINDS[1].again)) then to, again = best, false
-      elseif level[low] < (eager and 1 or 0.3) and loose < 12 and not K.locked(KINDS[1].again) then
-        local most
-        for i in ipairs(KINDS) do if i ~= low and lies[i] > 0 and (not most or lies[i] > lies[most]) then most = i end end
-        if most then to, again = most, true end
-      elseif best then to, again = best, false end
-    end
-    -- (what one arm is at counts for the next: they would all go for the same thing)
-    if to and not again then level[to] = level[to] + 0.3; for i in ipairs(KINDS) do if level[i] < level[low] then low = i end end end
-    local k = KINDS[to or 1]
-    local want = again and k.again or k.recipe
-    local same = want == now
-    -- Pause BOTH chunk feeders while draining the crusher so neither can pick up a mismatched chunk and deadlock set_recipe.
-    -- Use "wood" as a never-present whitelist sentinel (empty whitelist can be treated as unfiltered in some inserter states).
-    if not same then
-      a.feed.use_filters = true; a.feed.inserter_filter_mode = "whitelist"; a.feed.set_filter(1, "wood")
-      a.back.use_filters = true; a.back.inserter_filter_mode = "whitelist"; a.back.set_filter(1, "wood")
-      local fh = a.feed.held_stack.valid_for_read and a.feed.held_stack.name or nil
-      local bh = a.back.held_stack.valid_for_read and a.back.held_stack.name or nil
-      if a.crusher.get_inventory(defines.inventory.crafter_input).is_empty() and a.crusher.get_output_inventory().is_empty() and not a.crusher.is_crafting() then
-        if (not fh or fh == k.chunk) and (not bh or bh == k.chunk) then
-          a.crusher.set_recipe(want); same = true
-        else
-          -- Self-heal any stray chunk already stuck in an inserter's hand by momentarily setting its crushing recipe.
-          local stray = fh or bh
-          for _, jk in ipairs(KINDS) do if jk.chunk == stray then a.crusher.set_recipe(jk.recipe); break end end
+    -- Never clear all filters (an unfiltered collector grabs everything); fall back to the lowest-level chunk.
+    if f == 0 then f = 1; a.catch.set_filter(1, KINDS[low].chunk) end
+    for j = f + 1, #KINDS do a.catch.set_filter(j, nil) end
+    if a.crusher and a.out and a.back and a.feed then
+      local now = a.crusher.get_recipe()
+      now = now and now.name
+      local kind, over
+      for j, k in ipairs(KINDS) do if now == k.recipe then kind = j elseif now == k.again then kind, over = j, true end end
+      local to, again, flush = kind, over, false
+      -- (it stays with what it is at until that is used up or there is enough of it, or something else is nearly gone)
+      if not kind or over or lies[kind] == 0 or level[kind] >= 1 or level[low] < 0.25 and lies[low] > 0 then
+        local best
+        for j in ipairs(KINDS) do if level[j] < 1 and lies[j] > 0 and (not best or level[j] < level[best]) then best = j end end
+        if best and (best == low or level[low] > 0.5 or K.locked(KINDS[1].again)) then to, again = best, false
+        elseif level[low] < (eager and 1 or 0.3) and loose < 12 and not K.locked(KINDS[1].again) then
+          local most
+          for j in ipairs(KINDS) do if j ~= low and lies[j] > 0 and (not most or lies[j] > lies[most]) then most = j end end
+          if most then to, again = most, true end
+        elseif best then to, again = best, false end
+      end
+      -- Self-heal a full collector starving for the lowest-level chunk (e.g. ice): clear the fullest surplus kind to free slots.
+      if (not to or lies[to] == 0) and lies[low] == 0 and free < 6 then
+        local most, mc = nil, 0
+        for j, k in ipairs(KINDS) do
+          local n = box.get_item_count(k.chunk)
+          if j ~= low and n > mc then most, mc = j, n end
+        end
+        if most then
+          if not K.locked(KINDS[most].again) then to, again = most, true
+          elseif hub.count_empty_stacks() > 8 then to, again, flush = most, false, true end
         end
       end
+      -- (what one arm is at counts for the next: they would all go for the same thing)
+      if to and not again and not flush then level[to] = level[to] + 0.3; for j in ipairs(KINDS) do if level[j] < level[low] then low = j end end end
+      local k = KINDS[to or 1]
+      local want = again and k.again or k.recipe
+      local same = want == now
+      -- Pause BOTH chunk feeders while draining the crusher so neither can pick up a mismatched chunk and deadlock set_recipe.
+      -- Use "wood" as a never-present whitelist sentinel (empty whitelist can be treated as unfiltered in some inserter states).
+      if not same then
+        a.feed.use_filters = true; a.feed.inserter_filter_mode = "whitelist"; a.feed.set_filter(1, "wood")
+        a.back.use_filters = true; a.back.inserter_filter_mode = "whitelist"; a.back.set_filter(1, "wood")
+        local fh = a.feed.held_stack.valid_for_read and a.feed.held_stack.name or nil
+        local bh = a.back.held_stack.valid_for_read and a.back.held_stack.name or nil
+        if a.crusher.get_inventory(defines.inventory.crafter_input).is_empty() and a.crusher.get_output_inventory().is_empty() and not a.crusher.is_crafting() then
+          if (not fh or fh == k.chunk) and (not bh or bh == k.chunk) then
+            a.crusher.set_recipe(want); same = true
+          else
+            -- Self-heal any stray chunk already stuck in an inserter's hand by momentarily setting its crushing recipe.
+            local stray = fh or bh
+            for _, jk in ipairs(KINDS) do if jk.chunk == stray then a.crusher.set_recipe(jk.recipe); break end end
+          end
+        end
+      end
+      if same then
+        a.feed.use_filters = true; a.feed.inserter_filter_mode = "whitelist"; a.feed.set_filter(1, k.chunk)
+        a.back.use_filters = true; a.back.inserter_filter_mode = "whitelist"; a.back.set_filter(1, k.chunk)
+      end
+      a.out.get_or_create_control_behavior().circuit_condition = {first_signal = {type = "item", name = k.gives}, comparator = "<", constant = same and not again and not flush and k.keep or 1e6}
     end
-    if same then
-      a.feed.use_filters = true; a.feed.inserter_filter_mode = "whitelist"; a.feed.set_filter(1, k.chunk)
-      a.back.use_filters = true; a.back.inserter_filter_mode = "whitelist"; a.back.set_filter(1, k.chunk)
-    end
-    a.out.get_or_create_control_behavior().circuit_condition = {first_signal = {type = "item", name = k.gives}, comparator = "<", constant = same and not again and k.keep or 1e6}
   end end
 end
 -- Has it the speed modules it is meant to have? The hub hands out what a proxy asks for.
@@ -431,6 +449,7 @@ function S.grow(st, want)
   if st.ship and st.ship.step ~= "ready" or st.cfg.planets and not st.ship then return end
   for _, t in ipairs(st.trips or {}) do
     if t.step ~= "run" and t.step ~= "dead" and not (t.step == "find" and not E.force().technologies["planet-discovery-" .. t.world].researched) then return end
+    if t.step == "run" and not (t.col and t.col.silo and t.col.silo.valid) then return end
   end
   -- What it takes must come together within a quarter of an hour, or everything else would go without steel for longer.
   local seen = st.stock_seen or {}
@@ -536,6 +555,15 @@ function S.tick(st, promote)
     local n = S.lay(o.p, o.ents, o.tiles)
     o.p.hub.request_missing_construction_materials = false
     o.step, o.t = "build", game.tick
+    -- Promote remaining platform cargo (crushers, collectors, furnace, panels) ahead of background bus units now that space entities are unlocked.
+    if promote then
+      local ids = {}
+      for _, id in ipairs(st.queue) do
+        local u = st.units[id]
+        if u.kind == "cargo" and not u.own then ids[#ids + 1] = id end
+      end
+      if #ids > 0 then promote(st, ids) end
+    end
     E.log{event = "orbit", step = "hub", tiles = n}
   elseif o.step == "build" then
     local open = S.tend(o.p, o.ents)
@@ -598,12 +626,19 @@ function S.diag(o)
   for _, e in ipairs(o.ents or {}) do if e.arm and e.e and e.e.valid then arms[e.arm] = arms[e.arm] or {}; arms[e.arm][e.part] = e.e end end
   for i = 1, #ARMS do local a = arms[i]; if a and a.crusher then
     local r = a.crusher.get_recipe()
+    local box = a.catch and a.catch.get_inventory(defines.inventory.chest)
     out[i] = {
       r = r and r.name or nil,
       inp = a.crusher.get_inventory(defines.inventory.crafter_input).get_item_count(),
       out = a.crusher.get_output_inventory().get_item_count(),
       fh = a.feed and a.feed.held_stack.valid_for_read and a.feed.held_stack.name or nil,
       bh = a.back and a.back.held_stack.valid_for_read and a.back.held_stack.name or nil,
+      catch = box and {
+        m = box.get_item_count("metallic-asteroid-chunk"),
+        c = box.get_item_count("carbonic-asteroid-chunk"),
+        o = box.get_item_count("oxide-asteroid-chunk"),
+        free = box.count_empty_stacks(),
+      } or nil,
     }
   end end
   return {arms = out, hub = {ore = hub.get_item_count("iron-ore"), carb = hub.get_item_count("carbon"), ice = hub.get_item_count("ice"), sp = hub.get_item_count(S.PACK), free = hub.count_empty_stacks()}}
