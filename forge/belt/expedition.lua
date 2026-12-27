@@ -1652,7 +1652,8 @@ local function gather(st)
       for _, e in ipairs(d) do have = have + e.e.get_item_count(n) end
       all = all and have >= min(q, st.stock_seen[n] or 0)
     end
-    if all then list["iron-plate"] = (list["iron-plate"] or 0) + 1000 end
+    -- (or at once, when there are robots enough: every round takes them, and a round waited fifteen to twenty-five thousand ticks for its magazines while five hundred trips brought the plates)
+    if all or st.fleet and (st.fleet.want["logistic-robot"] or 0) >= 150 then list["iron-plate"] = (list["iron-plate"] or 0) + 1000 end
     table.sort(st.standing, function(a, b) if a[1] ~= b[1] then return a[1] < b[1] end return a[2] < b[2] end)
   end
   local names = {}
@@ -1761,7 +1762,10 @@ local function line(st)
       if t.whole then s.rush, t.whole = nil, nil end
       s.load_t = game.tick
       -- what asteroids have knocked off comes along with the same order
-      local list, fix = {}, S.missing(s.p)
+      -- (what makes it bigger is no part of a flight that fetches somebody: thirty-five thousand ticks went by with new panels going up before the plates for its magazines, and the engineer's
+      -- rocket stood ready all that time)
+      local fetch = s.growing and st.transfer and st.transfer.early and s.pick == s.route
+      local list, fix = {}, fetch and {} or S.missing(s.p)
       s.fix = next(fix) and fix or nil
       for n, k in pairs(s.load) do list[n] = k end
       if t.world == "aquilo" then
