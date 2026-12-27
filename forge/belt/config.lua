@@ -50,7 +50,9 @@ M.defaults = {
       -- (the freighter takes accumulators: red and green packs only, and they are there before its parts are ordered)
       "electric-energy-accumulators",
       -- (the slowest pack first: what waits for it gets all of it, and the time in between is for the white ones)
-      "physical-projectile-damage-4", "space-platform-thruster", "planet-discovery-vulcanus", "logistic-system"},
+      "physical-projectile-damage-4", "space-platform-thruster", "planet-discovery-vulcanus", "logistic-system",
+      -- (four of them in the silo: every rocket stands there a fifth less long. Red, green and blue packs, and it came five hundred thousand ticks after the first load for a colony)
+      "speed-module-2"},
     learn = {"advanced-material-processing", "fast-inserter"},  -- what the first labs study beyond what the build waits for
     -- coal for the engineer, as a hundred furnaces burn two pieces a second; gears are what everything built by hand takes
     mall_also = {coal = 2, ["iron-gear-wheel"] = 2},
@@ -70,7 +72,7 @@ M.defaults = {
         "carbon-fiber", "physical-projectile-damage-7", "mining-productivity-3"},
       quick = {"advanced-material-processing"},
       extras = {"research-speed-1", "research-speed-2", "construction-robotics", "logistic-robotics", "worker-robots-speed-1", "worker-robots-storage-1", "worker-robots-speed-2", "research-speed-3",
-        "research-speed-4", "mining-productivity-1", "mining-productivity-2", "speed-module", "effect-transmission", "logistics-2", "automation-3", "worker-robots-storage-2", "research-speed-5", "worker-robots-speed-3", "worker-robots-speed-4", "speed-module-2",
+        "research-speed-4", "mining-productivity-1", "mining-productivity-2", "speed-module", "logistics-2", "worker-robots-storage-2", "worker-robots-speed-3", "effect-transmission", "automation-3", "research-speed-5", "worker-robots-speed-4", "speed-module-2",
         -- (what still helps when all of the above waits for purple packs: pockets, arms, the ship's guns, the next planet)
         "toolbelt", "inserter-capacity-bonus-3", "weapon-shooting-speed-3", "military-3", "planet-discovery-fulgora", "productivity-module-2"}},
   },
@@ -180,6 +182,7 @@ M.defaults = {
   -- Habits of the opening, tried on rich-4 with this drawing, one run each. No pause and an early exoskeleton: first landing at tick 1,345,000, and none by 1,650,000 with neither. With `fuel_fast`
   -- besides, the engineer was home at 1,575,000, and not by 1,645,000 without. Fewer modules, no reserve of engines and a smaller hopper on top: 113,000 later. On rich-1 all of it landed at
   -- 1,275,000, the larger drawing with the old habits at 1,458,000.
+  local_concrete = false,                  -- slabs for the first silo on Vulcanus made there, from bricks, ore and acid (vulcanus.lua)
   armory_after = 2700,                     -- electromagnetic packs made before Fulgora lays plates and conductors aside for Aquilo's armory (fulgora.lua)
   fulgora_open_pad = true,                 -- the wide scrap line may land where no ancient attractor stands
   carriers = 250,                          -- logistic robots at home before the engineer leaves with the freighter (0: as many as the strain asks for)

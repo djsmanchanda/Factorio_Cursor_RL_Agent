@@ -1323,7 +1323,7 @@ local function study(st)
     return stats.get_input_count(name) > st.base[name]
   end
   -- Utility packs come slowest of all, and the way to Aquilo takes five thousand of them. Until it is found nothing else gets any, but for what the first ships need.
-  -- (Damage-7, faster robots, health and lasers took seventeen hundred before: half a million ticks of what the factory makes.)
+  -- (Damage-7, health and lasers took thirteen hundred before: a third of a million ticks of what the factory makes.)
   local far = st.cfg.utility_far ~= false and st.hand and f.technologies["planet-discovery-aquilo"]
   if far then
     local bound = false
@@ -1351,7 +1351,9 @@ local function study(st)
       for _, g in pairs(t.research_unit_ingredients or {}) do if X.OUTER[g.name] then uses_outer = true; break end end
       if uses_outer and not goal_road()[t.name] then return true end
     end
-    if not far or t.name == "logistic-system" or t.name == "physical-projectile-damage-6" then return false end
+    -- (faster robots are not among them any more. The packs lay full on their belt from the second planet to the last, two thousand of them, while everything that goes up in a rocket was carried by
+    -- robots half as fast as four hundred of those would have made them)
+    if not far or t.name == "logistic-system" or t.name == "physical-projectile-damage-6" or t.name == "worker-robots-speed-3" or t.name == "worker-robots-speed-4" then return false end
     -- Stop endless mining productivity past level 4 from burning scarce purple packs before Aquilo is discovered.
     if t.name == "mining-productivity-3" and (t.level or 0) >= 5 then return true end
     local takes = false

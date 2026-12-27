@@ -147,6 +147,82 @@ local function tungsten_site(col, lines, tx, ty)
   return best and frame(nil, best.x, best.y, best.rot)
 end
 
+---------------------------------------------------------------- concrete
+-- A thousand slabs for the silo are ten rockets out of sixteen, and the silo at home takes five thousand ticks for each: the first big load stood there for a hundred and seventy thousand. Bricks for all
+-- of them fit into one. The iron ore lies in the hold of every ship, water comes from acid and calcite. Local tiles: acid goes in at the top (0, -1), one plant turns it into steam, the
+-- one below that into water, and `MIX` machines hang from the pipe under them.
+local MIX, SLABS = 4, 1000
+V.MW, V.MH, V.MX, V.MY = 3 * MIX + 2, 13, -2, -1
+function V.mixer(F)
+  local o = {pipes = {}, works = {}}
+  local function put(l, n, x, y, d, w, q, extra) l[#l + 1] = F:ent(n, x, y, d, w, q, extra); return l[#l] end
+  local P, L = o.pipes, o.works
+  put(P, "pipe", 0, -1)
+  o.acid = put(L, "chemical-plant", 0, 0, N, 3, 3, {recipe = "acid-neutralisation"})
+  put(L, "chemical-plant", 0, 3, N, 3, 3, {recipe = "steam-condensation"})
+  put(L, "inserter", -1, 1, W); o.calcite = put(L, "iron-chest", -2, 1)
+  put(L, "medium-electric-pole", -1, 4)
+  for x = 0, 3 * MIX - 2 do put(P, "pipe", x, 6) end
+  o.bins = {}
+  for i = 0, MIX - 1 do
+    put(L, "assembling-machine-2", 3 * i, 7, N, 3, 3, {recipe = "concrete"})
+    put(L, "inserter", 3 * i, 10, SO); o.bins[i + 1] = put(L, "iron-chest", 3 * i, 11)
+    put(L, "inserter", 3 * i + 2, 10, N); put(L, "passive-provider-chest", 3 * i + 2, 11)
+    put(L, "medium-electric-pole", 3 * i + 1, 10)
+  end
+  return o
+end
+-- Beside the works, with a branch from the acid that is there anyway. Without room or a way for the pipe nothing is changed, and the slabs come from home.
+local function concrete(col, lines, cx, cy, first)
+  if not col.cfg.local_concrete then return end
+  local plain, own = {}, {}
+  for _, u in ipairs(col.units) do if u.kind == "acid" then for _, e in ipairs(u.ents) do
+    own[k2(floor(e.x), floor(e.y))] = true
+    if e.n == "pipe" then plain[#plain + 1] = e end
+  end end end
+  if #plain == 0 then return "no plain pipe" end
+  R.norm_ug(col.ug)
+  local outer, why = col.journal, "no room"
+  col.journal = {}
+  local F = D.find_block(col, V.MW, V.MH, V.MX, V.MY, cx, cy, 60, function(G)
+    local x, y = G:at(0, -1)
+    local x0, y0, w, q = G:rect(V.MX, V.MY, V.MW, V.MH)
+    if not clear_of(lines, x0, y0, w, q, 9) then return 1e9 end
+    local d = 1e9
+    for _, e in ipairs(plain) do d = min(d, abs(e.x - x) + abs(e.y - y)) end
+    return 2 * d + 0.3 * (abs(x - cx) + abs(y - cy))
+  end)
+  local o, run = F and V.mixer(F), nil
+  if o then
+    why = "no way for the acid"
+    local ix, iy = F:tile(0, -1)
+    table.remove(o.pipes, 1)
+    local x0, y0, w, q = F:rect(V.MX, V.MY, V.MW, V.MH)
+    for x = x0, x0 + w - 1 do for y = y0, y0 + q - 1 do E.set(col, "occ", k2(x, y), nil) end end
+    E.claim(col, o.pipes); E.claim(col, o.works)
+    local ends = {}
+    for _, e in ipairs(plain) do for t = 1, 4 do
+      local ax, ay = floor(e.x) + R.DX[t], floor(e.y) + R.DY[t]
+      if not col.occ[k2(ax, ay)] and T.clear(ax, ay, 1, 1) and D.alone(col, ax, ay, own) then ends[#ends + 1] = {ax, ay, abs(ax - ix) + abs(ay - iy)} end
+    end end
+    table.sort(ends, function(p, t) if p[3] ~= t[3] then return p[3] < t[3] end return k2(p[1], p[2]) < k2(t[1], t[2]) end)
+    for i = 1, min(9, #ends) do run = run or R.pipe(col, {{ix, iy, h(F, N)}}, ends[i][1], ends[i][2]) end
+  end
+  if not run then E.rollback(col, 0); col.journal = outer; E.log{event = "vulcanus", concrete = why}; return why end
+  E.claim(col, run)
+  col.journal = outer
+  local after = {[first.id] = true}
+  E.emit(col, "mixer-pipe", o.pipes, {nowire = true}); E.emit(col, "mixer-pipe", run, {nowire = true})
+  local u = E.emit(col, "mixer", o.works, {size = 60})
+  for _, q in ipairs(col.units) do if q.kind == "mixer" and not q.poles then q.deps = q.deps or {}; q.deps[first.id] = true end end   -- (the labs learn of both recipes from the first piece of calcite)
+  after = {[u.id] = true}
+  local function feed(e, n, q) E.add(col, {kind = "mixer-feed", ents = {}, extra = {[n] = q}, loads = {{n = n, q = q, at = e.n, x = e.x, y = e.y}}, deps = after}) end
+  for _ = 1, 4 do feed(o.calcite, "calcite", ceil(SLABS / 36) + 2) end   -- ninety of water from each, ten for a slab. (A few at a time: the machines begin with the first of them)
+  for _, e in ipairs(o.bins) do feed(e, "stone-brick", ceil(SLABS / 2 / MIX) + 5); feed(e, "iron-ore", ceil(SLABS / 10 / MIX) + 1) end
+  col.cast = {concrete = {}}
+  E.log{event = "vulcanus", concrete = "here", pipe = #run, at = {F:at(0, 0)}}
+end
+
 ---------------------------------------------------------------- stone back into the lava
 -- The nearest place where a belt can end two tiles from lava: belt, inserter, lava in a row.
 local function dump(col, x, y)
@@ -234,7 +310,7 @@ function V.design(col)
   local function way(n, shut) local w = WAY[n]; for q = 0, 3 do local k = k2(tile(w[1] + q * w[3], w[2] + q * w[4])); if shut then col.occ[k] = col.occ[k] or "way" elseif col.occ[k] == "way" then col.occ[k] = nil end end end
   for n in pairs(WAY) do way(n, true) end
 
-  E.add(col, {kind = "sample", ents = {}, extra = {calcite = 1}})   -- the first piece teaches what calcite is good for
+  local first = E.add(col, {kind = "sample", ents = {}, extra = {calcite = 1}})   -- the first piece teaches what calcite is good for
   -- power first: robots, pumps and drills live on it
   C.fields(col, 1)
   C.robots(col, 30, 10)
@@ -313,6 +389,7 @@ function V.design(col)
   if #o.export > 0 then E.add(col, {kind = "export", ents = o.export, frame = "p0", deps = {[sci_u.id] = true}}) end
   col.carbide_ent = o.carbide
   col.tungsten_drills = mine
+  concrete(col, lines, cx, cy, first)
   C.silo(col)
   C.fields(col, 1)
   return true
@@ -373,7 +450,16 @@ local function exports(col)
   meter(r.carbide_export, r.carbide_store, "tungsten-carbide", 280, 5)
   meter(r.plate_export, r.plate_store, "tungsten-plate", 120, 12)
 end
+-- Slabs that are not there after three quarters of an hour are ordered from home after all.
+local function slabs(col)
+  if col.cast and col.cast.concrete and col.landed and game.tick - col.landed > V.PATIENT and not (col.silo and col.silo.valid) and (col.stock_seen.concrete or 0) < SLABS then
+    col.cast = nil
+    E.log{event = "vulcanus", concrete = "from home", have = col.stock_seen.concrete or 0}
+  end
+end
+V.PATIENT = 230000
 function V.tend(col)
+  slabs(col)
   modules(col)
   exports(col)
 end
