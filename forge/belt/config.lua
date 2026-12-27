@@ -40,10 +40,12 @@ M.defaults = {
     -- what the labs study first, with all it takes: whatever can start comes in this order. Lab speed fills the wait for the first blue pack
     path = {"automation-2", "fast-inserter", "oil-processing", "electric-energy-distribution-1", "plastics", "sulfur-processing", "chemical-science-pack",
       -- (electric furnaces before robots: two hundred fires take more of the engineer's time than the first twenty robots give back)
-      "advanced-material-processing-2", "construction-robotics", "speed-module",
+      "advanced-material-processing-2", "construction-robotics",
+      -- (walking is three quarters of the engineer's day, and the exoskeleton makes it a third faster. Behind the silo it came four hundred thousand ticks later)
+      "battery-equipment", "exoskeleton-equipment",
       "research-speed-1", "research-speed-2", "rocket-silo",
-      -- (ten red packs, and the freighter does not leave without turrets. Exoskeleton rides right behind the silo in the post-silo research gap)
-      "gun-turret", "battery-equipment", "exoskeleton-equipment", "inserter-capacity-bonus-2", "solar-energy", "worker-robots-speed-1", "worker-robots-speed-2",
+      -- (ten red packs, and the freighter does not leave without turrets. Behind the white and military packs they came up to a hundred and seventy thousand ticks after its hub)
+      "gun-turret", "inserter-capacity-bonus-2", "solar-energy", "speed-module", "worker-robots-speed-1", "worker-robots-speed-2",
       -- (the freighter takes accumulators: red and green packs only, and they are there before its parts are ordered)
       "electric-energy-accumulators",
       -- (the slowest pack first: what waits for it gets all of it, and the time in between is for the white ones)
@@ -82,7 +84,7 @@ M.defaults = {
   -- up. Machines wait for deliveries most of the time, so power is planned for a smaller share of what they could draw.
   slow = {rate = 0.65, open_mall = 8, parts_rate = {belt = 1.5, inserter = 0.75}, boot = {1, 1, 1}, duty = 0.35, power_margin = 2.0},
   ahead = 1,                               -- steps of the order robots may build beyond the first piece that waits for the labs
-  lab_speed = 0.7,                         -- lab rows sized for early research speed (36 labs = 2x18) so rocket-silo study is not lab-limited
+  lab_speed = 1.4,                         -- lab rows are drawn for at least this bonus: it comes with the first extras
   rate = 0.7,                              -- packs of each colour per second the factory is drawn for
   shares = {1, 0.75, 0.55, 0.4, 0.25},     -- ground that does not carry the full factory gets this share of it, the largest that fits
   wide = 576,                              -- half size of the square searched for ore when the usual 384 tiles do not hold enough
@@ -174,21 +176,23 @@ M.defaults = {
   campus = false, campus_from = "mp4", campus_target = 0.25,
   campus_rate = {["military-science-pack"] = 0.25, ["utility-science-pack"] = 0.25},
   campus_mall = {["processing-unit"] = 0.15, ["low-density-structure"] = 0.1, ["electric-engine-unit"] = 0.15, ["steel-plate"] = 2.5, ["rocket-fuel"] = 0.05},
-  -- Four habits of the opening that came after the fastest run so far (80eab1f7, Vulcanus at tick 1,269,000 on rich-4). With the same drawing the later code laid 9 of 33 steel belts
-  -- by tick 800,000 where that one had laid them all: its red circuits went into 55 speed modules, its roboports were 12 for 22, and the engineer walked without an exoskeleton.
+  -- Habits of the opening, tried on rich-4 with this drawing, one run each. No pause and an early exoskeleton: first landing at tick 1,345,000, and none by 1,650,000 with neither. With `fuel_fast`
+  -- besides, the engineer was home at 1,575,000, and not by 1,645,000 without. Fewer modules, no reserve of engines and a smaller hopper on top: 113,000 later. On rich-1 all of it landed at
+  -- 1,275,000, the larger drawing with the old habits at 1,458,000.
   tile_hold = true,                        -- no platform tiles beyond what is drawn while structures are short (ahead.lua)
   silo_share = 0.8,                        -- of what the silo eats at full speed: the mines and furnaces that are built before it, the rest after the first platform
   utility_late = false,                    -- the row for utility packs only once the first colony has its silo
-  study_pause = true,                      -- no studies beyond the silo until the first platform is ordered
+  study_pause = false,                     -- no studies beyond the silo until the first platform is ordered
   early_modules = true,                    -- speed modules in the first science rows and the workshop while the factory is still being built
   engine_reserve = true,                   -- electric engines for the silo before robots
   hopper_keep = 200,                       -- of each rocket part in the chest beside the silo
   parts_first = false,                     -- the rows for structures and rocket fuel before military science
   silo_prod = false,                       -- productivity modules in the silos at home, not speed
-  fuel_fast = false,                       -- speed modules in the machines behind the first rockets: solid fuel, rocket fuel, structures
+  fuel_fast = true,                        -- speed modules in the machines behind the first rockets: solid fuel, rocket fuel, structures
   lds_bank = false,                        -- the second bench for structures as soon as the silo is known, not after the first white packs
   space = false, silo_rate = 0.3,         -- rocket silo, platform and space science; rocket parts a second the silo is fed for
-  campus_lanes = 24, campus_spine = 175,
+  -- (24 and 175 draw a second bus half as large again. With the same settings the first landing on rich-4 came 135,000 ticks later: nothing of it works before it stands)
+  campus_lanes = 19, campus_spine = 150,
   -- steam modules on surplus solid fuel, so that no refinery ever stops on a full belt. All steam shares the load evenly: with half of
   -- these, a quiet factory burned too little, lubricant ran out and utility science with it
   burn_modules = 8,
