@@ -548,3 +548,8 @@ All 204 fast tests passed. Use fresh freezes to measure the effect on research a
 In rec28-w1cfg-r4 the hauler departed for Vulcanus at 1,777,440 and opened a 22-rocket Fulgora kit in flight at 1,782,060.
 Kit planning now checks home orbit and outbound orders. Hull upgrades can load alongside the kit while boarding waits.
 All 204 fast tests passed. Measure arrival times in new frozen games. Existing games are unchanged.
+
+## 2026-12-28 04:02 IST — Forge Polar turret accounting
+Both rec28-w1cfg-r4 and rec28-slots-r4 collected 81 fiber and built the Polar hull, then waited for 79 more while it stood ready.
+The hauler now credits installed rocket turrets on a promotable hull toward the refit supply check. Landing supplies and liner targets remain unchanged.
+The regression failed before the fix. All 204 fast tests passed afterward. Verify promotion and landing on a fresh freeze.

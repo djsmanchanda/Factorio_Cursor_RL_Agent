@@ -66,9 +66,20 @@ local function home(st,n)
   end
   return stock
 end
+-- The parallel yard spends the same fiber before discovery. Only credit a
+-- hull PolarYard.promote can use instead of refitting the hauler.
+local function installed(st)
+  local y = st.polar_yard
+  if not (y and y.p and y.p.valid and y.p.hub and (y.step == "arm" or y.step == "ready")) then return 0 end
+  local count = 0
+  for _, e in ipairs(y.ents) do
+    if e.n == turret and e.e and e.e.valid then count = count + 1 end
+  end
+  return count
+end
 local function required(st,n,amount,holds)
   if n ~= fiber then return amount end
-  return math.max(0,amount - 20 * (home(st,turret) + holds(st,turret)) - home(st,fiber))
+  return math.max(0,amount - 20 * (home(st,turret) + holds(st,turret) + installed(st)) - home(st,fiber))
 end
 
 -- Run this check before any platform deconstruction or manual freight order.
