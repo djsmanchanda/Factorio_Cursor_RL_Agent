@@ -871,9 +871,10 @@ local function minds_itself(st)
   for _, p in pairs(st.pairs) do if p.req and p.req.valid and p.req.name ~= "requester-chest" then return false end end
   return true
 end
--- What of the hold is for the colony. (Its pad takes all the cells it asks for, and the ship's own dozen would go with them: it would fly home on a cold reactor.)
-local function cargo(st, n)
-  return max(0, holds(st, n) - (st.ship.polar and n == "uranium-fuel-cell" and not (st.cfg and st.cfg.polar_solar) and Polar.stores[n] or 0))
+-- What of the hold is for the colony. (Its pad takes all the cells it asks for, and the ship's own dozen would go with them: it would fly home on a cold reactor. Twenty are
+-- ordered for it, as it burns some while the kit comes up: two rockets went up for the last few.)
+local function cargo(st, n, own)
+  return max(0, holds(st, n) - (st.ship.polar and n == "uranium-fuel-cell" and not (st.cfg and st.cfg.polar_solar) and (own or 12) or 0))
 end
 -- Use the same stock and lending rules as the director when deciding
 -- which loads can actually be collected. Never spend the liner's home order.
@@ -948,7 +949,7 @@ function step.find(st, t)
   t.kit, t.part, t.core, t.extra = kit, part, core, extra
   -- spare parts for the freighter come on top
   local all, way = {}, on_way(st)
-  for n, q in pairs(t.kit) do local d = q - cargo(st, n) - (way[n] or 0); if d > 0 then all[n] = d end end
+  for n, q in pairs(t.kit) do local d = q - cargo(st, n, Polar.stores[n]) - (way[n] or 0); if d > 0 then all[n] = d end end
   for n, q in pairs(spare(st)) do all[n] = (all[n] or 0) + max(0, q - holds(st, n)) end
   -- (and plates for the magazines of both ways, or everything waits in orbit for those)
   if not s.polar then all["iron-plate"] = (all["iron-plate"] or 0) + max(1000, ceil(4 * (X.OUT + 150 - holds(st, Ship.AMMO)) - holds(st, "iron-plate") - (way["iron-plate"] or 0))) end
