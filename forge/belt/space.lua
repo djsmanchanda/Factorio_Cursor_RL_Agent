@@ -511,7 +511,9 @@ function S.tick(st, promote)
   for _, l in ipairs{st.orbits or {}, {o}} do for _, q in ipairs(l) do if q.size and q.p and q.p.valid and q.p.hub then S.steer(q.p, q.ents, S.SIZES[q.size].line) end end end
   -- A rocket takes nine thousand ticks to put together, longer than its parts take to make: four speed modules nearly halve that.
   -- Give speed modules to every standing Nauvis silo (including parallel extra silos).
-  if not K.locked("speed-module") then
+  -- (`silo_prod`: four for productivity instead. Where structures and fuel are what a rocket waits for, each of them does for one rocket in seven more)
+  local mod = st.cfg.silo_prod and "productivity-module" or "speed-module"
+  if not K.locked(mod) then
     st.silo_fast_ids = st.silo_fast_ids or {}
     local silos = st.silos or (st.silo and {st.silo} or {})
     local todo = {}
@@ -523,7 +525,7 @@ function S.tick(st, promote)
         todo[#todo + 1] = {n = "rocket-silo", x = sl.position.x, y = sl.position.y, e = sl}
       end
     end
-    if #todo > 0 then E.modules(st, "silo-speed", todo, "speed-module") end
+    if #todo > 0 then E.modules(st, "silo-speed", todo, mod) end
   end
   -- Once the first white science has landed, build the additional parallel silos drawn beside silo #1.
   if st.miles and st.miles.space and not st.silos_more and st.D2 and st.D2.silo and st.D2.silo.extra_silos then

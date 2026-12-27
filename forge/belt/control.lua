@@ -835,9 +835,13 @@ local function open_campus(st)
     for _, l in ipairs(first.labs) do E.emit(st, "lab-chain", B.lab_chain(l.F, l.cells), {nowire = true, size = 40}) end
     -- (The guns of the freighter take seven hundred military packs. Until white science comes the labs have nothing on the way to space to study: with the packs there by then the
     -- weapon upgrades fall into that gap. Built after the silo they came a hundred to three hundred thousand ticks later, and the finished freighter waited for them)
-    for _, x in ipairs(d.exports) do if x.item == "military-science-pack" then export(x) end end
+    -- (`parts_first`: what every rocket is made of before all that. The rows for it stood 450,000 ticks after the silo: twenty-eight rockets for the freighter and its first kit took fourteen
+    -- thousand ticks each with no structures and no fuel in the chests, while the weapon studies were through 250,000 ticks before the ship left)
+    local function military() for _, x in ipairs(d.exports) do if x.item == "military-science-pack" then export(x) end end end
+    if not st.cfg.parts_first then military() end
     if d.silo then S.open(st, own, nil, step, shop); Workshop.hopper(st, d.silo); power_up(st) end
     step(); for _, item in ipairs{"rocket-fuel", "low-density-structure", not shop and "flying-robot-frame" or nil} do tap(item) end; power_up(st)
+    if st.cfg.parts_first then military() end
     step(); if d.silo then S.open(st, own, 0.6); power_up(st) end
     step(); for _, item in ipairs(items) do tap(item) end; if d.silo and shop then S.chests(st, own) end; power_up(st)
   else

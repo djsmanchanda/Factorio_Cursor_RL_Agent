@@ -174,6 +174,9 @@ M.defaults = {
   campus = false, campus_from = "mp4", campus_target = 0.25,
   campus_rate = {["military-science-pack"] = 0.25, ["utility-science-pack"] = 0.25},
   campus_mall = {["processing-unit"] = 0.15, ["low-density-structure"] = 0.1, ["electric-engine-unit"] = 0.15, ["steel-plate"] = 2.5, ["rocket-fuel"] = 0.05},
+  parts_first = false,                     -- the rows for structures and rocket fuel before military science
+  silo_prod = false,                       -- productivity modules in the silos at home, not speed
+  lds_bank = false,                        -- the second bench for structures as soon as the silo is known, not after the first white packs
   space = false, silo_rate = 0.3,         -- rocket silo, platform and space science; rocket parts a second the silo is fed for
   campus_lanes = 24, campus_spine = 175,
   -- steam modules on surplus solid fuel, so that no refinery ever stops on a full belt. All steam shares the load evenly: with half of

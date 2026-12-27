@@ -363,7 +363,7 @@ local function shop_engine_mods(st)
   end
 end
 local function silo_mods(st)
-  if not st.hand or not st.crew_up or not (st.silo and st.silo.valid) or K.locked("speed-module") then return end
+  if not st.hand or not st.crew_up or not (st.silo and st.silo.valid) or K.locked("speed-module") or st.cfg.silo_prod then return end
   local tier = not K.locked("speed-module-2") and settled(st) and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= 40 and 2 or 1
   if (st.silo_mod_tier or 0) >= tier then return end
   local item, s, list = MODULE[tier], E.surface(), {}

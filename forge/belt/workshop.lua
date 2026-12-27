@@ -220,14 +220,15 @@ end
 local function frames(st, promote)
   -- Keep pre-space LDS banking modest (250) so plastic, steel & copper never starve blue science or the first starter pack/white platform;
   -- expand to 2x1500 LDS + 2x tiles once space science is flowing to accelerate the freighter and planet kits.
-  local banked = st.miles and st.miles.space
+  -- (`lds_bank`: from the day the silo is known. What the silo's own construction takes, chips and engines, leaves copper and plastic in the chests)
+  local banked = st.miles and st.miles.space or st.cfg.lds_bank and not K.locked("rocket-silo")
   open(st, promote, "frames", "low-density-structure", M.FW, M.FH, M.frames, 0.11, 250)
   if banked then
     for _, b in ipairs(st.benches or {}) do if b.give and b.give["low-density-structure"] and (b.cap or 0) < 1500 then b.cap = 1500 end end
     open(st, promote, "frames2", "low-density-structure", M.FW, M.FH, M.frames, 0.11, 1500)
   end
   open(st, promote, "tiles", "space-platform-foundation", M.TW, M.TH, M.tiles, 0.15, 300)
-  if banked then open(st, promote, "tiles2", "space-platform-foundation", M.TW, M.TH, M.tiles, 0.15, 300) end
+  if st.miles and st.miles.space then open(st, promote, "tiles2", "space-platform-foundation", M.TW, M.TH, M.tiles, 0.15, 300) end
 end
 -- A chest beside the silo, filled by hand and later by robots with what lies in other chests. (Every tap takes half of what comes by until its own chest is full: rockets took twenty-nine thousand
 -- ticks each instead of nine, with three hundred and fifty blue chips and a hundred structures in those chests.) The robots' own two chests stand left and right of it.
