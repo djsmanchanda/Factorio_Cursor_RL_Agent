@@ -496,3 +496,10 @@ All 145 fast tests passed. Use a new belt mod freeze for continued saves and new
 2026-12-27 05:37 IST — Forge compares furnace exits and moves the tap with the output on eligible lines. Offline plain-3820122461 steel replay saved 77 belts, preserved all destinations and passed check_plan. Fast 150/150. Fresh plans only, exit27-draw1 queued.
 
 2026-12-27 06:00 IST — Forge ranks connected starter reserves and drill capacity for iron, copper, coal and stone. Checked drawings now charge for missing drills, including dropped lines. Fast 151/151. The live plain-3820122461 drawing fits 22 of 46 drills on its first two copper lines. New seed searches only, existing frozen runs unchanged.
+
+## 2026-12-27 06:10 IST — Forge no longer cuts down its own farm on Gleba
+Sent for two hundred fruit, the engineer took the nearest trees: the saplings its own towers had just planted. It now leaves every tree that is still growing. Isolated colonies to 1.5M ticks, agricultural
+packs before and after: playground 1,537 and 5,212, plain-1716983420 2,614 and 6,234, rich-3051748211 145 and 3,420, rich-1 5,251 and rich-4 8,196 unchanged. Campaigns from saves at 1.5M on 7cac45f1, read while
+still running to 4.6M: rich-3051748211 6,136 against 36 at 3.54M, and it goes on to Fulgora; playground 3,340 against 2,827 at 3.35M; rich-1 the same game as before at 3.86M. One run each.
+Open: rich-3051748211's farm of 6 and 11 plots loses its last egg near 1.0M in the isolated colony. A start with too few eggs can still wait for ever: the first version of this fix met that on playground and made
+no pack by 5.4M. No game from tick zero. Lifecycle: mod update, standing colonies gain at once.

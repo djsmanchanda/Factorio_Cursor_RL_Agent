@@ -74,4 +74,8 @@ local out = {get_item_count = function() return tray end, remove = function(q) t
 local cell = {get_inventory = function() return inv(fed) end, insert = function(q) fed = fed + q.count; return q.count end}
 H.brood(cell, out, "pentapod-egg"); assert(tray == 0 and fed == 1)
 tray = 2; H.brood(cell, out, "pentapod-egg"); assert(tray == 2 and fed == 1)
+-- Fruit comes from grown trees, the farm's or not. Whatever is still growing stays.
+game.tick = 5000
+assert(H.unripe({type = "plant", tick_grown = 5001}) and not H.unripe({type = "plant", tick_grown = 5000}), "ripe on the tick it has grown")
+assert(not H.unripe({type = "tree"}) and not H.unripe({type = "simple-entity"}), "only plants grow")
 print("ok")

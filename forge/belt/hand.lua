@@ -1181,6 +1181,9 @@ function H.nest(st, h)
     spare_it(h, p.x, p.y)
   end
 end
+-- A tree that has not grown up gives nothing. (The nearest fruit was always the colony's own farm: sent for two hundred of them because that gave too little, the engineer felled every
+-- sapling as it came up, thirty-seven in one go. Three colonies of five starved that way, and nothing grew there again. Grown trees there are fair game: the first fruit comes from them.)
+function H.unripe(x) return x.type == "plant" and x.tick_grown > game.tick end
 local function dig_site(st, h, n)
   local s, c = E.surface(), h.c
   if st.outpost and (WILD[n] or n == "spoilage" or n == "pentapod-egg") then
@@ -1195,7 +1198,7 @@ local function dig_site(st, h, n)
       f.position, f.radius = c.position, r
       for _, x in pairs(s.find_entities_filtered(f)) do
         local d = away(c, x.position.x, x.position.y)
-        if (not bd or d < bd) and not tough(h, x) then near, bd = x, d end
+        if (not bd or d < bd) and not tough(h, x) and not H.unripe(x) then near, bd = x, d end
       end
     end end end
     -- no nest left in the known land: a look further out, and those that were too much once get another try
