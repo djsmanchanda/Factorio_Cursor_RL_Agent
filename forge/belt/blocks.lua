@@ -307,16 +307,33 @@ function B.fuel(F)
 end
 
 ---------------------------------------------------------------- rocket silo
--- Processing units on q0 (long-handed), low-density structures on q1, rocket fuel on q13; the silo fills q3..11.
+-- Processing units on q0 (long-handed), low-density structures on q1, rocket fuel on q13; each silo fills q3..11.
+-- Multiple silos share the three horizontal feed belts with a 1-tile gap between 9x9 hulls (stride 10).
 B.SILO_W, B.SILO_H = 14, 14
-function B.silo(F)
-  local belts, e = {}, {}
-  for p = 0, 7 do belts[#belts + 1] = F:ent("transport-belt", p, 0, E); belts[#belts + 1] = F:ent("transport-belt", p, 13, E) end
-  for p = 0, 9 do belts[#belts + 1] = F:ent("transport-belt", p, 1, E) end
+function B.silo_w(n) return B.SILO_W + 10 * ((n or 1) - 1) end
+function B.silo(F, count)
+  count = count or 1
+  local belts, e, more = {}, {}, {}
+  local span = 10 * (count - 1)
+  for p = 0, 7 + span do belts[#belts + 1] = F:ent("transport-belt", p, 0, E); belts[#belts + 1] = F:ent("transport-belt", p, 13, E) end
+  for p = 0, 9 + span do belts[#belts + 1] = F:ent("transport-belt", p, 1, E) end
   e[1] = F:ent("rocket-silo", 4, 3, N, 9, 9, {recipe = "rocket-part", silo = true})
   e[2] = F:ent("long-handed-inserter", 6, 2, N); e[3] = F:ent("inserter", 8, 2, N); e[4] = F:ent("inserter", 6, 12, S)
   e[5] = F:ent("medium-electric-pole", 7, 2); e[6] = F:ent("medium-electric-pole", 7, 12); e[7] = F:ent("medium-electric-pole", 3, 6)
-  return belts, e
+  for i = 2, count do
+    local dx = 10 * (i - 1)
+    more[#more + 1] = {
+      F:ent("rocket-silo", 4 + dx, 3, N, 9, 9, {recipe = "rocket-part", silo_extra = true}),
+      F:ent("long-handed-inserter", 6 + dx, 2, N),
+      F:ent("inserter", 8 + dx, 2, N),
+      F:ent("inserter", 6 + dx, 12, S),
+      F:ent("medium-electric-pole", 2 + dx, 2),
+      F:ent("medium-electric-pole", 7 + dx, 2),
+      F:ent("medium-electric-pole", 2 + dx, 12),
+      F:ent("medium-electric-pole", 7 + dx, 12),
+    }
+  end
+  return belts, e, #more > 0 and more or nil
 end
 -- Two chests on its free side and an arm each, for mixed loads; the pole between them reaches both. (An arm with filters and nothing on them takes nothing.)
 function B.silo_docks(F)

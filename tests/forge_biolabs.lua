@@ -149,3 +149,20 @@ for rotation = 0, 3 do for _, mirror in ipairs{false, true} do
   for _, e in ipairs(u.ents) do print(e.n, e.x, e.y, e.d) end
   print("end")
 end end
+
+-- Regression: biolabs_early allows bioflux pickup and captivity before Aquilo discovery.
+do
+  local early_st = {
+    cfg = {biolabs = true, biolabs_early = true, industrial_exports = true},
+    outer_in = {[AG] = 10}, wip = {}, made = {}, ship = {polar = nil}, t0 = 0,
+    pad = st.pad, export_pad = st.pad, bio_pad = st.pad, bio_staged = true,
+    trips = {trip},
+  }
+  tech["planet-discovery-aquilo"] = {researched = false}
+  tech[CAP] = {researched = false}
+  local pick = B.pick(early_st, trip, function() return 0 end, 0)
+  assert(pick and pick.name == "bioflux" and pick.amount == 80, "biolabs_early must pick up bioflux before polar refit")
+  local n = {}
+  B.plan(early_st, n, {bioflux = 80}, false)
+  assert(early_st.biolabs.goal == CAP and B.allowed(early_st, CAP), "biolabs_early must unlock captivity before Aquilo discovery")
+end

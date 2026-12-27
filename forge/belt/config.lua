@@ -59,7 +59,7 @@ M.defaults = {
     -- a new game plays on by itself: second bus as soon as the first one stands, robots, rocket and white science
     -- (belts lie about by the thousand before science asks for its next supply line: five hundred of them are no reason to do without it. Of the five steel lines
     -- that purple science would like only two are drawn: it comes last, and the others would take the ground and the ore of the second bus)
-    set = {rate = 0.65, joint = true, longest_run = 600, steel_lines = 2, parts = {belt = 3, kit = 1}, parts_rate = {belt = 1.8}, feed = true, duty = 0.5, power_margin = 1.6, depots = false, campus = true, campus_from = "research", space = true, silo_rate = 0.5, fulgora_scale = true,
+    set = {rate = 0.65, joint = true, longest_run = 600, steel_lines = 2, parts = {belt = 3, kit = 1}, parts_rate = {belt = 1.8}, feed = true, duty = 0.5, power_margin = 1.6, depots = false, campus = true, campus_from = "research", space = true, silo_rate = 0.5, silos = 2, fulgora_scale = true, export_kit = true,
       campus_rate = {["military-science-pack"] = 0.5, ["utility-science-pack"] = 0.45}, bots = {strain = 0.45, step = 25, most = 600},
       climb = {per = 1 / 60, most = 3}, solar = {away = 200, share = 0.5, most = 60},
       planets = {"vulcanus", "gleba"}, platforms = 4,

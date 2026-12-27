@@ -74,7 +74,7 @@ end
 -- shipment due. This is never a reason to send a ship or delay the refit.
 function B.pick(st, t, holds, science)
   if not st.cfg.biolabs or not st.cfg.industrial_exports or t.world ~= "gleba" or not t.first
-    or not st.ship.polar or st.ship.pick or science >= 200 or not live(st.bio_pad) or st.bio_pad ~= st.pad
+    or (not st.cfg.biolabs_early and not st.ship.polar) or st.ship.pick or science >= 200 or not live(st.bio_pad) or st.bio_pad ~= st.pad
     or not st.bio_staged or st.bio_received or game.tick < (t.export_retry or 0) then return end
   local silo = t.col.silo
   if not live(silo) or silo.rocket_silo_status ~= defines.rocket_silo_status.rocket_ready then return end
@@ -110,14 +110,21 @@ local function site(st)
 end
 
 local function progress(st, b, needs, left, pressed)
-  if st.bio_build then
-    local m, a = st.bio_build[1].e, st.bio_build[2].e
+  local target = math.max(1, st.cfg.biolabs_count or (st.cfg.biolabs_early and 4 or 1))
+  if not st.bio_build then st.bio_builds = {} end
+  st.bio_builds = st.bio_builds or {st.bio_build}
+  local built = #st.bio_builds
+  if built > 0 then
+    local last = st.bio_builds[built]
+    local m, a = last[1].e, last[2].e
     if not live(m) or not live(a) then return "construction" end
     if a.drop_target ~= m or not live(a.pickup_target) or a.pickup_target.name ~= "lab" then return "check inserter" end
-    if m.status == defines.entity_status.working then b.worked = b.worked or game.tick - st.t0; return "working" end
-    return m.energy > 0 and "installed" or "unpowered"
+    if built >= target then
+      if m.status == defines.entity_status.working then b.worked = b.worked or game.tick - st.t0; return "working" end
+      return m.energy > 0 and "installed" or "unpowered"
+    end
   end
-  if not known("planet-discovery-aquilo") then return "Aquilo discovery" end
+  if not st.cfg.biolabs_early and not known("planet-discovery-aquilo") then return "Aquilo discovery" end
   if not (st.outer_in and st.outer_in[AG]) then return "agricultural packs in home labs" end
   local function count(n) return left[n] or 0 end
   b.bioflux, b.rockets, b.eggs, b.uranium, b.cells = count(FLUX), count(ROCKET), count(EGG), count("uranium-235"), count(FUEL)
@@ -131,6 +138,7 @@ local function progress(st, b, needs, left, pressed)
     E.MW[LAB] = 0.3
     E.emit(st, LAB, parts, {nowire = true})
     st.bio_build = parts
+    st.bio_builds[#st.bio_builds + 1] = parts
     return "construction"
   end
   if (st.wip[LAB] or 0) > 0 then return "making biolab" end

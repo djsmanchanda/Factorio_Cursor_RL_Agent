@@ -801,11 +801,17 @@ local function place_acid(st, b, row)
   return p
 end
 local function place_silo(st, b, row)
-  local p = place_shape(st, b, row, B.SILO_W, B.SILO_H, false, function(line)
-    return {{slot = "A", lane = row.inp.A, line = line(0)}, {slot = "B", lane = row.inp.B, line = line(1)}, {slot = "D", lane = row.inp.D, line = line(13)}}
-  end)
-  if p then p.belts, p.ents = B.silo(p.F); p.key = b.pre .. "silo" end
-  return p
+  local want = math.max(1, math.min(4, st.cfg.silos or 1))
+  for n = want, 1, -1 do
+    local p = place_shape(st, b, row, B.silo_w(n), B.SILO_H, false, function(line)
+      return {{slot = "A", lane = row.inp.A, line = line(0)}, {slot = "B", lane = row.inp.B, line = line(1)}, {slot = "D", lane = row.inp.D, line = line(13)}}
+    end)
+    if p then
+      p.belts, p.ents, p.extra_silos = B.silo(p.F, n)
+      p.key, p.silo_n = b.pre .. "silo", n
+      return p
+    end
+  end
 end
 local function place_fuel(st, b, row)
   local p = place_shape(st, b, row, B.FUEL_W, B.FUEL_H, true, function(line, turn)

@@ -4,6 +4,6 @@ import pytest
 from tests.support.forge_ops import run_lua
 
 
-@pytest.mark.parametrize("script", ["forge_handoff.lua", "forge_pace.lua"])
+@pytest.mark.parametrize("script", ["forge_handoff.lua", "forge_pace.lua", "forge_multisilo.lua"])
 def test_rule(script):
     run_lua(script, required=True)

@@ -1039,7 +1039,8 @@ local function finish(st, u)
     if e.tap then st.tap_chest[e.tap] = e.e end
     if e.pad then st.pad = e.e end
     if e.hangar then st.hangar = e.e end
-    if e.silo then st.silo = e.e; e.e.use_transitional_requests = true end
+    if e.silo then st.silo = e.e; e.e.use_transitional_requests = true; st.silos = st.silos or {}; st.silos[#st.silos + 1] = e.e end
+    if e.silo_extra then e.e.use_transitional_requests = true; st.silos = st.silos or {}; st.silos[#st.silos + 1] = e.e end
     if e.part then st.part_chest[#st.part_chest + 1] = {e.part, e.e, e.x, e.y} end
     if e.stock then st.stocked = st.stocked or {}; st.stocked[#st.stocked + 1] = e end
     if e.gate then st.ring.gates[#st.ring.gates + 1] = e elseif e.take then st.ring.arms[#st.ring.arms + 1] = e end
