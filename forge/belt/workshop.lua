@@ -321,6 +321,20 @@ function M.tend(st, net, requests, standing)
   for _, b in ipairs(st.benches) do if b.cap then for _, f in ipairs(b.fill) do if f.due and f.item:find("%-plate$") then st.pending[f.item] = (st.pending[f.item] or 0) + f.due end end end end
 end
 
+-- For the log: what each machine of the workshop is doing, and what lies in the pipes of its refinery. (One stood dry for a whole game, and nothing said so.)
+function M.report(st)
+  if not (st.shop and st.shop.x) then return end
+  local names, o = {}, {}
+  for k, v in pairs(defines.entity_status) do names[v] = k end
+  for _, u in ipairs(st.units) do if u.kind == "shop" then for _, e in pairs(u.ents) do if e.recipe then
+    local x = e.e and e.e.valid and e.e
+    local k = e.recipe .. "@" .. floor(e.x) .. "," .. floor(e.y)
+    o[k] = x and (names[x.status] or "?") or "not built"
+    if x and e.n == "oil-refinery" then for n, q in pairs(x.get_fluid_contents()) do o[k] = o[k] .. " " .. n .. " " .. floor(q) end end
+  end end end end
+  return o
+end
+
 -- Blue science flows and the oil field is tapped: a place near the mall, crude from the pipes that lie there, water from the shore.
 function M.open(st, promote)
   -- the later pieces as soon as what they make is known
