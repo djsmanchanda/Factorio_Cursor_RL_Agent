@@ -2260,7 +2260,9 @@ function X.tick(st)
     end
   end
   if pending(st) == 0 and Edge.tick(st, X) then return end
-  if pending(st) == 0 then preload(st, nil, false) end
+  -- (what lies ready first, and while one waits for a part two more of what lies ready. One load of sixty-three small things kept a finished rocket empty for forty-five thousand ticks, with the steel,
+  -- the chips, the engines and the bricks of the same kit beside it: eighteen rockets of it went up only after the planet was found.)
+  if preload(st, nil, true) == 0 and pending(st) == 0 then preload(st, nil, false) end
   line(st)
 end
 -- A pod that came down without a pad leaves its load in a box.
