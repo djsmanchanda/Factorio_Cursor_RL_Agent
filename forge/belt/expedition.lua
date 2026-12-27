@@ -1692,6 +1692,53 @@ function X.silo_open(t)
   return o
 end
 local function col_ready(t) return t.col.silo and t.col.silo.valid end
+-- A pickup or a stranded engineer takes priority. Give the labs at most two
+-- consecutive urgent trips, then leave a turn for normal freight and exports.
+local function priority_route(st, due)
+  local s = st.ship
+  s.urgent_pack = nil
+  if s.pick then s.route = s.pick; return end
+  if st.cfg.crew_first ~= false then
+    for i, q in ipairs(st.trips) do
+      local h = q.step == "run" and q.col and q.col.hand
+      if h and not h.away and h.c.valid and not q.col.idle and next(q.col.want or {}) and due(q) then
+        s.route = i
+        return
+      end
+    end
+  end
+  if (s.urged or 0) < 2 then
+    for i, q in ipairs(st.trips) do
+      local pack = q.step == "run" and q.col and C.PLANET[q.world].PACK
+      if pack and (q.col.stock_seen[pack] or 0) >= SMALL and X.starved(st, pack) and due(q) then
+        s.route, s.urged, s.urgent_pack = i, (s.urged or 0) + 1, pack
+        E.log{event = "ship", step = "urged", to = q.world, packs = q.col.stock_seen[pack]}
+        return
+      end
+    end
+  end
+  s.urged = nil
+  if Exports.enabled(st) and not s.polar then
+    for i, q in ipairs(st.trips) do
+      if q.step == "run" and not Liner.serves(st, q) and Exports.pick(st, q, holds, game.tick) then
+        s.route = i
+        return
+      end
+    end
+  end
+end
+-- A flight sent for a missing pack should bring it home. Check again on arrival:
+-- the liner may have supplied the labs, or the colony may need its rocket for the engineer.
+local function return_load(st, t, pack, n)
+  local s, h = st.ship, t.col.hand
+  if s.pick == s.route then return 0 end
+  local crew = h and not h.away and st.cfg.export_first ~= true and not Handoff.spare(t.col, C.PLANET[t.world])
+  local starving = X.starved(st, pack)
+  local science = not crew and n >= (starving and SMALL or 200)
+  if science and starving and s.urgent_pack == pack then return n + holds(st, pack) end
+  local export = Exports.pick(st, t, holds, game.tick) or Biolabs.pick(st, t, holds, n)
+  return not export and science and n + holds(st, pack) or 0, export
+end
 local function line(st)
   local s = st.ship
   local at = where(st)
@@ -1713,29 +1760,7 @@ local function line(st)
       -- (a colony with a freighter of its own needs the hauler only to fetch the engineer)
       local function due(q) return q.step == "run" and game.tick >= (q.retry or 0) and not Liner.serves(st, q) and worth(st, q) end
       for i, q in ipairs(st.trips) do if i ~= s.last and due(q) then s.route = i end end
-      -- The pack that keeps the labs waiting goes before what is only plenty. (Not three times running: the other colonies live on these flights too.)
-      if (s.urged or 0) < 2 then for i, q in ipairs(st.trips) do
-        if q.step == "run" and q.col and C.PLANET[q.world].PACK and X.starved(st, C.PLANET[q.world].PACK) and due(q) then
-          s.route, s.urged = i, (s.urged or 0) + 1
-          E.log{event = "ship", step = "urged", to = q.world, packs = q.col.stock_seen[C.PLANET[q.world].PACK]}
-          break
-        end
-      end else s.urged = nil end
-      -- First of all the colony where the engineer has work left and lacks something for it: all that comes after waits for him. (Three plates short on Gleba, he watched the
-      -- hauler go to Vulcanus and back twice.)
-      if st.cfg.crew_first ~= false then for i, q in ipairs(st.trips) do
-        local h = q.step == "run" and q.col and q.col.hand
-        if h and not h.away and h.c.valid and not q.col.idle and next(q.col.want or {}) and due(q) then s.route = i end
-      end end
-      if Exports.enabled(st) and not s.polar then
-        for i, q in ipairs(st.trips) do
-          if q.step == "run" and not Liner.serves(st, q) and Exports.pick(st, q, holds, game.tick) then
-            s.route = i
-            break
-          end
-        end
-      end
-      if s.pick then s.route = s.pick end
+      priority_route(st, due)
       if not s.route and st.trips[s.last or 0] and due(st.trips[s.last]) then s.route = s.last end
       if not s.route then
         -- nothing to fly for: what it lacks itself the game asks for by itself
@@ -1985,11 +2010,7 @@ local function line(st)
       local n = min(demand(st, pack), t.col.stock_seen[pack] or 0)
       -- A requested pickup reserves the ready rocket for the passenger.
       s.there = game.tick
-      s.export = Exports.pick(st, t, holds, game.tick) or Biolabs.pick(st, t, holds, n)
-      -- (nor do packs take the engineer's while there is nothing for another one)
-      local h = t.col.hand
-      local crew = h and not h.away and st.cfg.export_first ~= true and not Handoff.spare(t.col, C.PLANET[t.world])
-      s.goal = not s.export and not crew and s.pick ~= s.route and n >= (X.starved(st, pack) and SMALL or 200) and n + holds(st, pack) or 0
+      s.goal, s.export = return_load(st, t, pack, n)
       if s.export then
         orders(st, s, {[s.export.name] = s.export.target}, at, s.export.amount)
         E.log{event = "export", step = "ordered", world = t.world, item = s.export.name, amount = s.export.amount}

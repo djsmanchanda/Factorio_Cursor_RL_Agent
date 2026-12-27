@@ -537,3 +537,9 @@ The home planner now checks live queue length before spending an extra construct
 In spd28ou-new-rich-4 at tick 559,800 all 80 builders were idle with 98 sites open.
 The offline regression covers two placements within a coverage survey. All 204 fast tests passed.
 Use a fresh Forge freeze to measure the timing change against Wave 1. No live game changed.
+
+## 2026-12-28 03:16 IST — Forge urgent science flights
+An industrial export could override both an urgent destination and the load on arrival.
+In verify27-5fe322df-rich-4 the hauler answered Gleba at 2,988,480 but returned with zero packs at 3,047,160.
+Priority now lasts through pickup if the labs still need those packs, with a regular turn after two urgent flights.
+All 204 fast tests passed. Use fresh freezes to measure the effect on research and polar cargo.
