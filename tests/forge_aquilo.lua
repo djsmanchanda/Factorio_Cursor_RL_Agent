@@ -3,7 +3,7 @@ script = {register_metatable = function() end}
 defines = {inventory = {hub_main = 1, turret_ammo = 2}}
 local sizes = {["solar-panel"] = {3, 3}, ["gun-turret"] = {2, 2}, ["rocket-turret"] = {3, 3}, ["electric-furnace"] = {3, 3},
   ["chemical-plant"] = {3, 3}, ["asteroid-collector"] = {3, 3}, ["assembling-machine-2"] = {3, 3}, crusher = {2, 3}, thruster = {4, 5},
-  ["steam-turbine"] = {3, 5}, ["nuclear-reactor"] = {5, 5}, ["heat-exchanger"] = {3, 2}, ["storage-tank"] = {3, 3}, accumulator = {2, 2}}
+  ["steam-turbine"] = {3, 5}, ["cargo-bay"] = {4, 4}, ["nuclear-reactor"] = {5, 5}, ["heat-exchanger"] = {3, 2}, ["storage-tank"] = {3, 3}, accumulator = {2, 2}}
 local function size(n, d)
   local s = sizes[n] or {1, 1}
   if d == 4 or d == 12 then return s[2], s[1] end
@@ -20,7 +20,7 @@ local function check(nuclear)
   local deck, occ, roles = {}, {}, {}
   for x = -4, 3 do for y = -4, 3 do occ[key(x, y)] = "hub";deck[key(x, y)] = true end end
   for _, t in pairs(tiles) do deck[key(t[1], t[2])] = true end
-  local turrets, panels = 0, 0
+  local turrets, panels, bays = 0, 0, 0
   for _, e in ipairs(ents) do
     local w, h = size(e.n, e.d)
     for x = e.x - w / 2, e.x + w / 2 - 1 do for y = e.y - h / 2, e.y + h / 2 - 1 do
@@ -31,6 +31,7 @@ local function check(nuclear)
     end end
     if e.n == "rocket-turret" then turrets = turrets + 1 end
     if e.n == "solar-panel" then panels = panels + 1 end
+    if e.n == "cargo-bay" then bays = bays + 1; assert(occ[key(e.x - 3, e.y)] == (bays == 1 and "hub" or "cargo-bay"), "a bay stands at the hub or at another bay") end
     if e.role then roles[e.role] = e end
   end
   assert(turrets == 4 and panels > 0)
@@ -50,7 +51,7 @@ local function check(nuclear)
       end
     end
   end
-  assert((roles.reactor ~= nil) == nuclear)
+  assert((roles.reactor ~= nil) == nuclear and bays == (nuclear and Ship.BAYS or 0))
   if nuclear then
     assert(roles.water and roles.melt and roles.feed and roles.boiler and roles.turbine0)
     local inv = {get_item_count = function() return 3200 end}
@@ -78,8 +79,21 @@ local st = {cfg=cfg, study_i=#old, trips={{col={}}}}
 assert(Config.research_goals(st)==old, "leave the first research path alone")
 st.trips[1].col.landed = 1
 local goals = Config.research_goals(st)
-assert(#goals==#old+3 and goals[#old]=="uranium-mining" and goals[#goals]==old[#old])
 assert(st.study_i==#goals and Config.research_goals(st)==goals, "preserve the repeatable goal across activation")
+assert(#goals==#old+5 and goals[#old]=="uranium-mining" and goals[#goals]==old[#old])
+assert(goals[#goals-3]=="planet-discovery-aquilo" and goals[#goals-2]==P.STUDY[1] and goals[#goals-1]==P.STUDY[2])
+local known = {[P.STUDY[1]] = {}, [P.STUDY[2]] = {}}
+package.loaded.engine.force = function() return {technologies = known} end
+assert(not P.armed(st), "big asteroids go through launchers that fire too slowly")
+known[P.STUDY[1]].researched, known[P.STUDY[2]].researched = true, true
+assert(P.armed(st))
+-- a game saved before those studies were among its goals
+cfg.polar_study, cfg.goals, st.study_i = nil, {"a", "planet-discovery-aquilo", "z"}, 3
+goals = Config.research_goals(st)
+assert(#goals==5 and goals[3]==P.STUDY[1] and goals[5]=="z" and st.study_i==5 and Config.research_goals(st)==goals)
+known[P.STUDY[1]].researched = false
+assert(P.armed{cfg={goals={"planet-discovery-aquilo"}}}, "goals given by hand are not held up")
+goals = {"x", "last"}
 local damage = {name = "physical-projectile-damage-7", level = 7, prototype = {level = 7}}
 assert(not Config.past_goal(damage, goals), "finish the requested level even after an interruption")
 damage.level = 8

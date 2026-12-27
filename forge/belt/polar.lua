@@ -46,6 +46,16 @@ local function fission(ents, advance)
     put("fast-inserter", x, row - 1, SOUTH, {filter = Ship.AMMO})
     put("gun-turret", x, row - 3, N)
   end
+  -- The two bays of the hauler find a new place on the other side of the hub, where its furnaces made a few magazines from ore. A leg out there takes six hundred
+  -- rockets and a thousand magazines, and there are none on Aquilo: without the forty slots there was room for the way out or for the colony, never for the way home.
+  -- (The hull for the edge has bays of its own there.)
+  if not advance then
+    for i = #ents, 1, -1 do
+      local e = ents[i]
+      if e.y >= 1 and e.y < 13 and e.x >= 9 and e.x < 16 or e.y >= 1 and e.y < 5 and e.x >= 4 and e.x < 9 then table.remove(ents, i) end
+    end
+    put("cargo-bay", 4, 1, N); put("cargo-bay", 8, 1, N)
+  end
   put("nuclear-reactor", -12, -4, N, {role = "reactor"})
   put("long-handed-inserter", -6, -2, EAST, {filter = "uranium-fuel-cell", role = "feed"})
   put("long-handed-inserter", -6, -1, W, {filter = "depleted-uranium-fuel-cell"})
@@ -134,6 +144,15 @@ function P.refit(ship, nuclear)
   return true
 end
 
+-- Whoever gives his own goals is not held up by a study that is not among them.
+P.STUDY = require("config").POLAR_STUDY
+function P.armed(st)
+  local t = E.force().technologies
+  for _, n in ipairs(P.STUDY) do
+    if not t[n].researched then for _, g in ipairs(st.cfg.goals or {}) do if g == n then return false end end end
+  end
+  return true
+end
 local fragments = {}
 for _, size in ipairs{"medium", "small"} do
   for _, material in ipairs{"oxide", "carbonic", "metallic"} do
@@ -188,15 +207,16 @@ function P.tend(p, ents)
   return open, roles
 end
 
--- What lies in the hub before it leaves. Guns and belts fill from it first, and are topped up. It has forty slots less than with its bays, and what builds the
--- colony takes sixteen: with nine hundred rockets, 3,200 magazines and all spares there was not one slot left, neither for the cells nor for a reactor to land with.
--- (Every hundred rockets are four launches as well, and every hundred magazines one.)
-P.stores = {rocket = 700, ["firearm-magazine"] = 2000, ["uranium-fuel-cell"] = 20}
-P.least = {rocket = 600, ["firearm-magazine"] = 1800}
+-- What lies in the hub before it leaves: enough for both ways. (Six hundred rockets go on the way out, some while it hangs over Aquilo and as many again on the way
+-- back. With 780 the first ship to land there was lost on its way home without one; with 500 more it came home with 54.) Guns and belts fill from it first, and are topped up.
+P.stores = {rocket = 1300, ["firearm-magazine"] = 2500, ["uranium-fuel-cell"] = 20}
+P.least = {rocket = 1250, ["firearm-magazine"] = 2400}
 P.spare = {["transport-belt"] = 4, ["repair-pack"] = 20, ["space-platform-foundation"] = 10}
+-- (What the turbines need stays in the tank. It swallows twelve hundred pieces of ice before one is left in the hub: the hub alone said for good that there was no fuel.)
+function P.reach(p, roles) return Ship.reach(p, roles.water and math.max(0, roles.water.get_fluid_count("water") - 250) or 0) end
 function P.ready(p, ents, roles)
   local hub = p.hub.get_inventory(defines.inventory.hub_main)
-  if hub.get_item_count("rocket") < P.least.rocket or hub.get_item_count(Ship.AMMO) < P.least[Ship.AMMO] or Ship.reach(p) < 1500 then return false end
+  if hub.get_item_count("rocket") < P.least.rocket or hub.get_item_count(Ship.AMMO) < P.least[Ship.AMMO] or P.reach(p, roles) < 1500 then return false end
   local guns = 0
   for _, e in ipairs(ents) do
     if not (e.e and e.e.valid) then return false end

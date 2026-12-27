@@ -1090,7 +1090,7 @@ function X.may_go(st) return E.force().technologies["physical-projectile-damage-
 -- The engineer walks to the silo, empties the pockets (nobody travels to space with items) and rides up with the next rocket.
 function step.board(st, t)
   local h = st.hand
-  if not X.may_go(st) then return end
+  if not X.may_go(st) or t.world == "aquilo" and not Polar.armed(st) then return end
   if not h.walk_to then h.walk_to = {x = st.silo.position.x, y = st.silo.position.y, r = 7}; h.goal, h.dig, h.dig_e = nil, nil, nil; h.c.mining_state = {mining = false} end
   if not h.there then return end
   st.silo.use_transitional_requests = false
@@ -1113,9 +1113,11 @@ function step.ride(st, t)
 end
 -- The first kit is freighted by hand. Subsequent orders specify total stock,
 -- including the cells for the surface as well as those for the voyage.
+-- (With `missing` the cells come last: its reactor burns one every two hundred seconds from the first on, and all twenty were gone before the last rockets had come up.)
 local function polar_stores(st, list, missing)
+  local early = missing and (holds(st, "rocket") < Polar.least.rocket or holds(st, Ship.AMMO) < Polar.least[Ship.AMMO])
   for n, q in pairs(Polar.stores) do
-    if n ~= "uranium-fuel-cell" or not st.cfg.polar_solar then
+    if n ~= "uranium-fuel-cell" or not st.cfg.polar_solar and not early then
       local k = q - (missing and holds(st, n) or 0)
       if k > 0 then list[n] = (list[n] or 0) + k end
     end

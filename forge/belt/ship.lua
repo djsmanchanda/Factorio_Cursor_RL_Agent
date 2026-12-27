@@ -100,10 +100,10 @@ M.REACH = 1500   -- (with a thousand one leg in ten took twice to six times as l
 function M.leg(force, grown) return (force.technologies["physical-projectile-damage-5"].researched and 450 or 540) * (grown and 1.1 or 1) end
 -- How much of both propellants the ship can still burn: what is in the thruster and what the ice, carbon and ore in the hub make. One piece of ice gives
 -- water for 150, two of carbon or ore make 75.
-function M.reach(p)
+function M.reach(p, water)   -- (`water`: what lies in a tank; twenty of it are one piece of ice)
   local inv, fuel, ox = p.hub.get_inventory(defines.inventory.hub_main), 0, 0
   for _, t in pairs(p.surface.find_entities_filtered{name = "thruster"}) do fuel = fuel + t.get_fluid_count("thruster-fuel"); ox = ox + t.get_fluid_count("thruster-oxidizer") end
-  return math.min(fuel + 37.5 * inv.get_item_count("carbon"), ox + 37.5 * inv.get_item_count("iron-ore"), (fuel + ox + 150 * inv.get_item_count("ice")) / 2)
+  return math.min(fuel + 37.5 * inv.get_item_count("carbon"), ox + 37.5 * inv.get_item_count("iron-ore"), (fuel + ox + 150 * inv.get_item_count("ice") + 7.5 * (water or 0)) / 2)
 end
 -- Foundation under everything. (A platform may not enclose empty space: see `solid` in space.lua.)
 function M.deck(ents)
