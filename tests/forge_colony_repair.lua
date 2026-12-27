@@ -50,3 +50,18 @@ local places = {{{x = 5, y = 9}}}
 col.slots = places
 C.tick({t0 = 0}, col)
 assert(col.slots == places and col.asks == 7, "keep roboport locations separate from pad requests")
+-- Chambers take an egg each. With plates for two of five: none is begun and no egg fetched as long as eggs come from nests, two once the colony breeds its own.
+C.PLANET.gleba = {MADE = {chamber = {}}, DIG = {}, DUG = {}, FRESH = {egg = true}}
+package.loaded.hand.recipes = function() return {chamber = {i = {plate = 20, egg = 1}, y = 1}} end
+local far = {world = "gleba", cfg = {plan_every = 30}, landed = 1, crafts = true, base = {}, hand = col.hand, dark = {}, ghosted = {}, active = {}, units = {}, queue = {}}
+far.hand.away = false
+for i = 1, 5 do far.units[i], far.queue[i] = {kind = "chamber", bom = {chamber = 1}, ents = {}}, i end
+local function eggs(plates, breeds)
+  stock, far.breeds = {{name = "plate", quality = "normal", count = plates}}, breeds
+  C.tick({t0 = 0}, far)
+  return far.wish.egg, far.fresh_due
+end
+local n, due = eggs(40, nil); assert(not n and due == false, "all of them at once from a nest")
+n, due = eggs(40, true); assert(n == 2 and due == true, "as many as are paid for")
+n, due = eggs(19, true); assert(not n and due == false)
+n, due = eggs(100, nil); assert(n == 5 and due == true)

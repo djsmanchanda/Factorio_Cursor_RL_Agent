@@ -189,7 +189,9 @@ function G.lays(col)
   if not (arm and arm.valid) then return end
   local wait = col.breeder and col.breeder.primed ~= nil or false
   if col.breeds and col.hand and not col.hand.away then for _, id in ipairs(col.queue) do wait = wait or col.units[id].late or false end end
-  arm.use_filters = wait   -- (with a filter and nothing on it, it takes nothing)
+  -- (Only while nothing but the egg is missing: five chambers waited for plates from home, the eggs kept for them rotted in the tray, and with the last one the brood was gone. The
+  -- engineer went to another nest, was killed there, and what followed him tore down the farm.)
+  arm.use_filters = wait and (col.fresh_due ~= false or col.breeder ~= nil)   -- (with a filter and nothing on it, it takes nothing)
 end
 G.ready = Breeder.ready
 function G.tend(col)

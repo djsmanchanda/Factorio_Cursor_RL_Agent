@@ -399,19 +399,24 @@ local function plan(col)
     for ing, amt in pairs(r.i) do if not at_hand(ing, amt * ceil((q - (have[n] or 0)) / r.y), depth + 1) then return false end end
     return true
   end
+  local due = false   -- a piece lacks nothing but what rots
   for n, q in pairs(batch) do
     local r, all = rec[n], true
     local k = ceil(q / r.y)
+    -- (with a brood of our own as many as there is enough for: none of five chambers was made while plates for three lay there)
+    local function paid(k) for ing, amt in pairs(r.i) do if not P.FRESH[ing] and not at_hand(ing, amt * k, 1) then return false end end return true end
+    if col.breeds then local m = k; while m > 0 and not paid(m) do m = m - 1 end; if m > 0 then k = m end end
     for ing, amt in pairs(r.i) do if not P.FRESH[ing] and not at_hand(ing, amt * k, 1) then
       all = false
       if P.DIG[ing] then wish[ing] = (wish[ing] or 0) + amt * k elseif made(col, ing) then made_here(ing, amt * k - (have[ing] or 0), 1) end
     end end
+    due = due or all
     if all then for ing, amt in pairs(r.i) do
       if P.FRESH[ing] then wish[ing] = (wish[ing] or 0) + amt * k
       elseif (have[ing] or 0) < amt * k then made_here(ing, amt * k - (have[ing] or 0), 1) end
     end end
   end
-  col.queue, col.wish, col.by_hand = keep, wish, craft
+  col.queue, col.wish, col.by_hand, col.fresh_due = keep, wish, craft, due
   col.idle = #keep == 0 and #col.active == 0 or nil   -- nothing left to do: pockets go back into the chests
   col.lost_t = lost and (col.lost_t or game.tick) or nil
   if lost and game.tick - col.lost_t > 5400 then col.lost_t = nil; E.log{event = "remake", item = lost, world = col.world}; P.remake(col, lost) end
