@@ -1248,6 +1248,12 @@ local function study(st)
       elseif cur_needs[n] and waited >= (valid_n > 28 and 3000 or 1200) and bare > 0.5 * valid_n then
         st.dry[n], st.dry_t[n] = true, game.tick
       end
+      -- Military packs trickle in one by one, so the study always moves and `waited` never adds up. (Damage-4 held fifty-two labs for 80,000 ticks at a third of their pace, with 1,380 white packs lying
+      -- ready for the thrusters and the first planet, which the finished freighter then waited 70,000 ticks for.)
+      if n == "military-science-pack" then
+        st.scant = cur_needs[n] and not st.dry[n] and bare > 0.5 * valid_n and (st.scant or game.tick) or nil
+        if st.scant and game.tick - st.scant >= 2400 then st.dry[n], st.dry_t[n], st.scant = true, game.tick, nil end
+      end
     end
     -- Clear stalled planetary research as soon as a fresh shipment reaches at least half the labs.
     if valid_n > 0 and next(st.stalled) then

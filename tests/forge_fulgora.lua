@@ -176,8 +176,10 @@ do
   assert(filter == nil, "leave every accumulator for science when the bank is complete")
   assert(q2 and q2.n == 4 and q2.item == "productivity-module-2", "tier-2 prod upgrade once mature")
   assert(fast and fast.n == 1 and fast.item == "speed-module-2", "tier-2 speed upgrade once mature")
-  assert(scrap_mod and scrap_mod.n == 3 and scrap_mod.item == "speed-module-2", "speed-module-2 on live drills + drain/recover recyclers")
+  assert(scrap_mod and scrap_mod.n == 3 and scrap_mod.item == "speed-module", "simple modules on live drills + drain/recover recyclers: home has them long before the better ones")
   scrap_mod = nil; tend(); assert(not scrap_mod, "each drill/recycler upgraded once per tier")
+  col.role["electromagnetic-science-pack"].products_finished = 600; tend()
+  assert(scrap_mod and scrap_mod.n == 3 and scrap_mod.item == "speed-module-2", "the better ones once a thousand packs are made")
   -- On the wide line the plants that everything waits for hold a speed module among the others.
   local got = {}
   E.modules = function(_, kind, list, item, _, upto) for _, e in ipairs(list) do if e.process then got[e.process] = got[e.process] or {}; got[e.process][item] = upto and upto(e) or 0 end end end
@@ -198,16 +200,22 @@ do
   defines = {entity_status = {no_minable_resources = 1, working = 2}}
   game = {tick = 100000}
   local lock = package.loaded.tech.locked; package.loaded.tech.locked = function() return true end
-  local function look(live, dry)
+  local function look(live, dry, open, red, bonus)
     surveys, logs = 0, {}
     local e = {}
-    for i = 1, live + dry do e[i] = {n = "electric-mining-drill", e = {valid = true, status = i <= live and 2 or 1}} end
-    local col = {role = {}, sinks = 0, process = {}, queue = {}, active = {}, drills = 12, units = {{kind = "scrap-mine", ents = e}}}
+    for i = 1, live + dry do e[i] = {n = "electric-mining-drill", e = {valid = true, status = i <= live and 2 or 1, speed_bonus = bonus}} end
+    local col = {role = {}, sinks = 0, process = {}, queue = {}, active = {}, drills = 12, red_belt = red, units = {{kind = "scrap-mine", ents = e}}}
+    for _, u in ipairs(open or {}) do col.units[#col.units + 1] = u; col.queue[#col.queue + 1] = #col.units end
     F.tend(col)
     return surveys > 0, col
   end
   assert(not look(12, 0) and not look(7, 5), "more than half of the drills still have scrap")
   assert(look(6, 6), "survey at exactly half capacity")
+  -- Modules and accumulators on their way from home do not keep a dry strip waiting; works and strips under construction do.
+  local mods, cells, belts = {kind = "scrap-speed", mods = {}, ents = {}}, {kind = "bank", ents = {}}, {kind = "scrap-belt", ents = {}}
+  assert(look(5, 7, {mods, cells}) and not look(5, 7, {mods, belts}), "only what is built on the ground counts")
+  -- The wide line takes twenty-five a second: ten bare drills do not fill it, ten with modules and mining studies do.
+  assert(look(10, 0, nil, true) and not look(10, 2, nil, true, 1.6), "drawn before the line runs short")
   local found, col = look(5, 7)
   assert(found and not col.no_strip and #logs == 0 and col.scrap_check == game.tick + 36000, "nothing near by: what is left goes on")
   found, col = look(0, 12)

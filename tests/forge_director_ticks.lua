@@ -298,6 +298,11 @@ function cases.speed_study()
   game.tick = 20400
   study(st)
   assert(not st.dry["military-science-pack"], "stale military dry flag must clear after 18000 ticks")
+  -- A trickle of them moves the study all the time: the labs turn to something else all the same, and come back for what has piled up.
+  st.dry, st.dry_t, st.scant, st.stalled = {}, {}, nil, {}
+  force.current_research, st.study_i = mil, 0
+  for i = 0, 3 do game.tick = 21600 + 1200 * i; force.research_progress = 0.1 + i / 100; study(st) end
+  assert(st.dry["military-science-pack"] and force.current_research ~= mil, "a study that crawls gives the labs away")
 end
 
 assert(cases[arg[1]])()

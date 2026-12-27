@@ -29,6 +29,7 @@ F.MADE = {
 F.TAIL, F.LONG, F.WHOLE = 3, 7, 10
 F.FAR = 110    -- tiles from a scrap belt to the last strips it looks for
 F.BANK = 110   -- accumulators that come with the kit; the colony makes the rest
+F.PROVEN = 600 -- crafts of packs, a thousand packs, before drills and drains get the better speed modules
 -- Bring finished parts on a regular supply flight, after the landing kit. Once the engineer
 -- leaves, even a short replacement strip needs real belts instead of their plates and gears.
 local STRIP = {["transport-belt"] = 100, ["underground-belt"] = 12, ["fast-underground-belt"] = 4,
@@ -602,18 +603,34 @@ end
 -- When fewer than half as many drills still dig as the works were drawn for, feed a second strip into the side of a working scrap belt. (It used to wait for the very last one: on rich-4 two
 -- drills went on for four hundred thousand ticks with an eighth of the scrap, while everything behind them stood still.)
 -- Re-survey first, since the initial reserve map still includes the exhausted patch.
+-- (Not while the works or another strip are being built. Modules and accumulators are no reason to wait: the strips of two games ran dry at 2,380,000 while 110 speed modules were still to come, and
+-- the next one was drawn 310,000 and 370,000 ticks later. The colony made a quarter of its packs meanwhile, and they are the last ones that the way to Aquilo waits for.)
+function F.settled(col)
+  for _, list in ipairs{col.queue, col.active} do for _, id in ipairs(list) do
+    local u = col.units[id]
+    if u and not u.mods and u.kind ~= "bank" then return false end
+  end end
+  return true
+end
+-- Scrap a second that the recyclers at the head of the line take, and what one drill brings.
+local function thirst(col, strip) return strip == col.aux and 7.5 or col.red_belt and 25 or 15 end
+local function dig_rate(e)
+  local f = E.force and E.force()
+  return (1 + (e.speed_bonus or 0)) * (1 + (f and f.mining_drill_productivity_bonus or 0))
+end
 local function refill(col, strip)
-  if not strip.drills or strip.no_strip or #col.queue > 0 or #col.active > 0 or game.tick < (strip.scrap_check or 0) then return end
+  if not strip.drills or strip.no_strip or not F.settled(col) or game.tick < (strip.scrap_check or 0) then return end
   strip.scrap_check = game.tick + 3600
-  local seen, live = 0, 0
+  local seen, live, flow = 0, 0, 0
   local tag = strip == col.aux and "aux" or nil
   for _, u in ipairs(col.units) do if u.kind == "scrap-mine" and u.tag == tag then
     for _, e in ipairs(u.ents) do if e.n == "electric-mining-drill" and e.e and e.e.valid then
       seen = seen + 1
-      if e.e.status ~= defines.entity_status.no_minable_resources then live = live + 1 end
+      if e.e.status ~= defines.entity_status.no_minable_resources then live = live + 1; flow = flow + dig_rate(e.e) end
     end end
   end end
-  if seen == 0 or live > strip.drills / 2 then return end
+  -- (or as soon as they no longer fill the wide line: half of ten drills bring half of what it takes)
+  if seen == 0 or live > strip.drills / 2 and (not col.red_belt or flow >= thirst(col, strip)) then return end
   T.survey(E.surface())
   local first = #col.units + 1
   -- Head-on into the dry row first: a side load fills one lane, 7.5 of the belt's 15 a second.
@@ -640,7 +657,9 @@ local function refill(col, strip)
               end end
               if #fast > 0 then E.upgrade(col, "up-scrap-belt", fast, {[BELT] = "fast-transport-belt", ["underground-belt"] = "fast-underground-belt"}) end
             end
-            E.log{event = "scrap_refill", line = tag, reach = reach, drills = count, protected = shield, at = {x,y}, units = #col.units - first + 1, join = turn == 0 and "head" or "side"}
+            -- (while most still dig one strip in ten minutes will do: each takes belts and drills that come by rocket)
+            if live > strip.drills / 2 then strip.scrap_check = game.tick + 36000 end
+            E.log{event = "scrap_refill", line = tag, reach = reach, drills = count, live = live, protected = shield, at = {x,y}, units = #col.units - first + 1, join = turn == 0 and "head" or "side"}
             return
           end
         end
@@ -706,7 +725,8 @@ local function modules(col, bank_ready)
   -- Once the full accumulator bank stands, speed-module scrap drills, drain recyclers and recover recyclers
   -- so even 10-11 drill islands saturate the belt and drains never back up.
   if mature and (not col.cfg or col.cfg.fulgora_drill_speed ~= false) and col.units then
-    local stier = not K.locked("speed-module-2") and 2 or not K.locked("speed-module") and 1 or 0
+    -- (the simple ones first: home had 340 of them when it had made 15 of the better, and a hundred and ten of those came 450,000 ticks after the bank stood)
+    local stier = packs.products_finished >= F.PROVEN and not K.locked("speed-module-2") and 2 or not K.locked("speed-module") and 1 or 0
     if stier > 0 then
       local swant = stier == 2 and "speed-module-2" or "speed-module"
       local dry = defines and defines.entity_status and defines.entity_status.no_minable_resources
