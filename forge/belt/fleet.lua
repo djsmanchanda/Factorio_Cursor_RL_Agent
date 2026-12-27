@@ -287,7 +287,10 @@ function M.robots(st, net, promote)
   -- Before the engineer leaves: from then on robots carry everything the mall, the benches and the rockets take. (Seventy-five of them at departure, not one ever at rest, and two hundred and forty of
   -- the others asleep: the first supply load of ten kinds took fifty-five thousand ticks to reach the silo, with all of it in the chests.)
   local crew = "logistic-robot"
-  if st.hand and not st.hand.away and st.ship and not K.locked(crew) and f.want[crew] < (st.cfg.carriers or 0) and have[crew] >= f.want[crew] - 2
+  -- (Never while the builders have their hands full: made from the day the ship was begun they took the frames of a hundred of those, and the engineer left with a hundred and thirty-eight sites
+  -- open instead of nine. The factory made a fifth less from then on, and the first load waited longer than before.)
+  if st.hand and not st.hand.away and st.ship and not K.locked("requester-chest") and f.want[crew] < (st.cfg.carriers or 0) and have[crew] >= f.want[crew] - 2
+    and 2 * net.available_construction_robots >= net.all_construction_robots
     and (st.stock_seen["electric-engine-unit"] or 0) >= 80 and (st.stock_seen.battery or 0) >= 150 and (st.stock_seen["advanced-circuit"] or 0) >= 100 then
     local p, k = st.ports[1], min(50, st.cfg.carriers - f.want[crew])
     f.want[crew] = f.want[crew] + k
