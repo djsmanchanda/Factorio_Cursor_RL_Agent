@@ -1259,7 +1259,7 @@ local function dig_site(st, h, n)
       table.sort(list, function(a, b) if a[1] ~= b[1] then return a[1] < b[1] end return a[2] < b[2] end)
       for i = 1, #list do
         local x = list[i][3]
-        local free = true
+        local free = not tough(h, x)   -- (a boulder on top of it: the cursor finds that instead)
         for _, o in pairs(s.find_entities_filtered{position = x.position, force = "player"}) do if o.type ~= "character" then free = false end end
         if free then best, bd = x, list[i][1]; break end
       end
