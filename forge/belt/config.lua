@@ -243,6 +243,7 @@ function M.load(arg)
     end
   end
   for _, name in ipairs(cfg.planets or {}) do if name == "aquilo" and cfg.edge then cfg.edge_pending = true end end
+  if cfg.edge and cfg.given.aquilo_armory == nil then cfg.aquilo_armory = true end
   if type(cfg.kit) == "string" then cfg.kit = cfg.kits[cfg.kit] or error("forge: no such kit: " .. cfg.kit) end
   return cfg
 end

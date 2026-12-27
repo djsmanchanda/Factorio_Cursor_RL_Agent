@@ -286,7 +286,7 @@ function step.arm(st, X, o)
   s.to = nil
   local ok, why = M.ready(s.p, s.ents, roles)
   o.why = why
-  if ok then
+  if ok and E.force().technologies[M.TECH].researched then
     X.orders(st, s, {}, "aquilo")
     X.fly(st, M.PLACE)
     o.left = game.tick
@@ -315,15 +315,29 @@ function step.fly(st, X, o)
   return "done"
 end
 function M.tick(st, X)
-  if not st.cfg.edge or not st.ship or not st.ship.polar or not E.force().technologies[M.TECH].researched then return false end
+  if not st.cfg.edge or not st.ship or not st.ship.polar then return false end
+  local edge_tech = E.force().technologies[M.TECH].researched
+  if not edge_tech then
+    local railgun = E.force().technologies.railgun
+    if not (st.cfg.aquilo_armory and railgun and railgun.researched) then return false end
+  end
   if not st.edge then
     local supplied = not st.cfg.aquilo_armory
     for _, t in ipairs(st.trips or {}) do
       if t.step ~= "run" then return false end
       if t.world == "aquilo" and t.col and t.col.armory then supplied = t.col.armory.ready end
     end
-    -- Keep the supply ship working until the real colony can arm it.
+    -- Keep the supply ship working until the real colony can arm it, and if starting early before M.TECH,
+    -- only take the polar ship off Aquilo once home already has enough cryogenic packs to finish the last research.
     if not supplied then return false end
+    if not edge_tech then
+      local cryo_have = (st.stock_seen and st.stock_seen["cryogenic-science-pack"] or 0)
+        + (st.pad and st.pad.valid and st.pad.get_inventory(defines.inventory.cargo_landing_pad_main).get_item_count("cryogenic-science-pack") or 0)
+        + X.holds(st, "cryogenic-science-pack")
+      local need_cryo = E.force().technologies[M.TECH].research_unit_count or 2500
+      local prog = E.force().technologies[M.TECH].saved_progress or 0
+      if cryo_have < math.ceil(need_cryo * (1 - prog) / 1.12) then return false end
+    end
     if not X.where(st) or st.ship.to then return false end
     st.edge = {step = "kit"}
   end

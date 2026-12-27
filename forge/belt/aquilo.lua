@@ -1,6 +1,6 @@
 -- Path: forge/belt/aquilo.lua | Purpose: Build a heated landing site and a cold fluoroketone circuit on Aquilo.
 local D = require("design")
-local E, C, R, T = require("engine"), require("colony"), require("router"), require("terrain")
+local E, C, R, T, K = require("engine"), require("colony"), require("router"), require("terrain"), require("tech")
 local frame = require("frame")
 local Armory = require("armory")
 local abs, floor, min, max = math.abs, math.floor, math.min, math.max
@@ -8,10 +8,10 @@ local N, EAST, S, W = 0, 4, 8, 12
 local CRYO, PACK, ICE = "cryogenic-plant", "cryogenic-science-pack", "ice-platform"
 local BOX, REQ, ARM = "passive-provider-chest", "requester-chest", "fast-inserter"
 local HEAT, ROD, PLATE = "heat-pipe", "uranium-fuel-cell", "lithium-plate"
-local A = {PACK = PACK, LOAD = 400, FLOW = {"lithium", PLATE}, DIG = {}, GATHER = {}, DUG = {[ICE] = true, [CRYO] = true, ice = true}}
+local A = {PACK = PACK, LOAD = 1000, FLOW = {"lithium", PLATE}, DIG = {}, GATHER = {}, DUG = {[ICE] = true, [CRYO] = true, ice = true}}
 A.MADE = {["rocket-silo"] = {["steel-plate"] = 1000, concrete = 1000, pipe = 100, ["processing-unit"] = 200, ["electric-engine-unit"] = 200}}
 A.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-fuel"] = 100}
-A.SPARE = {[ROD] = 10, ["holmium-plate"] = 100, ["solid-fuel"] = 40}
+A.SPARE = {[ROD] = 20, ["holmium-plate"] = 100, ["solid-fuel"] = 40}
 A.OPEN = {{"cargo-landing-pad", 1}, {"nuclear-reactor", 2}, {ROD, 40}, {"heat-exchanger", 1}, {"steam-turbine", 2}}
 A.WATCH = {"ice", "lithium", PLATE, CRYO, PACK, "rocket-part", ICE}
 A.DUG[Armory.EMP] = true  -- only Fulgora can supply the plant, never order it at home
@@ -73,7 +73,7 @@ function A.cell(g, list, ports, armory)
   mouth("fluorine", fluoro + 4, -1, N)
   put(ARM, fluoro + 2, 5, S, {filter = "lithium", role = "makeup"})
   put(REQ, fluoro - 2, 2, nil, {ask = {["solid-fuel"] = 5}}); arm(fluoro - 1, 2, W, "solid-fuel")
-  put("electric-furnace", furnace, 2, N)
+  put("electric-furnace", furnace, 2, N, {role = "lithiumFurnace"})
   arm(furnace, 5, S, "lithium"); arm(furnace + 3, 3, W, PLATE)
   put(BOX, furnace + 4, 3, nil, {bar = 3}); arm(science - 1, 3, W, PLATE)
   machine(CRYO, science, 0, S, PACK)
@@ -144,6 +144,23 @@ local function station(g, list)
   put(REQ, 6, -6, nil, {ask = {ice = 40}, role = "hopper"})
   put("substation", 4, -8)
 end
+
+-- Additional 10 MW steam annex repeating the station's right half, joined to the reactor heat tree at (0,0).
+function A.annex(g, list, k)
+  local put = part(g, list)
+  put("heat-exchanger", 1, -2, N, {role = "boiler" .. k})
+  for i = 1, 2 do put("steam-turbine", 1, -2 - 5 * i, N, {role = "steam_a" .. k .. "_" .. i}) end
+  put("chemical-plant", 5, -4, N, {recipe = "ice-melting", role = "melt" .. k})
+  put("pipe", 5, -1); put("pipe", 4, -1)
+  for x = 0, 8 do put(HEAT, x, 0, nil, x == 0 and {heat_anchor = true} or nil) end
+  for y = -12, -1 do put(HEAT, 0, y) end
+  for y = -5, -1 do put(HEAT, 8, y) end
+  put(HEAT, 7, -5)
+  put(ARM, 6, -5, N, {filter = "ice"})
+  put(REQ, 6, -6, nil, {ask = {ice = 40}, role = "hopper" .. k})
+  put("substation", 4, -8)
+end
+A.station = station
 
 local function block(col, w, h, x0, y0, near, margin)
   local best, score
@@ -277,8 +294,10 @@ function A.heat(col, layout, power, wet)
     end
   end
   for _, e in ipairs(layout) do
-    if (prototypes.entity[e.n].heating_energy or 0) > 0 and not attach(e) and not attach(e, true) then
-      return nil, "no heat route to " .. e.n
+    if (prototypes.entity[e.n].heating_energy or 0) > 0 or e.heat_anchor then
+      if not attach(e) and not attach(e, true) then
+        return nil, "no heat route to " .. e.n
+      end
     end
   end
   return pipes
@@ -333,7 +352,7 @@ local function draw(col, center, wet)
   local camp = col.units[col.root]
   local silo = {base:ent("rocket-silo", 9, 1, N, 9, 9, {recipe = "rocket-part", role = "silo"}),
     base:ent(ARM, 18, 7, EAST), base:ent(REQ, 19, 7, nil, 1, 1, {ask = {["rocket-fuel"] = 50, ["low-density-structure"] = 50, ["processing-unit"] = 50}})}
-  local power, works, ports = {}, {}, {}
+  local power, works, ports, annexes = {}, {}, {}, {}
   local g = block(col, 14, 19, -5, -12, center, 0)
   if not g then return false, "no power site" end
   station(g, power)
@@ -351,6 +370,18 @@ local function draw(col, center, wet)
   add(ARM, 5, 2, EAST, {filter = ROD}); add(REQ, 6, 2, nil, {ask = {[ROD] = 5}})
   col.occ = {}
   for _, list in ipairs{camp.ents, col.units[col.pad_unit].ents, silo, power, works} do E.claim(col, list) end
+  -- Add up to two 10 MW steam annexes (20->30 MW total) so speed-moduled cryo plants never trip the 10 MW starter exchanger.
+  col.annex_count = 0
+  for k = 1, 2 do
+    local ag = block(col, 9, 13, 0, -12, center, 1)
+    if ag then
+      local list = {}
+      A.annex(ag, list, k)
+      E.claim(col, list)
+      annexes[#annexes + 1] = list
+      col.annex_count = col.annex_count + 1
+    end
+  end
   local panels = {}
   local pole = power[#power]
   T.wet = wet
@@ -399,7 +430,9 @@ local function draw(col, center, wet)
   E.join(col, feed)
   for i = 3, #feed do E.add(col, {kind = "feed", ents = {feed[i]}}) end
   local layout = {}
-  for _, list in ipairs{camp.ents, silo, works} do for _, e in ipairs(list) do
+  local lists = {camp.ents, silo, works}
+  for _, al in ipairs(annexes) do lists[#lists + 1] = al end
+  for _, list in ipairs(lists) do for _, e in ipairs(list) do
     layout[#layout + 1] = e
     if e.n == REQ or e.n == BOX then E.cover(col, e.x, e.y, 23) end
     if e.n == "pumpjack" then E.cover(col, e.x, e.y, 48) end
@@ -466,6 +499,8 @@ local function draw(col, center, wet)
   local machines, plants = {}, {}
   col.process = {}
   for _, e in ipairs(works) do
+    if e.role == "gasTank" then col.gas_tank_ent = {n = e.n, x = e.x, y = e.y, d = e.d} end
+    if e.role == "lithiumFurnace" then col.furnace_ent = e end
     if e.process then col.process[#col.process + 1] = e end
     if e.process == Armory.CHIP or e.process == Armory.GUN then
       E.add(col, {kind = "armory", ents = {e}})
@@ -473,6 +508,7 @@ local function draw(col, center, wet)
   end
   table.sort(machines, near)
   batch("works", machines, 8)
+  for k, al in ipairs(annexes) do E.add(col, {kind = "annex", ents = al}) end
   E.add(col, {kind = "kit", ents = {}, extra = {["refined-concrete"] = 120, superconductor = 60, ["processing-unit"] = 60}})
   batch("cryo", plants, 1)
   E.add(col, {kind = "silo", ents = silo})
@@ -491,15 +527,20 @@ end
 function A.design(col)
   local wet = {}
   for _, k in ipairs(T.water) do wet[k] = true end
+  local best, best_score
   for i = 1, 16 do
     local center = {x = floor(20 * math.cos(i * 2.4)), y = floor(20 * math.sin(i * 2.4))}
     center.margin = i%3
     local q = {}
     for k, v in pairs(col) do q[k] = type(v) == "table" and k ~= "cfg" and {} or v end
     local ok, why = draw(q, center, wet)
-    E.log{event = "aquilo", try = i, ok = ok, why = why, heat = q.heat, crossing = q.crossing}
-    if ok then for k, v in pairs(q) do col[k] = v end; return true end
+    E.log{event = "aquilo", try = i, ok = ok, why = why, heat = q.heat, crossing = q.crossing, annexes = q.annex_count}
+    if ok then
+      local score = (q.heat or 0) + 4 * (q.crossing or 0) - (q.annex_count or 0) * 150
+      if not best_score or score < best_score then best, best_score = q, score end
+    end
   end
+  if best then for k, v in pairs(best) do col[k] = v end; return true end
   return false, "no heated site"
 end
 
@@ -563,6 +604,50 @@ function A.tend(col)
     if e.e and e.e.valid and f.recipes[e.process].enabled and not e.e.get_recipe() then
       e.e.set_recipe(e.process)
       if e.e.supports_direction then e.e.direction = e.d end
+    end
+  end
+  -- Break the ammonia/ice lock: when the ammonia tank fills up, separation halts and ice starves nuclear steam.
+  -- Deconstruct and rebuild the dead-end storage tank with robots to vent excess ammonia cleanly.
+  local gas = col.role.gasTank
+  if col.venting then
+    if not (gas and gas.valid) and col.gas_tank_ent then
+      col.venting = nil
+      local gt = col.gas_tank_ent
+      E.add(col, {kind = "vent-tank", ents = {{n = gt.n, x = gt.x, y = gt.y, d = gt.d, role = "gasTank"}}})
+    end
+  elseif gas and gas.valid and col.gas_tank_ent and gas.get_fluid_count("ammonia") > 22000 and (col.stock_seen.ice or 0) < 200 then
+    col.venting = game.tick
+    gas.order_deconstruction(f)
+    E.log{event = "polar_vent", ammonia = gas.get_fluid_count("ammonia"), ice = col.stock_seen.ice or 0}
+  end
+  -- Speed-module the cryogenic science chain once power annex 1 has steam (5.6 -> ~20 Cryo SPM).
+  if not K.locked("speed-module") and col.silo and col.silo.valid then
+    local mod = not K.locked("speed-module-2") and "speed-module-2" or "speed-module"
+    local a1 = col.role.steam_a1_1
+    local power_ok = (col.annex_count or 0) == 0 or (a1 and a1.valid and (a1.get_fluid_count("steam") > 0 or a1.energy > 0))
+    if power_ok and col.cryo_mod ~= mod then
+      local sci, lith, furn = col.role[PACK], col.role.lithium, col.role.lithiumFurnace
+      if sci and sci.valid and lith and lith.valid and furn and furn.valid then
+        local list = {}
+        for _, e in ipairs(col.process or {}) do
+          if (e.process == PACK or e.process == "lithium") and e.e and e.e.valid then list[#list + 1] = e end
+        end
+        if col.furnace_ent and col.furnace_ent.e and col.furnace_ent.e.valid then list[#list + 1] = col.furnace_ent end
+        if #list > 0 then
+          col.cryo_mod = mod
+          E.modules(col, "cryo-speed", list, mod)
+        end
+      end
+    end
+    local chip = col.role[Armory.CHIP]
+    if power_ok and chip and chip.valid and col.chip_mod ~= mod then
+      for _, e in ipairs(col.process or {}) do
+        if e.process == Armory.CHIP and e.e and e.e.valid then
+          col.chip_mod = mod
+          E.modules(col, "chip-speed", {e}, mod)
+          break
+        end
+      end
     end
   end
   if col.armory then

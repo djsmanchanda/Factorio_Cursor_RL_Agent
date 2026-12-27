@@ -18,8 +18,8 @@ function M.reserve(col)
   col.queue = keep
 end
 
--- One rocket per tonne. Count the parts of the next rocket separately
--- from the rocket already standing, and only goods the silo can reach.
+-- One rocket per tonne. Count the parts for the next railgun launch
+-- separately from the rocket already standing, and only goods the silo can reach.
 local function launch(col, net)
   local silo, gap = col.silo, {}
   if not (net and live(silo) and silo.use_transitional_requests) then return false, gap end
@@ -73,6 +73,9 @@ end
 local function reserve_ice(a, r, net)
   if not (live(r.hopper) and live(r.scienceIce) and live(r.floorIce)) then return end
   local fuel = count(r.hopper, "ice")
+  for _, k in ipairs{"hopper1", "hopper2"} do
+    if live(r[k]) then fuel = min(fuel, count(r[k], "ice")) end
+  end
   local available = net.get_item_count("ice")
   local hold = fuel < 16 or available < 25 or (a.conserve == true and (fuel < 32 or available < 100))
   if hold == (a.conserve == true) then return end
@@ -122,20 +125,37 @@ function M.tend(col)
   end
   feed(col, M.CHIP, "chipFeed", ceil((target - made) / 1.5), imports, 8)
   feed(col, M.GUN, "gunFeed", M.COUNT - guns, imports, 1)
-  -- Only commit home supplies once the imported plant has been installed.
-  -- Keep the other planets' deficits advisory, separate from col.want.
+  -- Commit home supplies once the imported plant has been installed, and forward off-world armory imports
+  -- once the liner has delivered them to Nauvis stock so the polar ship hauls them to Aquilo automatically.
   a.home = {}
-  if extra and live(chip) then
-    for _, n in ipairs{"refined-concrete", "processing-unit"} do
-      if (imports[n] or 0) > 0 then a.home[n] = min(40, imports[n]) end
+  local nauvis = storage and storage.F
+  local function nauvis_has(n)
+    if not nauvis then return false end
+    local q = (nauvis.stock_seen or {})[n] or 0
+    if nauvis.pad and nauvis.pad.valid then
+      q = max(q, nauvis.pad.get_inventory(defines.inventory.cargo_landing_pad_main).get_item_count(n))
     end
+    return q > 0
   end
   for n, q in pairs(imports) do
     local gap = q - net.get_item_count(n)
     imports[n] = gap > 0 and gap or nil
   end
+  if extra then
+    for n, q in pairs(imports) do
+      if n == "refined-concrete" or n == "processing-unit" then
+        if live(chip) then a.home[n] = min(40, q) end
+      elseif nauvis_has(n) then
+        local cap_n = n == M.EMP and 1 or 200
+        a.home[n] = min(cap_n, q)
+      end
+    end
+  end
   local rockets, parts = launch(col, net)
   local available = net.get_item_count(M.GUN)
+  if available >= M.COUNT and not rockets then
+    for n, q in pairs(parts) do a.home[n] = max(a.home[n] or 0, min(100, q)) end
+  end
   local step
   if not research[M.CHIP].enabled then step = "quantum research"
   elseif not live(chip) then step = "electromagnetic plant"

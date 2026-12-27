@@ -1352,10 +1352,11 @@ local PACK_LOAD = 1000
 local function on_pad(st, pack) return st.pad and st.pad.valid and st.pad.get_inventory(defines.inventory.cargo_landing_pad_main).get_item_count(pack) or 0 end
 local function demand(st, pack)
   if not (st.pad and st.pad.valid) then return PACK_LOAD end
+  local cap_n = pack == "cryogenic-science-pack" and PACK_LOAD or 400
   -- (belts and labs have had all they take when the pad keeps its four hundred: sixteen hundred more of Vulcanus were fetched while two hundred lay on Fulgora that the last
   -- of a study waited for)
-  if not st.cfg.export_kit then return on_pad(st, pack) < 400 and PACK_LOAD or 0 end
-  return max(0, 400 - on_pad(st, pack) - holds(st, pack))
+  if not st.cfg.export_kit then return on_pad(st, pack) < cap_n and PACK_LOAD or 0 end
+  return max(0, cap_n - on_pad(st, pack) - holds(st, pack))
 end
 -- Do the labs stand without this pack, and none is on its way? (`st.bare`, control.lua: the share of them that hold none.) Then a small load is worth a flight.
 local SMALL = 50

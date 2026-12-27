@@ -59,4 +59,30 @@ local all={'gleba','fulgora','aquilo'}
 assert(M.on{planets=all} and not M.on{planets={'gleba'}} and not M.on{} and M.on{industrial_exports=true})
 assert(not M.on{planets=all, industrial_exports=false, given={industrial_exports=true}})
 assert(M.on{planets=all, industrial_exports=false, given={}}, 'an older game that never said so')
+-- Full Edge armory exports via liner_pick: Vulcanus tungsten, Fulgora EM plant & superconductors, Gleba 430 fiber.
+do
+  local v = trip('vulcanus')
+  local g2, f2, a2 = trip('gleba'), trip('fulgora'), trip('aquilo')
+  local st2 = {cfg = {edge = true, aquilo_armory = true, planets = {'vulcanus', 'fulgora', 'gleba', 'aquilo'}}, ship = {polar = true}, trips = {v, f2, g2, a2}, stock_seen = {}}
+  v.col.stock_seen['tungsten-carbide'] = 120
+  local p1 = M.liner_pick(st2, v, function() return 0 end)
+  assert(p1 and p1.name == 'tungsten-carbide' and p1.amount == 120, 'liner must pick up tungsten-carbide for Aquilo armory')
+  st2.stock_seen['tungsten-carbide'] = 280
+  v.col.stock_seen['tungsten-plate'] = 120
+  local p2 = M.liner_pick(st2, v, function() return 0 end)
+  assert(p2 and p2.name == 'tungsten-plate' and p2.amount == 120, 'liner must pick up tungsten-plate for Aquilo armory')
+  f2.col.stock_seen['electromagnetic-plant'] = 1
+  local p3 = M.liner_pick(st2, f2, function() return 0 end)
+  assert(p3 and p3.name == 'electromagnetic-plant' and p3.amount == 1, 'liner must pick up spare EM plant for Aquilo armory')
+  g2.col.stock_seen[fiber] = 200
+  local p4 = M.liner_pick(st2, g2, function() return 0 end)
+  assert(p4 and p4.name == fiber and p4.amount == 200, 'liner must pick up remaining carbon-fiber up to 430')
+  -- Receive registers armory landing pad slots 8..12 and 430 fiber on slot 6.
+  local slots = {}
+  st2.pad_outer, st2.hand = true, {out = {}}
+  st2.pad = {name = 'cargo-landing-pad', valid = true, position = {x = 1, y = 2},
+    get_requester_point = function() return {sections = {{set_slot = function(i, val) slots[i] = val end}}} end}
+  M.receive(st2)
+  assert(slots[6].min == 430 and slots[8].value.name == 'tungsten-carbide' and slots[12].value.name == 'electromagnetic-plant', 'armory pad slots registered')
+end
 print('ok')

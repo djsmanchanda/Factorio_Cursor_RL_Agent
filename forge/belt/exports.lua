@@ -6,6 +6,12 @@ local goods = {
   gleba = {{fiber, 80}},
   fulgora = {{"superconductor", 60}, {"holmium-plate", 100}},
 }
+-- Full Aquilo armory + cryogenic pack exports collected by the liner in parallel with polar runs and landed at Nauvis.
+M.ARMORY = {
+  vulcanus = {{"tungsten-carbide", 280}, {"tungsten-plate", 120}},
+  fulgora = {{"electromagnetic-plant", 1}, {"superconductor", 560}, {"holmium-plate", 1200}},
+  gleba = {{fiber, 430}},
+}
 -- An itinerary with Aquilo collects them unless told otherwise: without the fiber no ship leaves for
 -- it, and nothing at home can make that. What a game says itself counts, either way.
 function M.on(cfg)
@@ -28,10 +34,20 @@ end
 -- A landing pad is a provider to robots. Register it for the home engineer
 -- too, since the hand planner counts only the inventories it can visit.
 function M.receive(st)
-  if not M.enabled(st) or not st.pad_outer or not st.pad or not st.pad.valid or st.export_pad == st.pad then return end
+  if not M.enabled(st) or not st.pad_outer or not st.pad or not st.pad.valid then return end
+  local armory = st.cfg and (st.cfg.edge or st.cfg.aquilo_armory)
+  local want_ver = armory and 2 or 1
+  if st.export_pad == st.pad and (st.export_pad_ver or 1) >= want_ver then return end
   local point = st.pad.get_requester_point()
   local sec = point.sections[1] or point.add_section()
-  sec.set_slot(6, {value={type="item",name=fiber,quality="normal"}, min=80, import_from=storage.world or "nauvis"})
+  local loc = storage.world or "nauvis"
+  sec.set_slot(6, {value={type="item",name=fiber,quality="normal"}, min=armory and 430 or 80, import_from=loc})
+  if armory then
+    local extra = {{"tungsten-carbide", 280}, {"tungsten-plate", 120}, {"superconductor", 560}, {"holmium-plate", 1200}, {"electromagnetic-plant", 1}}
+    for i, item in ipairs(extra) do
+      sec.set_slot(7 + i, {value={type="item",name=item[1],quality="normal"}, min=item[2], import_from=loc})
+    end
+  end
   if st.hand then
     local found = false
     for _,q in ipairs(st.hand.out) do if q.ent.e == st.pad then found = true end end
@@ -40,7 +56,7 @@ function M.receive(st)
       st.hand.out[#st.hand.out+1] = {ent={n=st.pad.name,e=st.pad,x=x,y=y},x=x,y=y}
     end
   end
-  st.export_pad = st.pad
+  st.export_pad, st.export_pad_ver = st.pad, want_ver
 end
 
 local function home(st,n)
@@ -82,6 +98,33 @@ function M.pick(st,t,holds,now)
     local delta = target - holds(st,n)
     if delta > 0 and (t.col.stock_seen[n] or 0) >= delta then
       return {name=n, target=target, amount=delta}
+    end
+  end
+end
+-- Collect remaining armory and holmium supplies on the liner's regular inner-planet runs
+-- and drop them at the Nauvis landing pad for the polar ship to carry to Aquilo.
+function M.liner_pick(st, t, holds)
+  if not M.enabled(st) or not st.cfg or not (st.cfg.edge or st.cfg.aquilo_armory) then return end
+  if not t or not t.first or not M.ARMORY[t.world] or not (t.col and t.col.silo and t.col.silo.valid) then return end
+  local aqu_col
+  for _, q in ipairs(st.trips or {}) do if q.world == "aquilo" and q.col then aqu_col = q.col end end
+  local aqu_done = aqu_col and aqu_col.armory and aqu_col.armory.ready
+  local ship_hub = st.ship and st.ship.p and st.ship.p.valid and st.ship.p.hub and st.ship.p.hub.get_inventory(defines.inventory.hub_main)
+  for _, v in ipairs(M.ARMORY[t.world]) do
+    local n, total = v[1], v[2]
+    if not (aqu_done and n ~= "holmium-plate") then
+      local in_polar = ship_hub and ship_hub.get_item_count(n) or 0
+      local on_aqu = aqu_col and ((aqu_col.stock_seen or {})[n] or 0) or 0
+      if n == "electromagnetic-plant" and aqu_col and aqu_col.role and aqu_col.role["quantum-processor"] and aqu_col.role["quantum-processor"].valid then on_aqu = on_aqu + 1 end
+      local already = home(st, n) + holds(n) + in_polar + on_aqu
+      if n == fiber then already = already + 20 * (home(st, turret) + (ship_hub and ship_hub.get_item_count(turret) or 0)) end
+      local gap = total - already
+      local min_lot = n == "electromagnetic-plant" and 1 or math.min(gap, 50)
+      local stock = (t.col.stock_seen or {})[n] or 0
+      if gap > 0 and stock >= min_lot then
+        local take = math.min(gap, stock, n == "electromagnetic-plant" and 1 or 200)
+        return {name = n, target = holds(n) + take, amount = take}
+      end
     end
   end
 end

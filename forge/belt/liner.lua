@@ -9,6 +9,8 @@ local E = require("engine")
 local S = require("space")
 local Ship = require("ship")
 local C = require("colony")
+local ok_exp, Exports = pcall(require, "exports")
+Exports = ok_exp and Exports or {}
 local L = {}
 local max, min, ceil = math.max, math.min, math.ceil
 local PACKS, FEW, SMALL, HOLD, TILE, STARTER = 1000, 200, 50, 20, "space-platform-foundation", "space-platform-starter-pack"
@@ -143,6 +145,10 @@ local function available(st, i)
   local t = st.trips[i]
   return running(t) and t.col.pad and t.col.pad.valid and not taken(st, i)
 end
+local function armory_pick(st, view, t, X)
+  if not Exports.liner_pick then return nil end
+  return Exports.liner_pick(st, t, function(n) return X.holds(view, n) end)
+end
 local function next_stop(st, o, view, X)
   -- (first where the pack lies that the labs are out of, as often as not)
   if not o.urged then for i, t in ipairs(st.trips) do
@@ -157,7 +163,7 @@ local function next_stop(st, o, view, X)
     local i = ((o.last or 0) + k - 1) % #st.trips + 1
     local t = st.trips[i]
     if available(st, i) and (o.retry ~= i or game.tick >= o.retry_t) then
-      if next(t.col.want) or science(st, view, t, X) >= FEW then return i end
+      if next(t.col.want) or science(st, view, t, X) >= FEW or armory_pick(st, view, t, X) then return i end
     end
   end
   return 0
@@ -266,9 +272,14 @@ local function serve(st, o, X)
   -- (a hold that is all but full asks for no more: less than a rocket's smallest load never comes, and it waited its whole time for that)
   local held, there = X.holds(view, pack), pickup and 0 or science(st, view, t, X)
   local few = X.starved(st, pack) and SMALL or FEW
-  order(st, view, o.back, there >= few and {[pack] = held + there} or {}, t.world, few, X)
+  local exp = not pickup and (there < few or o.multi) and armory_pick(st, view, t, X) or nil
+  if exp and (there < few or (exp.name == "electromagnetic-plant")) then
+    order(st, view, o.back, {[exp.name] = exp.target}, t.world, exp.amount, X)
+  else
+    order(st, view, o.back, there >= few and {[pack] = held + there} or {}, t.world, few, X)
+  end
   if here == home() and o.multi then
-    local useful = there >= few
+    local useful = there >= few or exp ~= nil
     for n in pairs(o.list) do if t.col.want[n] and X.holds(view, n) > 0 then useful = true end end
     if o.p.paused ~= (not useful) then o.p.paused = not useful end
   end
