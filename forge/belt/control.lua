@@ -23,6 +23,7 @@ local Hand = require("hand")
 local Ring = require("ring")
 local X = require("expedition")
 local Ahead = require("ahead")
+local PackBelt = require("packbelt")
 local Liner = require("liner")
 local CoalNet = require("coalnet")
 local R = require("router")
@@ -1806,6 +1807,7 @@ local function plan(st)
   study(st)
   expand(st)
   S.tick(st, promote); S.grow(st, select(2, G.target(st)))
+  PackBelt.tick(st)
   refill(st)
   more_oil(st)
   G.tick(st, function(key) return open_line(st, key) end, power_up)
@@ -2104,6 +2106,7 @@ local function plan(st)
   end
   local kept_base = not st.hand and not st.tapped["advanced-circuit"] and not K.locked("passive-provider-chest") and st.vital_open or 0
   local hand_away = st.hand and st.hand.away
+  local later_utility = X.first_silo(st)
   local gone = Fleet.beyond(st)   -- (what robots cannot reach takes nobody's place)
   local space_busy_open = (st.orbit and st.orbit.step ~= "run")
     or (st.ship and st.ship.step ~= "ready" and not (st.hand and st.hand.away))
@@ -2215,6 +2218,7 @@ local function plan(st)
       if ukind == "freight" and X.busy(st) then ready = false end
       if ukind == "burn" and ustage >= E.LATER and ok and not u.poles and not hang[id] and not u.first and not surplus(st) then ready = false end
       if u.bom["electric-furnace"] and (bare[ukind:match("^(.*)%-smelt$") or ""] or 1e9) <= ustage then ready = false end
+      if ok and later_utility and ukind:find("^c%-utility") then ready = false end
       if ukind == "retire" and game.tick - (st.tapped[u.tag] or -1e9) > 1200 then ready = false end
       if u.mw > 0.2 and not STEADY[ukind] and st.live_mw + u.mw > cap and u.mw > 0.2 and game.tick - st.t0 > 5400 then ready = false; held = held or i end
       -- with every robot out, one more open piece only holds up those before it

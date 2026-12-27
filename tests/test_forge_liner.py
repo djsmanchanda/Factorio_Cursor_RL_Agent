@@ -8,3 +8,11 @@ def test_liner():
 
 def test_silo_share():
     run_lua("forge_silo_share.lua")
+
+
+def test_pack_belt():
+    run_lua("forge_packbelt.lua")
+
+
+def test_belt_mouths():
+    run_lua("forge_mouths.lua")

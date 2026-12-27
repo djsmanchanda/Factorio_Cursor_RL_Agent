@@ -177,6 +177,8 @@ M.defaults = {
   -- Four habits of the opening that came after the fastest run so far (80eab1f7, Vulcanus at tick 1,269,000 on rich-4). With the same drawing the later code laid 9 of 33 steel belts
   -- by tick 800,000 where that one had laid them all: its red circuits went into 55 speed modules, its roboports were 12 for 22, and the engineer walked without an exoskeleton.
   tile_hold = true,                        -- no platform tiles beyond what is drawn while structures are short (ahead.lua)
+  silo_share = 0.8,                        -- of what the silo eats at full speed: the mines and furnaces that are built before it, the rest after the first platform
+  utility_late = false,                    -- the row for utility packs only once the first colony has its silo
   study_pause = true,                      -- no studies beyond the silo until the first platform is ordered
   early_modules = true,                    -- speed modules in the first science rows and the workshop while the factory is still being built
   engine_reserve = true,                   -- electric engines for the silo before robots

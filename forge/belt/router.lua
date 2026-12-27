@@ -94,6 +94,8 @@ end
 local TURN = 6
 local function search_belt(st, sx, sy, sd, gx, gy, gd, ban, lane)
   local occ, ugb = st.occ, st.ugb
+  -- (tiles that a dead end of another belt pushes into: design.lua, `mouths`)
+  local mouth, goal = st.mouth or {}, k2(gx, gy)
   norm_ug(ugb)
   local hot, bad, wet, slim = T.hot, T.bad, T.wet, T.slim
   local trunks, tree_cost = T.trunks(), R.TREE_COST
@@ -113,7 +115,7 @@ local function search_belt(st, sx, sy, sd, gx, gy, gd, ban, lane)
       local k = x * 4096 + y
       local v = tval[k]
       if v ~= nil then return v end
-      if occ[k] or ban[k] or (lane and not lane[k]) then tval[k] = -1; return -1 end
+      if occ[k] or ban[k] or (lane and not lane[k]) or mouth[k] and k ~= goal then tval[k] = -1; return -1 end
       local x0, y0 = x + TR, y + TR
       if x0 < 0 or y0 < 0 or x0 > max_coord or y0 > max_coord then
         -- outside survey: clear=false, only wet/slim could allow (never populated outside survey)
@@ -138,7 +140,7 @@ local function search_belt(st, sx, sy, sd, gx, gy, gd, ban, lane)
       local k = x * 4096 + y
       local v = tval[k]
       if v ~= nil then return v end
-      if occ[k] or ban[k] or (lane and not lane[k]) or not (T.firm(x, y, 1, 1) or T.thin(x, y)) then tval[k] = -1; return -1 end
+      if occ[k] or ban[k] or (lane and not lane[k]) or mouth[k] and k ~= goal or not (T.firm(x, y, 1, 1) or T.thin(x, y)) then tval[k] = -1; return -1 end
       v = (T.any_ore(x, y, 1, 1) > 0 and ore_cost or 0) + (bad[k] and bad_cost or 0) + (wet and wet[k] and wet_cost or 0)
       tval[k] = v
       return v

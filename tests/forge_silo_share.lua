@@ -55,4 +55,14 @@ assert(not X.ride_lacks(col, {["rocket-fuel"] = 100}, {["rocket-fuel"] = 60}), "
 assert(not X.ride_lacks(col, {pipe = 20}, {}), "nothing else is waited for")
 col.hand.away = true; assert(not X.ride_lacks(col, {["rocket-fuel"] = 100}, {}), "nobody waits there")
 col.hand.away, col.silo.rocket_parts = false, 50; assert(not X.ride_lacks(col, {["rocket-fuel"] = 100}, {}), "his rocket stands ready")
+
+-- Utility packs wait for the first colony's silo, not for ever and not without a journey.
+local far = {cfg = {utility_late = true, planets = {"vulcanus"}}, t0 = 0, trips = {}}
+game.tick = 1000000
+assert(X.first_silo(far), "nobody has landed yet")
+far.trips[1] = {col = {}}; assert(X.first_silo(far), "landed, no silo")
+far.trips[1].col.silo = {valid = true}; assert(not X.first_silo(far))
+far.trips = {}; game.tick = 2400001; assert(not X.first_silo(far), "not for ever")
+game.tick = 1000000; far.cfg.planets = nil; assert(not X.first_silo(far))
+far.cfg = {planets = {"vulcanus"}}; assert(not X.first_silo(far), "off")
 print("ok")

@@ -607,6 +607,21 @@ local function shareable(cfg, r, row, peer)
   return true
 end
 
+-- The belts beside a row end behind its last machine and point at the tile after it. A belt that is laid across that tile gets all they carry: iron and copper of a row of circuits
+-- went to the labs on the belt for military packs, stood before the arm there, and no ship ever left. Pipes, poles and belts underground may pass.
+local function mouths(st, p)
+  if not st.mouth then return end
+  local spec = setmetatable({product = false, export = false}, {__index = p.spec})
+  local list = p.spec.fluid and B.fluid_belts(p.F, spec, p.cells, p.row.joint) or B.row_belts(p.F, spec, 0, p.cells - 1, p.row.joint)
+  local d, own = p.F:dir(4), {}
+  local dx, dy = R.DX[floor(d / 4) + 1], R.DY[floor(d / 4) + 1]
+  for _, e in ipairs(list) do own[k2(floor(e.x), floor(e.y))] = true end
+  for _, e in ipairs(list) do
+    local k = k2(floor(e.x) + dx, floor(e.y) + dy)
+    if e.n == "transport-belt" and e.d == d and not own[k] then E.set(st, "mouth", k, true) end
+  end
+end
+D._mouths = mouths
 local function place_row(st, b, r, row, peer, previous)
   local cells = row.take * #r.pattern + (r.tail and 1 or 0)
   if st.cfg.compact_rows ~= false then r = B.compact(r) end
@@ -1614,7 +1629,7 @@ end
 
 ---------------------------------------------------------------- the whole design
 local function reset(st)
-  st.occ, st.fl, st.ug, st.ugb, st.pumps, st.wells = {}, {}, {}, {}, {}, {}
+  st.occ, st.fl, st.ug, st.ugb, st.pumps, st.wells, st.mouth = {}, {}, {}, {}, {}, {}, {}
   for k in pairs(st.start_occ) do st.occ[k] = true end
 end
 
@@ -2025,6 +2040,8 @@ local function attempt(st, site, P)
         if paired then p, paired = paired, nil
         elseif shareable(st.cfg, r, row, peer) then p, paired = place_row(st, b, r, row, peer, previous) end
         if not p then p = place_row(st, b, r, row) end
+        if p then mouths(st, p) end
+        if paired then mouths(st, paired) end
         previous = p
         d.rows[#d.rows + 1] = p
         if p and row.out then row.out.rows = row.out.rows or {}; table.insert(row.out.rows, p) end
@@ -2538,10 +2555,10 @@ function D.plant(st, n, x, y)
   return done, not done and "no site" or nil
 end
 -- The grid as it stands, to come back to when a second bus does not fit.
-local GRIDS = {"occ", "fl", "ug", "ugb", "wells"}
+local GRIDS = {"occ", "fl", "ug", "ugb", "wells", "mouth"}
 function D.mark(st)
   local m = {pumps = #st.pumps}
-  for _, g in ipairs(GRIDS) do local c = {}; for k, v in pairs(st[g]) do c[k] = v end; m[g] = c end
+  for _, g in ipairs(GRIDS) do local c = {}; for k, v in pairs(st[g] or {}) do c[k] = v end; m[g] = c end
   return m
 end
 function D.restore(st, m)

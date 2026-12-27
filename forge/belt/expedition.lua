@@ -864,6 +864,14 @@ local function orders(st, s, list, from, least, ahead)
   s.slots = rows(sec, list, from, least, ahead, st)
 end
 
+-- Does the first colony still wait for its silo? Its three hundred processing units and the structures of its rocket are what utility packs are made of too, and nothing on the way there
+-- studies with those. (The row for them came up while the engineer stood on Vulcanus with everything built but the silo, and took every other processing unit.)
+X.PATIENT = 2400000
+function X.first_silo(st)
+  if not st.cfg.utility_late or not st.cfg.planets or not st.cfg.planets[1] or game.tick - (st.t0 or 0) > X.PATIENT then return false end
+  local t = st.trips and st.trips[1]
+  return not (t and t.col and t.col.silo and t.col.silo.valid)
+end
 -- What this load still lacks of the parts for the rocket of an engineer who waits beside his silo, nil when nothing.
 function X.ride_lacks(col, load, held)
   if not (col and col.silo and col.silo.valid and (col.silo.rocket_parts or 0) < 50 and col.hand and not col.hand.away) then return nil end
