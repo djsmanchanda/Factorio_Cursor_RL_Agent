@@ -141,9 +141,27 @@ for _, size in ipairs{"medium", "small"} do
   end
 end
 
+-- An arm that has taken what its machine has no use for never moves again. Back into the hub with it.
+local function free(p, ents)
+  local hub = p.hub.get_inventory(defines.inventory.hub_main)
+  for _, e in ipairs(ents) do
+    local held = e.n == "inserter" and e.e and e.e.valid and e.e.held_stack
+    local to = held and held.valid_for_read and e.e.drop_target
+    local recipe = to and to.type == "assembling-machine" and to.get_recipe()
+    if recipe then
+      local fits = false
+      for _, i in pairs(recipe.ingredients) do fits = fits or i.name == held.name end
+      if not fits and hub.insert(held) == held.count then
+        E.log{event = "ship", step = "frees an arm", item = held.name, at = {e.x, e.y}}
+        held.clear()
+      end
+    end
+  end
+end
 function P.tend(p, ents)
   local open = S.tend(p, ents)
   local roles = {}
+  if game.tick % 600 < 60 then free(p, ents) end
   for _, e in ipairs(ents) do if e.role == "melt" and e.e and e.e.valid and e.e.direction ~= e.d then e.e.direction = e.d end end
   for _, e in ipairs(ents) do if e.role and e.e and e.e.valid then roles[e.role] = e.e end end
   if roles.water and roles.propellant and roles.oxidizer and not roles.oxidizer.get_control_behavior() then

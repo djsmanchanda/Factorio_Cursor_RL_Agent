@@ -61,7 +61,8 @@ function M.plan(grown, hauler)
     end
   end
   -- ice to water, and that under the arms of the hub to both plants
-  put("inserter", -5, 3, EA); put("chemical-plant", -8, 2, W, 3, 3, {recipe = "ice-melting"})
+  -- (each of these three arms takes its own kind only: while a refit moved the melter one of them took a cargo bay out of the hub, held it for good, and the ship drifted home without water)
+  put("inserter", -5, 3, EA, 1, 1, {filter = "ice"}); put("chemical-plant", -8, 2, W, 3, 3, {recipe = "ice-melting"})
   if hauler then for i = 1, M.BAYS do put("cargo-bay", -4 - 4 * i, -2, N, 4, 4) end end
   put("pipe", -5, 4); put("pipe-to-ground", -4, 4, W); put("pipe-to-ground", 0, 4, EA); put("pipe", 1, 4)
   -- Magazines from ore, on their own: down a belt past four furnaces, and the plates come back to a machine that puts nothing but magazines into the hub. (Plates
@@ -77,8 +78,8 @@ function M.plan(grown, hauler)
   end
   -- fuel on the left, oxidizer on the right, magazines between them
   -- (at full speed the guns have too little time: no carbon goes into the fuel while it flies faster than its pace)
-  put("inserter", -3, 4, N, 1, 1, {gate = "signal-V", virtual = true, keep = M.PACE}); put("chemical-plant", -5, 5, N, 3, 3, {recipe = "thruster-fuel"})
-  put("inserter", 3, 4, N); put("chemical-plant", 1, 5, N, 3, 3, {recipe = "thruster-oxidizer"})
+  put("inserter", -3, 4, N, 1, 1, {filter = "carbon", gate = "signal-V", virtual = true, keep = M.PACE}); put("chemical-plant", -5, 5, N, 3, 3, {recipe = "thruster-fuel"})
+  put("inserter", 3, 4, N, 1, 1, {filter = "iron-ore"}); put("chemical-plant", 1, 5, N, 3, 3, {recipe = "thruster-oxidizer"})
   put("fast-inserter", -2, 4, N, 1, 1, {filter = "iron-plate", gate = "iron-plate", above = 0}); put("inserter", -1, 4, SO, 1, 1, {gate = M.AMMO, keep = M.KEEP})
   put("assembling-machine-2", -2, 5, N, 3, 3, {recipe = M.AMMO})
   put("pipe", -5, 8); put("pipe", -4, 8); put("pipe", 1, 8)
