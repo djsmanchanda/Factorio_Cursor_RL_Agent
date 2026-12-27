@@ -17,6 +17,6 @@ def test_fiber_placement(rotation):
     assert not check_plan.unpowered(entities)
 
 
-@pytest.mark.parametrize("case", ["saves", "production"])
+@pytest.mark.parametrize("case", ["saves", "late", "production"])
 def test_fiber_control(case):
     run_lua("forge_fiber.lua", case)

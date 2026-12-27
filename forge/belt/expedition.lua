@@ -22,6 +22,7 @@ local Polar, Nuclear, Edge = require("polar"), require("nuclear"), require("edge
 local Manifest = require("manifest")
 local Handoff = require("handoff")
 local Exports = require("exports")
+local Rocketry = require("rocketry")
 local Biolabs = require("biolabs")
 local X = {}
 local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, math.ceil
@@ -1216,10 +1217,37 @@ end
 local PACK_LOAD = 1000
 -- The pad asks for 400. Do not request another rocket for a full pad
 -- on a supply visit. Old science in the hold can displace an entire kit.
+local function on_pad(st, pack) return st.pad and st.pad.valid and st.pad.get_inventory(defines.inventory.cargo_landing_pad_main).get_item_count(pack) or 0 end
 local function demand(st, pack)
-  if not st.cfg.export_kit or not (st.pad and st.pad.valid) then return PACK_LOAD end
-  local on_ground = st.pad.get_inventory(defines.inventory.cargo_landing_pad_main).get_item_count(pack)
-  return max(0, 400 - on_ground - holds(st, pack))
+  if not (st.pad and st.pad.valid) then return PACK_LOAD end
+  -- (belts and labs have had all they take when the pad keeps its four hundred: sixteen hundred more of Vulcanus were fetched while two hundred lay on Fulgora that the last
+  -- of a study waited for)
+  if not st.cfg.export_kit then return on_pad(st, pack) < 400 and PACK_LOAD or 0 end
+  return max(0, 400 - on_pad(st, pack) - holds(st, pack))
+end
+-- Do the labs stand without this pack, and none is on its way? (`st.bare`, control.lua: the share of them that hold none.) Then a small load is worth a flight.
+local SMALL = 50
+function X.starved(st, pack)
+  if not (st.bare and (st.bare[pack] or 0) >= 0.3 and st.outer_in and st.outer_in[pack]) or on_pad(st, pack) >= SMALL then return false end
+  local o = st.liner
+  local coming = holds(st, pack) + (o and o.p and o.p.valid and holds({ship = o}, pack) or 0)
+  return coming < SMALL
+end
+-- What has really come down: whatever leaves the hold of a ship over home. Production and loads say little, as packs travel to and fro in a full hold.
+local function receive(st)
+  local home = storage.world or "nauvis"
+  st.received = st.received or {}
+  for _, o in ipairs{st.ship or false, st.liner or false} do if o and o.p and o.p.valid and o.p.hub then
+    local at = o.p.space_location and o.p.space_location.name == home
+    local seen = o.packs_seen or {}
+    for _, n in ipairs(X.PACKS) do
+      local q = holds({ship = o}, n)
+      if (at or seen.at) and q < (seen[n] or 0) then st.received[n] = (st.received[n] or 0) + seen[n] - q end
+      seen[n] = q
+    end
+    seen.at = at
+    o.packs_seen = seen
+  end end
 end
 -- The engineer goes up with a rocket of the colony. His pockets go into the landing pad first, and so does what the rocket already holds.
 local function lift(st, t)
@@ -1257,6 +1285,7 @@ local function worth(st, t)
   -- (not for more while the last load still lies up there: the labs have enough)
   if st.trips[st.ship.pick or 0] == t then return true end
   if Exports.pick(st, t, holds, game.tick) then return true end
+  if n >= SMALL and X.starved(st, P.PACK) then return true end
   -- With no further mining strip, the last batch may never reach the usual dispatch quantity.
   if n >= (t.first and not t.col.no_strip and P.LOAD or 200) and holds(st, P.PACK) < P.LOAD and demand(st, P.PACK) >= 200 then return true end
   -- whatever it is, after ten minutes somebody is standing about for want of it
@@ -1442,6 +1471,14 @@ local function line(st)
       -- (a colony with a freighter of its own needs the hauler only to fetch the engineer)
       local function due(q) return q.step == "run" and game.tick >= (q.retry or 0) and not Liner.serves(st, q) and worth(st, q) end
       for i, q in ipairs(st.trips) do if i ~= s.last and due(q) then s.route = i end end
+      -- The pack that keeps the labs waiting goes before what is only plenty. (Not three times running: the other colonies live on these flights too.)
+      if (s.urged or 0) < 2 then for i, q in ipairs(st.trips) do
+        if q.step == "run" and q.col and C.PLANET[q.world].PACK and X.starved(st, C.PLANET[q.world].PACK) and due(q) then
+          s.route, s.urged = i, (s.urged or 0) + 1
+          E.log{event = "ship", step = "urged", to = q.world, packs = q.col.stock_seen[C.PLANET[q.world].PACK]}
+          break
+        end
+      end else s.urged = nil end
       -- First of all the colony where the engineer has work left and lacks something for it: all that comes after waits for him. (Three plates short on Gleba, he watched the
       -- hauler go to Vulcanus and back twice.)
       if st.cfg.crew_first ~= false then for i, q in ipairs(st.trips) do
@@ -1620,7 +1657,7 @@ local function line(st)
       -- a manifest the silo could not fill. A science pickup is useful too.
       if not passenger and next(s.load) then
         local pack = C.PLANET[t.world].PACK
-        local useful = min(demand(st, pack), t.col.stock_seen[pack] or 0) >= 200
+        local useful = min(demand(st, pack), t.col.stock_seen[pack] or 0) >= (X.starved(st, pack) and SMALL or 200)
         for n in pairs(s.load) do if (held[n] or 0) > 0 and (t.col.want[n] or 0) > 0 then useful = true end end
         if not useful and not Exports.pick(st, t, holds, game.tick) then
           t.retry, s.route = game.tick + 3600, nil
@@ -1646,7 +1683,7 @@ local function line(st)
       -- (nor do packs take the engineer's while there is nothing for another one)
       local h = t.col.hand
       local crew = h and not h.away and st.cfg.export_first ~= true and not Handoff.spare(t.col, C.PLANET[t.world])
-      s.goal = not s.export and not crew and s.pick ~= s.route and n >= 200 and n + holds(st, pack) or 0
+      s.goal = not s.export and not crew and s.pick ~= s.route and n >= (X.starved(st, pack) and SMALL or 200) and n + holds(st, pack) or 0
       if s.export then
         orders(st, s, {[s.export.name] = s.export.target}, at, s.export.amount)
         E.log{event = "export", step = "ordered", world = t.world, item = s.export.name, amount = s.export.amount}
@@ -1788,8 +1825,9 @@ local function respawn(st)
 end
 function X.tick(st)
   if not st.cfg.planets or not (st.silo and st.silo.valid) then return end
+  receive(st)
   if (game.tick - st.t0) % 600 == 0 then
-    for _, world in ipairs(st.cfg.planets) do if world == "aquilo" then Nuclear.tick(st) end end
+    for _, world in ipairs(st.cfg.planets) do if world == "aquilo" then Nuclear.tick(st); Rocketry.tick(st) end end
   end
   if not (st.miles.space or st.cfg.bench == "planets") then
     if st.hand and not st.ship and not st.ship_parts and game.tick % 600 < st.cfg.plan_every then ship(st) end
@@ -1916,6 +1954,7 @@ function X.report(st)
     for i, q in ipairs(st.dock) do o.mix[i] = {arm = q.arm.e.status, energy = q.arm.e.energy, chest = q.chest.e.get_inventory(defines.inventory.chest).get_contents(), net = q.chest.e.logistic_network and q.chest.e.logistic_network.network_id, held = q.arm.e.held_stack.valid_for_read and q.arm.e.held_stack.name} end
   end
   for i, t in ipairs(st.trips or {}) do o.trips[i] = {t.world, t.step, t.col and t.col.landed and C.report(t.col) or nil} end
+  o.received, o.bare = st.received, st.bare
   return o
 end
 return X

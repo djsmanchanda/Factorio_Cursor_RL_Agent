@@ -1,5 +1,6 @@
 -- Path: forge/belt/biolabs.lua | Purpose: Prepare a spawner capture and feed one biolab from a working Nauvis row.
 local E, T = require("engine"), require("terrain")
+local Exports = require("exports")
 local B = {}
 local AG, FLUX, ROCKET = "agricultural-science-pack", "bioflux", "capture-robot-rocket"
 local EGG, LAB, FUEL = "biter-egg", "biolab", "uranium-fuel-cell"
@@ -36,7 +37,7 @@ local function close(st)
   st.bio_arm = nil
 end
 local function stage(st, b)
-  if not st.cfg.industrial_exports or not live(st.pad) or st.export_pad ~= st.pad then
+  if not Exports.on(st.cfg) or not live(st.pad) or st.export_pad ~= st.pad then
     b.tap = "industrial exports unavailable"
     return close(st)
   end
@@ -73,7 +74,7 @@ end
 -- Only at an existing stop with no passenger, mandatory export or science
 -- shipment due. This is never a reason to send a ship or delay the refit.
 function B.pick(st, t, holds, science)
-  if not st.cfg.biolabs or not st.cfg.industrial_exports or t.world ~= "gleba" or not t.first
+  if not st.cfg.biolabs or not Exports.on(st.cfg) or t.world ~= "gleba" or not t.first
     or not st.ship.polar or st.ship.pick or science >= 200 or not live(st.bio_pad) or st.bio_pad ~= st.pad
     or not st.bio_staged or st.bio_received or game.tick < (t.export_retry or 0) then return end
   local silo = t.col.silo

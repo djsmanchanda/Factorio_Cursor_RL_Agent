@@ -46,6 +46,8 @@ local function remote(col, net, surface)
   for _,list in ipairs{col.queue,col.active} do
     for _,id in ipairs(list) do
       local u = col.units[id]
+      -- (what is `aside` he may leave undone, unless he came back for just that)
+      if u.aside and not col.crew_for then goto next end
       -- Never strand gathering, a recipe change, terrain work or a hand load.
       if u.act or u.tiles or u.remove or u.takes or u.fold or u.swap then return false end
       for _,l in pairs(u.loads or {}) do if l.q > 0 then return false end end
@@ -61,6 +63,7 @@ local function remote(col, net, surface)
           need[item] = (need[item] or 0) + 1
         end
       end
+      ::next::
     end
   end
   for n,q in pairs(need) do if net.get_item_count(n) < q then return false end end
@@ -84,6 +87,7 @@ function H.ready(col, P, now)
   if not live(silo) or not live(pad) then return false,"port" end
   if not h or h.away or not live(h.c) or h.c.crafting_queue_size > 0 or h.flee then return false,"engineer" end
   if silo.rocket_silo_status ~= defines.rocket_silo_status.rocket_ready then return false,"ride" end
+  if col.crew_for then return false, col.crew_for end
   local surface = silo.surface
   local net = surface.find_logistic_network_by_position({col.base.x,col.base.y},"player")
   if not net or net.all_construction_robots < 1 or net.all_logistic_robots < 1 or
@@ -127,6 +131,6 @@ function H.observe(col, P, stats, now)
   local waiting = (col.stock_seen[P.PACK] or 0) >= 200
   local broken = not live(col.silo) or not live(col.pad) or not live(col.role.packs)
   local stalled = broken or not waiting and now - math.max(col.departed,f.last) >= 18000
-  if stalled then col.rescue = col.rescue or now else col.rescue = nil end
+  if stalled or col.crew_for then col.rescue = col.rescue or now else col.rescue = nil end
 end
 return H

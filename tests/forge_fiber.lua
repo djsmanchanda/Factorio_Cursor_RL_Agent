@@ -3,6 +3,7 @@ script = {register_metatable = function() end}
 defines = {inventory = {hub_main = 1, cargo_landing_pad_main = 2, cargo_unit = 3},
   cargo_destination = {surface = 4}, entity_status = {no_fuel = 5}}
 storage = {world = "gleba", F = {}}
+game = {forces = {player = {technologies = {}}}}
 local sizes = {biochamber = 3, ["heating-tower"] = 3, ["assembling-machine-2"] = 3}
 prototypes = {entity = setmetatable({}, {__index = function(_, n)
   return {tile_width = sizes[n] or 1, tile_height = sizes[n] or 1}
@@ -65,12 +66,30 @@ if arg[1] == "plan" then
     elseif e.filter == "carbon" then assert(src.n == "requester-chest" and src.ask.carbon == 54 and dst == m)
     else assert(e.filter == "carbon-fiber" and src == m and dst.n == "passive-provider-chest") end
   end end
+elseif arg[1] == "late" then
+  -- The ground is kept, and nothing of it is built before the first science.
+  local col, F = site(0)
+  local n = #col.queue
+  fiber.reserve(col, F)
+  assert(col.fiber.parts and #col.queue == n)
+  col.landed, col.hand, col.role.science = 1, {}, {valid = true, products_finished = 0}
+  game.surfaces = {gleba = {}}
+  fiber.tend(col); assert(#col.queue == n, "science first")
+  col.hand.away, col.role.science.products_finished = true, 1
+  fiber.tend(col); assert(#col.queue == n and not col.crew_for, "nobody is there, and nobody waits for it yet")
+  game.forces.player.technologies["planet-discovery-aquilo"] = {researched = true}
+  fiber.tend(col); assert(col.crew_for == "carbon-fiber", "now somebody has to come back")
+  col.hand.away = nil
+  fiber.tend(col); assert(#col.queue > n and not col.fiber.parts)
+  for i = n + 1, #col.queue do assert(col.units[col.queue[i]].aside, "he need not stay for it") end
+  col.role.fiber = {valid = true, get_item_count = function() return 0 end, crafting_progress = 0}
+  fiber.tend(col); assert(not col.crew_for, "it stands")
 elseif arg[1] == "saves" then
   local col, F = site(0)
-  col.cfg.industrial_exports = nil
+  col.cfg.industrial_exports, col.cfg.given = false, {industrial_exports = true}
   fiber.reserve(col, F); fiber.draw(col, F); fiber.tend(col)
   assert(not col.fiber and #col.queue == 1)
-  col.cfg.industrial_exports, col.cfg.planets = true, {"gleba"}
+  col.cfg.industrial_exports, col.cfg.given, col.cfg.planets = nil, nil, {"gleba"}
   fiber.reserve(col, F); fiber.draw(col, F); fiber.tend(col)
   assert(not col.fiber and #col.queue == 1)
   for rot = 0, 3 do

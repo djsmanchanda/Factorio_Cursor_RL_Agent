@@ -2,7 +2,7 @@
 local M = {}
 M.defaults = {
   plan_every = 30, report_every = 1800,
-  industrial_exports = false,             -- collect polar cargo on inner-planet trips before refitting
+  industrial_exports = nil,               -- polar cargo from the inner planets before the refit: by itself with Aquilo in `planets`, true or false decides (exports.lua)
   trace_ticks = false,                     -- opt-in state changes every tick in ticks.tsv (forge/README.md)
   biolabs = false,                        -- one experimental Nauvis lab after Aquilo discovery (BIOLABS.md)
   max_ticks = 400000, stop_at = "mp4",

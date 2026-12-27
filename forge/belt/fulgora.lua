@@ -6,6 +6,7 @@ local K = require("tech")
 local R = require("router")
 local T = require("terrain")
 local frame = require("frame")
+local Exports = require("exports")
 local abs, min, max, floor, ceil = math.abs, math.min, math.max, math.floor, math.ceil
 local N, EAST, S, W = 0, 4, 8, 12
 local EMP, PACK, PLATE = "electromagnetic-plant", "electromagnetic-science-pack", "holmium-plate"
@@ -409,7 +410,7 @@ end
 
 local function draw(col, site, n, sinks, scale, tail)
   local G, s = site.G, E.surface()
-  local all, groups, fluids, width = F.line(G, n, sinks, col.cfg.industrial_exports, nil, tail)
+  local all, groups, fluids, width = F.line(G, n, sinks, Exports.on(col.cfg), nil, tail)
   local cx, cy = G:at(width / 2, 0)
   col.hub, col.vault, col.sinks, col.tail = {x = cx, y = cy}, site.vault, sinks + tail - 1, tail
   -- Ancient attractors aren't simple rocks and protect the initial drop before the first craft.
@@ -597,7 +598,7 @@ local function exports(col)
   if not (r.plate_feed and r.plate_feed.valid and r.plate_store and r.plate_store.valid
       and r.conductor_export and r.conductor_export.valid and r.conductor_store and r.conductor_store.valid) then return end
   local packs = r[PACK]
-  local step = col.cfg.industrial_exports and packs and packs.valid and floor(packs.products_finished / 6) or 0
+  local step = Exports.on(col.cfg) and packs and packs.valid and floor(packs.products_finished / 6) or 0
   local earned = max(0, step - (col.export_step or 0))
   col.export_step = step
   col.export_stock = col.export_stock or {}

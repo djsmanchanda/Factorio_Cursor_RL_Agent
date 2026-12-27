@@ -306,13 +306,16 @@ end
 -- Utility packs set the pace of the way to Aquilo, and structures that of utility packs. The search above starts from what most labs miss: that was always another pack, and while
 -- anything is being built it does not start at all. Two and a half million ticks long every structure machine worked without a pause and one utility machine in four stood
 -- without structures, with the labs at a tenth of what they can do. These two areas are looked at by themselves, a step at a time.
-local PACE = {"c-structure/low-density-structure", "c-utility/utility-science-pack"}
+-- So is rocket fuel, from the day the silo stands: its row makes two cans for every three of the other parts of a rocket. With none in the chests and four hundred units lying ready
+-- the hauler waited seventy thousand ticks for a hundred cans, and the engineer on Vulcanus two hundred thousand for his ride.
+local PACE = {"c-rocketfuel/rocket-fuel", "c-structure/low-density-structure", "c-utility/utility-science-pack"}
 local function pace(st, open_line, power_up)
-  if st.cfg.pace == false or not (st.hand and st.crew_up and st.miles.utility) or K.locked("speed-module") then return end
+  if st.cfg.pace == false or not (st.hand and st.crew_up) or K.locked("speed-module") then return end
   if game.tick - (st.pace_t or -1e9) < 7200 or (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
   for _, key in ipairs(PACE) do
     local a = st.areas[key]
-    if a and #a.work > 0 and a.busy >= 0.9 and not a.full and not (a.step >= 1 and K.locked("automation-3")) then
+    local time = st.miles.utility or key == PACE[1] and st.silo and st.silo.valid
+    if time and a and #a.work > 0 and a.busy >= 0.9 and not a.full and not (a.step >= 1 and K.locked("automation-3")) then
       st.pace_t = game.tick
       local n = #st.units
       local what = improve(st, a, open_line)

@@ -1814,15 +1814,15 @@ end
 -- One producer, several rows: the first pipe runs from the producer to the nearest row, each further row joins the net.
 -- Colonies order two things that take a fluid: refined concrete and barrels of lubricant. One machine each, beside a plain piece of a pipe that is
 -- there anyway; robots bring what goes in and fetch what comes out.
--- (`bar` is the first slot that is closed.)
-local function sip(st, pipes, recipe, ask, bar)
+-- (`bar` is the first slot that is closed. A chemical plant takes its one fluid at the first tile of its side, an assembler at the middle one.)
+local function sip(st, pipes, recipe, ask, bar, machine)
   -- arms on both sides, or both on the far side where it is narrow
   for _, long in ipairs{false, true} do for _, p in ipairs(pipes or {}) do if p.n == "pipe" then for rot = 0, 3 do
-    local ox, oy = frame(nil, 0, 0, rot):tile(1, -1)
+    local ox, oy = frame(nil, 0, 0, rot):tile(machine and 0 or 1, -1)
     local G = frame(nil, floor(p.x) - ox, floor(p.y) - oy, rot)
     local x, y, w, h = G:rect(long and 0 or -2, 0, long and 3 or 7, long and 5 or 4)
     if T.clear(x, y, w, h) and E.rect_free(st, x, y, w, h) then
-      local e = {G:ent("assembling-machine-2", 0, 0, 0, 3, 3, {recipe = recipe})}
+      local e = {G:ent(machine or "assembling-machine-2", 0, 0, 0, 3, 3, {recipe = recipe})}
       if long then
         e[2], e[3], e[4], e[5] = G:ent("inserter", 0, 3, 8), G:ent("requester-chest", 0, 4, nil, 1, 1, {ask = ask}), G:ent("inserter", 2, 3, 0), G:ent("passive-provider-chest", 2, 4, nil, 1, 1, {bar = bar})
       else
