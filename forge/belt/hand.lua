@@ -553,6 +553,7 @@ function H.plan(st)
     local x = alive({ent = l})
     if x then local d = q - x.get_inventory(defines.inventory.lab_input).get_item_count(n); if d > 0 then want(n, d) end end
   end end
+  if st.capture and not st.outpost then for n, q in pairs(Capture.keeps(st)) do want(n, q) end end
   -- what the ground of another planet has to give first
   for n, q in pairs(st.wish or {}) do want(n, q) end
   if (st.wish or {})["pentapod-egg"] and not st.breeds and not (h.dig and h.dig.guns) then want("gun-turret", GUNS); want("firearm-magazine", 10 * GUNS) end

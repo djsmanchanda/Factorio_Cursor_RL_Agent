@@ -217,6 +217,14 @@ function STEP.fetch(st, h, A, j)
   return true
 end
 
+-- What the engineer keeps in the bag for it. (Whatever nobody needs goes into the next chest in passing: launcher and rocket were put down again as often as they were picked up.)
+function C.keeps(st)
+  local j = st.capture
+  if not j or j.step == "find" or j.step == "captive" and not j.eggs then return {} end
+  if j.step == "captive" or j.step == "fetch" or j.step == "feed" then return {[FLUX] = 60} end
+  return {[GUN] = 1, [ROCKET] = 1, [FLUX] = 40}
+end
+
 -- True while the errand has the engineer. `A` is what hand.lua lends: walking, pockets and chests.
 function C.tick(st, h, A)
   local j = st.capture

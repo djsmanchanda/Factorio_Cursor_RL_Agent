@@ -150,6 +150,15 @@ assert(not h.captured and j.shots == 1 and j.fails == 1 and c.shooting_state.sta
 j, seen, bag, guns, ammo, c, h = run{worm = true}
 assert(not h.captured and j.step == "find" and (j.shots or 0) == 0, "not within reach of a worm")
 
+-- What the errand takes stays in the bag as long as it lasts, and nothing before or after.
+do
+  local Capture = require("capture")
+  local function keeps(step, eggs) return Capture.keeps{capture = {step = step, eggs = eggs}} end
+  assert(next(Capture.keeps{}) == nil and next(keeps("find")) == nil and next(keeps("captive")) == nil)
+  for _, step in ipairs{"kit", "walk", "shoot"} do assert(keeps(step)["rocket-launcher"] == 1 and keeps(step)["capture-robot-rocket"] == 1 and keeps(step).bioflux == 40, step) end
+  assert(keeps("captive", 60).bioflux == 60 and not keeps("captive", 60)["rocket-launcher"])
+end
+
 ---------------------------------------------------------------- the plan, step by step
 local left, needs = {}, nil
 local filter = AG

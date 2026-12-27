@@ -637,7 +637,8 @@ local function place_row(st, b, r, row, peer, previous)
     end
   end
   local lower = centre - (r.belts.A and not mixed and 0 or 1)
-  local bio_pad = (r.key == "lab" and st.cfg.biolabs) and 5 or 0
+  -- (only when asked for: beside the second row there is room as it is, and a wider first one moves everything behind it)
+  local bio_pad = (r.key == "lab" and st.cfg.biolabs and st.cfg.biolabs_strip) and 5 or 0
   local height = (peer and lower + 8 + edge or B.ROW_H) + bio_pad
   -- room beyond the far end: for a pipe, for the way out of an exported pack, or for packs coming in from the second bus
   local wide = len + (r.fluid and 2 or r.export and 1 or r.key == "lab" and st.cfg.campus and B.FEED + 3 or 0)
