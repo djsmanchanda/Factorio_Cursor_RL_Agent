@@ -71,6 +71,25 @@ if case == "assembly" then
     assert(not core[gear] and kit[gear]>=1700 and not kit["rocket-silo"] and col.queue[2]==2 and order[2]==base)
     local tiny = M.kit(C, col, 2)
     assert(tiny[pad]==1 and tiny.landfill==10 and not tiny[concrete] and not tiny["assembling-machine-2"])
+    -- Where the silo flies with the kit it brings the parts of its first rocket, comes last and never holds up the core.
+    local P = C.PLANET[t.world]
+    P.SILO_KIT = true
+    local all, _, last, first = M.kit(C, col, 200)
+    assert(all["rocket-silo"]==1 or all["steel-plate"]>kit["steel-plate"], "the silo is in the kit")
+    for _, n in ipairs{"low-density-structure", "rocket-fuel"} do assert(all[n]==(kit[n] or 0)+P.STOCK[n]/2, "one rocket of "..n) end
+    assert(col.units[last[#last]].kind=="silo" and not first["rocket-silo"] and first["steel-plate"]==core["steel-plate"])
+    local small = M.kit(C, col, 2)
+    assert(small[pad]==1 and not small["rocket-silo"], "a full hold leaves the silo behind, not the colony")
+    -- A few spare plates always, and of the silo as much as there is room for: what is light first.
+    P.MARGIN = {["electronic-circuit"] = 7}
+    local need = 0; for _, q in pairs(kit) do need = need + math.ceil(q / 100) end
+    local some, _, _, _, extra = M.kit(C, col, need + 3)
+    assert(some["electronic-circuit"]==kit["electronic-circuit"]+7 and next(extra), "the margin and a part of the silo")
+    for n, q in pairs(extra) do assert(some[n]>=q and not (n=="electronic-circuit")) end
+    P.MARGIN = nil
+    col.cfg.silo_kit = false
+    assert(not M.kit(C, col, 200)["rocket-silo"], "unless told otherwise")
+    col.cfg.silo_kit, P.SILO_KIT = nil, nil
   end
 elseif case == "reservations" then
   st.stock_seen = {[concrete]=80,[gear]=632}
@@ -137,6 +156,25 @@ elseif case == "stall" then
   game.tick = 98000
   step.kit(st, t)
   assert(#st.queue==1 and st.units[st.queue[1]].bom[pad]==1)
+elseif case == "handoff" then
+  -- Losing readiness while the hauler is in orbit should delay the ride, without cancelling a brief interruption.
+  local transfer = upvalue(X.tick, "transfer")
+  defines.cargo_destination = {station=1}
+  local ready, launches = false, 0
+  package.loaded.handoff.ready = function() return ready, ready and "ready" or "local work" end
+  X.fit, C.with = function() return true end, function() end
+  local cargo = inventory({})
+  cargo.is_empty = function() return true end
+  local silo = {valid=true, rocket_parts=0, rocket_silo_status=7, get_inventory=function() return cargo end,
+    launch_rocket=function() launches = launches + 1; return true end}
+  t.col = {silo=silo, hand={c={}, walk_to={}, there=true}}
+  st.hand, st.trips = {away=true}, {t}
+  st.transfer = {step="fetch", early=true, start=game.tick}
+  st.ship.p.space_location = {name=t.world}
+  st.ship.pick, st.ship.route, st.ship.there, st.ship.goal, st.ship.slots = 1, 1, game.tick-2000, 0, 0
+  assert(transfer(st) and st.transfer and launches == 0, "local work still needs the engineer")
+  ready, game.tick = true, game.tick + 60
+  assert(transfer(st) and launches == 1, "the same pickup resumes when ready")
 elseif case == "pickup" then
   local pocket, cargo, stock = {[gear]=98}, {[gear]=2,["processing-unit"]=47}, {[gear]=534}
   local inv = inventory(pocket)

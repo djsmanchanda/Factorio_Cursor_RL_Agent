@@ -174,9 +174,10 @@ local function stock(col)
 end
 -- Everything still to be put down or filled in, as items. `first`: only that many pieces of the queue, and without the silo, whose steel and concrete
 -- fill a hold of their own.
-function C.bill(col, first, order)
+-- (`silo`: count that too, although only the first pieces were asked for)
+function C.bill(col, first, order, silo)
   local b = {}
-  for i, id in ipairs(order or col.queue) do if not (first and (i > first or col.units[id].kind == "silo") or col.initial_only and not col.units[id].early) then for n, q in pairs(col.units[id].bom) do b[n] = (b[n] or 0) + q end end end
+  for i, id in ipairs(order or col.queue) do if not (first and (i > first or not silo and col.units[id].kind == "silo") or col.initial_only and not col.units[id].early) then for n, q in pairs(col.units[id].bom) do b[n] = (b[n] or 0) + q end end end
   for _, id in ipairs(col.active) do
     local u = col.units[id]
     for _, e in pairs(u.ents) do if not (e.e and e.e.valid) then b[e.item or e.n] = (b[e.item or e.n] or 0) + 1 end end
@@ -336,7 +337,14 @@ local function plan(col)
   -- by hand, down to what has to be gathered for it
   local rec = Hand.recipes(col)
   local batch = {}
+  -- What the hands are on already is not begun again. (One tower was wanted, a tower takes ten seconds and this is looked at every second: parts for a second one were
+  -- fetched meanwhile, and it was made as well. The last chamber of the colony then waited sixty-five thousand ticks for three circuits.)
+  local doing = {}
+  if col.hand then Hand.wip(col, doing) end
   local function made_here(n, q, depth)
+    local d = min(q, doing[n] or 0)
+    if d > 0 then doing[n], q = doing[n] - d, q - d end
+    if q <= 0 then return end
     craft[#craft + 1] = {item = n, n = q}
     local r = rec[n]
     if not r or depth > 4 then return end
@@ -392,19 +400,24 @@ local function plan(col)
     for ing, amt in pairs(r.i) do if not at_hand(ing, amt * ceil((q - (have[n] or 0)) / r.y), depth + 1) then return false end end
     return true
   end
+  local due = false   -- a piece lacks nothing but what rots
   for n, q in pairs(batch) do
     local r, all = rec[n], true
     local k = ceil(q / r.y)
+    -- (with a brood of our own as many as there is enough for: none of five chambers was made while plates for three lay there)
+    local function paid(k) for ing, amt in pairs(r.i) do if not P.FRESH[ing] and not at_hand(ing, amt * k, 1) then return false end end return true end
+    if col.breeds then local m = k; while m > 0 and not paid(m) do m = m - 1 end; if m > 0 then k = m end end
     for ing, amt in pairs(r.i) do if not P.FRESH[ing] and not at_hand(ing, amt * k, 1) then
       all = false
       if P.DIG[ing] then wish[ing] = (wish[ing] or 0) + amt * k elseif made(col, ing) then made_here(ing, amt * k - (have[ing] or 0), 1) end
     end end
+    due = due or all
     if all then for ing, amt in pairs(r.i) do
       if P.FRESH[ing] then wish[ing] = (wish[ing] or 0) + amt * k
       elseif (have[ing] or 0) < amt * k then made_here(ing, amt * k - (have[ing] or 0), 1) end
     end end
   end
-  col.queue, col.wish, col.by_hand = keep, wish, craft
+  col.queue, col.wish, col.by_hand, col.fresh_due = keep, wish, craft, due
   col.idle = #keep == 0 and #col.active == 0 or nil   -- nothing left to do: pockets go back into the chests
   col.lost_t = lost and (col.lost_t or game.tick) or nil
   if lost and game.tick - col.lost_t > 5400 then col.lost_t = nil; E.log{event = "remake", item = lost, world = col.world}; P.remake(col, lost) end

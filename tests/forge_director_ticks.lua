@@ -126,6 +126,39 @@ function cases.purple()
   check(6000, 20, primary)  -- no alternative, so keep the current study
 end
 
+-- Until Aquilo is found utility packs are for the way there, whatever the goals say first.
+function cases.utility()
+  local pack = "utility-science-pack"
+  local function tech(name, pre)
+    local t = {name = name, enabled = true, level = 1, prototype = {level = 1}, prerequisites = pre or {}, research_unit_ingredients = {{name = pack}}}
+    force.technologies[name] = t
+    return t
+  end
+  local guns, step, system = tech("physical-projectile-damage-7"), tech("advanced-asteroid-processing"), tech("logistic-system")
+  local aquilo = tech("planet-discovery-aquilo", {step})
+  aquilo.enabled = false   -- (its own time has not come: only the step before it can be studied)
+  package.loaded.tech.road = function(_, l) local o = {}; for _, n in ipairs(l) do if n == aquilo.name then o[#o + 1] = step.name end; o[#o + 1] = n end; return o end
+  force.get_item_production_statistics = function() return {get_input_count = function() return 1 end} end
+  package.loaded.hand.triggers = noop
+  setmetatable(force, {__newindex = function(f, k, v)
+    if k == "research_queue" then f.current_research = f.technologies[v[1]] else rawset(f, k, v) end
+  end})
+  local function pick(planets, goals, off)
+    force.current_research = nil
+    local st = {cfg = {plan_every = 30, goals = goals, planets = planets, utility_far = off}, hand = {}, campus_t = 1, lab_up = true, _labs = {}, studied = {}, miles = {space = 1, utility = 1}, base = {[pack] = 0}}
+    game.tick = game.tick + 1200
+    study(st)
+    return force.current_research and force.current_research.name
+  end
+  local all = {guns.name, step.name, "z"}
+  assert(pick({"gleba", "aquilo"}, all) == step.name, "guns wait")
+  assert(pick({"gleba", "aquilo"}, {system.name, step.name, "z"}) == system.name, "the ships need this one early")
+  assert(pick({"gleba"}, all) == guns.name, "nobody goes to Aquilo")
+  assert(pick({"gleba", "aquilo"}, all, false) == guns.name, "switched off")
+  aquilo.researched = true
+  assert(pick({"gleba", "aquilo"}, all) == guns.name, "found")
+end
+
 function cases.harbour()
   for _, n in ipairs{"coal", "stone", "iron-ore", "copper-ore"} do prototypes.item[n] = {stack_size = 50} end
   local function start(options)

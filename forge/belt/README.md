@@ -362,6 +362,13 @@ together within a quarter of an hour. A second platform is only begun when none 
 ## Other planets
 
 `planets = {"vulcanus", "gleba"}`: once white science lands, the labs learn thrusters and the way to the next planet.
+By default, discovery research follows the landing order. Explicit research goals keep their own order. For Aquilo use `{"vulcanus","fulgora","gleba","aquilo"}`:
+electromagnetic packs are made slowest, and with Fulgora second they begin about 370,000 ticks sooner.
+
+Switches of the journeys, all on by default: `silo_kit=false` sends Gleba's silo after the landing, `crew_first=false` lets the hauler
+alternate between colonies while the engineer waits, `export_first=true` keeps the engineer until a second rocket can be built,
+`utility_far=false` spends utility packs on anything before Aquilo is found, `pace=false` leaves the structure and utility rows to the
+general search for bottlenecks and `modules_wait=false` allows second-tier modules before the last inner landing.
 
 **The freighter** ([ship.lua](ship.lua)) is a second platform that makes its own fuel from asteroids. The first one is as small as it can be, because every tile costs twenty
 plates of steel and a fiftieth of a rocket: 314 tiles instead of 488.
@@ -413,7 +420,7 @@ nothing else, the freighter waits for the whole load.
 **Loading is the game's own work.** Everything a colony needs stands on the list of the hub, and the silo has "Automatic requests from space platforms" on: robots fill the rockets, and small
 orders share one. Three rules keep that going. An order never asks for a fuller rocket than what robots see at home can fill, or it would not begin. Two buffer chests beside the silo gather
 the next load while the freighter is away, since the parts lie two to four hundred tiles off and carrying them was two thirds of all loading. And the ship leaves when nothing has come for
-5,000 ticks and nothing is on its way. Supply flights must have useful cargo or a science pickup. For a passenger, the hauler checks the pad, silo inputs and assembled parts before departure. The liner yields the passenger rocket. If the ingredients run short in flight, the hauler can go home for supplies and retry the pickup. While the engineer is at home, they load the rockets by hand.
+5,000 ticks and nothing is on its way. Supply flights must have useful cargo or a science pickup. For a passenger, the hauler checks the pad, silo inputs and assembled parts before departure. The liner yields the passenger rocket. If a colony temporarily loses readiness during an early pickup, the hauler keeps the booking for up to 18,000 ticks. Launch waits for readiness to return. If the ingredients run short in flight, the hauler can go home for supplies and retry the pickup. While the engineer is at home, they load the rockets by hand.
 A manual rocket can spend the stock set aside for its own hauler. The liner also lends its share while it is away. Ordinary home construction cannot draw on either reservation.
 
 Refined concrete and barrels of lubricant take a fluid, which the mall has none of. One small machine each hangs on a pipe of the second bus.
@@ -429,7 +436,7 @@ what only that ground can make; the pad also hands the parts for the next rocket
 | Works | four foundries on lava, coal, calcite and tungsten by belt | eight biochambers along one belt that never stops |
 | Trouble | demolishers: nothing stands on their rounds, belts across them are mended | everything rots, and eggs hatch: what nobody takes is burnt |
 | Packs a second | 0.37 | 0.2 to 0.35 |
-The two short bioflux belts on Gleba end at filtered inserters. If spoilage blocks the pickup tile, the colony plans a second inserter and a steel chest opposite the original arm, where land and space allow. The new arm removes only spoilage.
+The two short bioflux belts on Gleba end at filtered inserters. The colony plans a second inserter and a steel chest opposite each arm when it draws the site, where land and space allow. It retries missing drains if spoilage blocks the pickup tile. The new arm removes only spoilage.
 
 
 [Fulgora](FULGORA.md) is available as an additional destination. Its scrap belt feeds local rocket parts and electromagnetic science. The return path currently ends at the Nauvis pad.

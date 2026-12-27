@@ -33,7 +33,7 @@ if case == "orchards" then
   return
 end
 
-local hand, blocks, design = {}, {}, {}
+local hand, blocks, design = {wip = function() end}, {}, {}
 package.loaded.hand, package.loaded.blocks, package.loaded.design, package.loaded.fleet = hand, blocks, design, {}
 package.loaded.handoff, package.loaded.manifest = {}, {}
 local C, G = require("colony"), require("gleba")

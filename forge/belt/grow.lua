@@ -160,7 +160,15 @@ end
 
 -- The best speed module there is, as its number. The second kind takes processing units, which only the second bus makes.
 local MODULE = {"speed-module", "speed-module-2"}
-local function known() local st = storage.F; return st and st.miles.utility and not K.locked("speed-module-2") and 2 or 1 end
+-- (Not before the engineer has landed on the last of the inner planets: until then rockets and kits wait for those units. Eighty-four of these modules were ordered for steel
+-- furnaces, four hundred and twenty units, while the last rocket for Fulgora stood seventy-five thousand ticks for thirty-six.)
+local function settled(st)
+  if not st.cfg.planets or st.cfg.modules_wait == false then return true end
+  if not st.trips then return false end
+  for _, t in ipairs(st.trips) do if t.world ~= "aquilo" and t.step ~= "dead" and not (t.col and t.col.landed) then return false end end
+  return true
+end
+local function known() local st = storage.F; return st and st.miles.utility and not K.locked("speed-module-2") and settled(st) and 2 or 1 end
 local function speed_up(st, list, k) E.modules(st, "up-speed", list, MODULE[k or 1]) end
 local function swap(st, kind, list, to)
   if #list == 0 then return end
@@ -228,7 +236,7 @@ local function prods(st)
   for _, l in ipairs{st.queue, st.active} do
     for _, id in ipairs(l) do if st.units[id].kind == "up-prod" then return end end
   end
-  local tier = not K.locked("productivity-module-2") and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= 40 and 2 or 1
+  local tier = not K.locked("productivity-module-2") and settled(st) and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= 40 and 2 or 1
   local item, s = PROD_MOD[tier], E.surface()
   local function need_mod(m)
     if not (m and m.valid) then return false end
@@ -295,6 +303,29 @@ local function prods(st)
     E.log{event = "grow", area = tag, step = item, units = #list}
   end
 end
+-- Utility packs set the pace of the way to Aquilo, and structures that of utility packs. The search above starts from what most labs miss: that was always another pack, and while
+-- anything is being built it does not start at all. Two and a half million ticks long every structure machine worked without a pause and one utility machine in four stood
+-- without structures, with the labs at a tenth of what they can do. These two areas are looked at by themselves, a step at a time.
+local PACE = {"c-structure/low-density-structure", "c-utility/utility-science-pack"}
+local function pace(st, open_line, power_up)
+  if st.cfg.pace == false or not (st.hand and st.crew_up and st.miles.utility) or K.locked("speed-module") then return end
+  if game.tick - (st.pace_t or -1e9) < 7200 or (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
+  for _, key in ipairs(PACE) do
+    local a = st.areas[key]
+    if a and #a.work > 0 and a.busy >= 0.9 and not a.full and not (a.step >= 1 and K.locked("automation-3")) then
+      st.pace_t = game.tick
+      local n = #st.units
+      local what = improve(st, a, open_line)
+      if what then
+        E.log{event = "grow", area = a.key, busy = floor(a.busy * 100) / 100, step = what, pace = true, units = #st.units - n}
+        a.busy = 0.5 * a.busy
+        power_up(st)
+        return
+      end
+      a.full = true
+    end
+  end
+end
 function G.building(st)
   -- (in a new game what was put off until later has time: the labs have none)
   for _, id in ipairs(st.queue) do local u = st.units[id]; if not SIDE[u.kind] and (u.stage or 0) < E.LATER then return true end end
@@ -306,6 +337,7 @@ function G.tick(st, open_line, power_up)
   if not st.cfg.upgrade or not st.lab_up or t % 600 >= st.cfg.plan_every then return end
   learn(st); sample(st)
   prods(st)
+  pace(st, open_line, power_up)
   if G.building(st) then return end
   st.grow_t = st.grow_t or game.tick
   if game.tick - st.grow_t < st.cfg.grow_every then return end

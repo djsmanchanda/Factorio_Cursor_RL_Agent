@@ -923,8 +923,8 @@ function step.find(st, t)
   if not t.col then t.step = "dead"; return end
   if s.hauler and game.tick - (s.sent or -1e9) < 2400 then return end   -- (what is in the air is on nobody's list)
   -- Select the core from the same units that actually fit this hold.
-  local kit, part, _, core = Manifest.kit(C, t.col, cap(st))
-  t.kit, t.part, t.core = kit, part, core
+  local kit, part, _, core, extra = Manifest.kit(C, t.col, cap(st))
+  t.kit, t.part, t.core, t.extra = kit, part, core, extra
   -- spare parts for the freighter come on top
   local all, way = {}, on_way(st)
   for n, q in pairs(t.kit) do local d = q - holds(st, n) - (way[n] or 0); if d > 0 then all[n] = d end end
@@ -1040,7 +1040,10 @@ function step.kit(st, t)
     t.progress = t.least and game.tick or max(st.ship.sent or 0, t.kit_t or game.tick)
     t.least = missing
   end
-  local expired = game.tick - t.progress >= 4 * REPACK
+  -- (for what only the silo takes nobody waits that long: it can come on the next flight)
+  local late = next(lack) ~= nil
+  for n, d in pairs(lack) do late = late and d <= (t.extra and t.extra[n] or 0) end
+  local expired = game.tick - t.progress >= (late and 1 or 4) * REPACK
   if pending(st) > 0 then
     if X.busy(st) then check_load(st, t, expired); return end
     if game.tick - max(st.ship.sent or 0, t.kit_t or 0, t.packed or 0) < REPACK then return end
@@ -1227,6 +1230,8 @@ local function lift(st, t)
     s.up, s.aboard = nil, true
     return true
   end
+  -- Keep the pickup booked during a brief interruption, but launch only after the colony is ready again.
+  if st.transfer and st.transfer.doubt then return false end
   if not h.walk_to then h.walk_to = {x = col.silo.position.x, y = col.silo.position.y, r = 7}; h.goal, h.dig, h.dig_e = nil, nil, nil; h.c.mining_state = {mining = false} end
   if not h.there then return false end
   col.silo.use_transitional_requests = false
@@ -1437,6 +1442,12 @@ local function line(st)
       -- (a colony with a freighter of its own needs the hauler only to fetch the engineer)
       local function due(q) return q.step == "run" and game.tick >= (q.retry or 0) and not Liner.serves(st, q) and worth(st, q) end
       for i, q in ipairs(st.trips) do if i ~= s.last and due(q) then s.route = i end end
+      -- First of all the colony where the engineer has work left and lacks something for it: all that comes after waits for him. (Three plates short on Gleba, he watched the
+      -- hauler go to Vulcanus and back twice.)
+      if st.cfg.crew_first ~= false then for i, q in ipairs(st.trips) do
+        local h = q.step == "run" and q.col and q.col.hand
+        if h and not h.away and h.c.valid and not q.col.idle and next(q.col.want or {}) and due(q) then s.route = i end
+      end end
       if Exports.enabled(st) and not s.polar then
         for i, q in ipairs(st.trips) do
           if q.step == "run" and not Liner.serves(st, q) and Exports.pick(st, q, holds, game.tick) then
@@ -1632,7 +1643,10 @@ local function line(st)
       -- A requested pickup reserves the ready rocket for the passenger.
       s.there = game.tick
       s.export = Exports.pick(st, t, holds, game.tick) or Biolabs.pick(st, t, holds, n)
-      s.goal = not s.export and s.pick ~= s.route and n >= 200 and n + holds(st, pack) or 0
+      -- (nor do packs take the engineer's while there is nothing for another one)
+      local h = t.col.hand
+      local crew = h and not h.away and st.cfg.export_first ~= true and not Handoff.spare(t.col, C.PLANET[t.world])
+      s.goal = not s.export and not crew and s.pick ~= s.route and n >= 200 and n + holds(st, pack) or 0
       if s.export then
         orders(st, s, {[s.export.name] = s.export.target}, at, s.export.amount)
         E.log{event = "export", step = "ordered", world = t.world, item = s.export.name, amount = s.export.amount}
@@ -1670,7 +1684,9 @@ local function line(st)
         if s.slots ~= 0 then orders(st, s, {}, at) end
         -- Stock can change en route. Keep the pickup, but let the only
         -- supply ship fetch its missing ingredients rather than orbit forever.
-        if not flee and (stay < 5400 or open or not next(Handoff.ride_gap(t.col, C.PLANET[t.world]))) then
+        -- (what has just been thrown off is in the air for a while, on nobody's list: twice the hauler left for parts of which the rocket was built a minute later)
+        if open or not s.bare or s.bare[1] ~= s.there then s.bare = {s.there, game.tick} end
+        if not flee and (stay < 5400 or open or game.tick - s.bare[2] < 5400 or not next(Handoff.ride_gap(t.col, C.PLANET[t.world]))) then
           lift(st, t)
           return
         end
@@ -1695,7 +1711,13 @@ local function transfer(st)
       if not q then st.transfer = nil; return false end
       local c = q.col
       local ok = c.silo and c.silo.valid
-      if ok and r.early then ok, c.handoff = Handoff.ready(c, C.PLANET[q.world], game.tick) end
+      -- (It was ready when the ship was called. An animal passing by, a dark minute or a pause of the machines is no reason to send it back: pickups were called off for
+      -- those seven times in three games, and one engineer stood on Fulgora for half a million ticks. What lasts is.)
+      if ok and r.early then
+        ok, c.handoff = Handoff.ready(c, C.PLANET[q.world], game.tick)
+        r.doubt = not ok and (r.doubt or game.tick) or nil
+        ok = ok or game.tick - r.doubt < 18000
+      end
       if not ok or game.tick - r.start > 180000 then
         -- Reopen the silo and give the engineer back to the local planner.
         if c.silo and c.silo.valid then c.silo.use_transitional_requests = true end

@@ -32,4 +32,22 @@ for _, name in ipairs{"automation-3", "inserter-capacity-bonus-2", "weapon-shoot
 end
 g, at = goals({planets = all, edge = true, goals = {"weapon-shooting-speed-6", "mining-productivity-3"}}, true)
 assert(at["weapon-shooting-speed-6"] == 1 and at[EDGE] == #g - 1)
+-- The labs look for the planets in the order of the itinerary: on the way to the first one, among the goals and among the extras.
+local function find(l, w) for i, n in ipairs(l) do if n == "planet-discovery-" .. w then return i end end end
+local function order(planets, extra)
+  local over = {planets = planets}; for k, v in pairs(extra or {}) do over[k] = v end
+  local cfg = Config.load(over)
+  return cfg.scratch.path, cfg.scratch.set.goals, cfg.scratch.set.extras, cfg
+end
+local path, first, more = order(all)
+assert(find(path, "vulcanus") and find(first, "vulcanus") < find(first, "gleba") and find(more, "fulgora"), "as before")
+path, first, more = order({"vulcanus", "fulgora", "gleba", "aquilo"})
+assert(find(path, "vulcanus") and find(first, "vulcanus") < find(first, "fulgora") and find(more, "gleba") and not find(first, "gleba"))
+path, first, more = order({"fulgora", "vulcanus"})
+assert(find(path, "fulgora") and not find(path, "vulcanus") and find(first, "fulgora") < find(first, "vulcanus") and find(more, "gleba"))
+path, first = order(all); assert(find(path, "vulcanus") and find(first, "gleba"), "the defaults are left alone")
+local _, _, _, own = order({"fulgora"}, {goals = {"planet-discovery-gleba", "mining-productivity-3"}})
+assert(own.goals[1] == "planet-discovery-gleba", "goals of its own stay")
+local _, partial, extras = order({"fulgora"}, {scratch = {set = {platforms = 2}}})
+assert(partial == nil and extras == nil, "a partial scratch override must not erase inherited goals or extras")
 print("edge goals: ok")

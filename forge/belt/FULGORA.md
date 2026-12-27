@@ -17,6 +17,8 @@ A day is 10,800 ticks. During storms the nominal rate is one strike per chunk pe
 Budget 8 MW average for 110 seconds without a strike. At 5 MJ and 300 kW each, 176 accumulators store 880 MJ and can discharge at 52.8 MW. Four simultaneously active plants alone draw 8 MW. The bank covers typical duty, with possible slowdown through a long lull. The 20% sun is unnecessary.
 
 ## Keep the scrap moving
+
+Survey both three and seven end sinks. When both layouts fit, choose seven only with at least ten drills, no reduction in the main drill count and no loss of the optional second line. Keep the only viable layout if one survey fails.
 When the build queue and active work are empty, the colony checks its scrap drills every 3,600 ticks. It surveys again when the number of drills with scrap left falls to half the original drill count or less. It searches for a replacement strip with a belt entering the side of an existing scrap line. An established colony can use shorter seams. The plan reuses existing lightning coverage and orders extra rods before new work. The scrap_refill event records the drill count and whether the layout passed the protection check. If the search fails while some drills still have scrap, the colony tries again after 36,000 ticks.
 
 Once all drills are exhausted and no new strip is reachable, the hauler accepts the same 200-pack minimum as a first pickup. The usual hub and destination demand checks still apply.

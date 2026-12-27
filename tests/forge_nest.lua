@@ -65,9 +65,12 @@ local lays, held = at(0, false, 0, 1); assert(lays and held)
 -- the eggs stay for the engineer; a moment without any is no reason for a nest
 lays, held = at(300, false, 3, 0); assert(lays and held)
 lays, held = at(900, false, 0, 0); assert(lays and held)
+-- With plates still on the way nothing is kept in the tray: it would rot, and the brood with it.
+col.fresh_due = false; lays, held = at(930, false, 2, 1); assert(lays and not held)
+col.fresh_due = true; lays, held = at(960, false, 0, 1); assert(lays and held)
 -- empty for a minute: from nests again. All chambers there: the arm is free
-lays, held = at(4300, false, 0, 0); assert(not lays and not held)
-col.queue = {}; lays, held = at(4600, true, 3, 0); assert(lays and not held)
+lays, held = at(4600, false, 0, 0); assert(not lays and not held)
+col.queue = {}; lays, held = at(4900, true, 3, 0); assert(lays and not held)
 -- one goes back into the chamber, unless it has one
 local tray, fed = 1, 0
 local out = {get_item_count = function() return tray end, remove = function(q) tray = tray - q.count end}

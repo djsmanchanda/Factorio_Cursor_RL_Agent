@@ -67,6 +67,17 @@ local function remote(col, net, surface)
   return true
 end
 
+-- Is there enough for a rocket after the one on the launch pad? Parts assembled
+-- for it count as well as what lies in the pad and in the silo.
+function H.spare(col, P)
+  local silo, pad = col.silo, col.pad
+  if not live(silo) or not live(pad) then return false end
+  local input, inside = silo.get_inventory(defines.inventory.crafter_input), pad.get_inventory(defines.inventory.cargo_landing_pad_main)
+  for n,q in pairs(P.STOCK or {}) do
+    if silo.rocket_parts + inside.get_item_count(n) + input.get_item_count(n) < math.ceil(q/2) then return false end
+  end
+  return true
+end
 -- No positive result is cached across a rocket launch or a new hand job.
 function H.ready(col, P, now)
   local silo, pad, h = col.silo, col.pad, col.hand
@@ -80,12 +91,12 @@ function H.ready(col, P, now)
   local port = surface.find_entity("roboport",{col.base.x,col.base.y})
   if #col.dark > 0 or not live(port) or port.energy <= 0 or silo.energy <= 0 then return false,"power" end
   if not remote(col,net,surface) then return false,"local work" end
-  local input, inside = silo.get_inventory(defines.inventory.crafter_input), pad.get_inventory(defines.inventory.cargo_landing_pad_main)
-  -- The ready passenger rocket is already on its launch pad. Count parts
-  -- assembled for the next rocket as well as its unconsumed ingredients.
-  for n,q in pairs(P.STOCK or {}) do
-    if silo.rocket_parts + inside.get_item_count(n) + input.get_item_count(n) < math.ceil(q/2) then return false,"export rocket" end
-  end
+  -- The ready passenger rocket is already on its launch pad. The next one is for
+  -- the packs, and a ship brings what it takes whether anybody stands there or not.
+  -- (Waiting for that: the first rocket of three colonies in four left with a few
+  -- hundred packs, and the engineer stood there for a hundred thousand ticks until
+  -- the hauler had been home for a second one. `export_first = true` asks for it.)
+  if col.cfg and col.cfg.export_first and not H.spare(col, P) then return false,"export rocket" end
   if col.hit and now - col.hit < 3600 or surface.count_entities_filtered{type="unit",force="enemy",position=pad.position,radius=64,limit=1} > 0 then
     return false,"threat"
   end

@@ -23,8 +23,9 @@ F.MADE = {
   ["rocket-silo"] = {pipe = 100, ["electric-engine-unit"] = 200}
 }
 -- Drains past the accumulators, which take whatever is left over there. (With one, all the iron and batteries nobody wants went through a single recycler: drills waited for room on the
--- belt for 85 of 100 ticks. Three make 156 to 168 packs in a hundred thousand ticks instead of 83 to 95, two make 132 to 135.)
-F.TAIL = 3
+-- belt for 85 of 100 ticks. Three make 156 to 168 packs in a hundred thousand ticks instead of 83 to 95, two make 132 to 135.
+-- With seven the recyclers at the head of the belt wait for a tenth of the time and not for a quarter, and five colonies made 6 to 16 per cent more in two and a half million ticks.)
+F.TAIL, F.LONG, F.WHOLE = 3, 7, 10
 -- Bring finished parts on a regular supply flight, after the landing kit. Once the engineer
 -- leaves, even a short replacement strip needs real belts instead of their plates and gears.
 local STRIP = {["transport-belt"] = 100, ["underground-belt"] = 12, ["fast-underground-belt"] = 4,
@@ -39,8 +40,9 @@ local function heading(d) return d / 4 + 1 end
 
 -- A single belt passes all the consumers. Nothing is sorted into a branch that has to keep moving.
 -- The second row eats the gears, cables and surplus circuits and side-loads the other lane.
-function F.line(G, n, sinks, exports, offset)
-  if not offset then sinks = sinks + F.TAIL - 1 end
+function F.line(G, n, sinks, exports, offset, tail)
+  tail = tail or F.TAIL
+  if not offset then sinks = sinks + tail - 1 end
   local all, groups, fluids = {}, {}, {}
   local function put(kind, name, x, y, d, w, h, opt)
     local e = G:ent(name, x, y, d, w, h, opt)
@@ -165,7 +167,7 @@ function F.line(G, n, sinks, exports, offset)
   port("heavy", salt - 1, 4, W, true); port("solution", salt + 4, 3, EAST, true)
   port("electrolyte", salt + 2, 6, S)
 
-  return finish(cells + 2 + 4 * (F.TAIL - 1))
+  return finish(cells + 2 + 4 * (tail - 1))
 end
 
 -- Reserve every mouth before routing. Each new branch starts at the machine (an underground
@@ -405,11 +407,11 @@ local function auxiliary(col, gx, gy, groups, fluids, n)
   return true
 end
 
-local function draw(col, site, n, sinks, scale)
+local function draw(col, site, n, sinks, scale, tail)
   local G, s = site.G, E.surface()
-  local all, groups, fluids, width = F.line(G, n, sinks, col.cfg.industrial_exports)
+  local all, groups, fluids, width = F.line(G, n, sinks, col.cfg.industrial_exports, nil, tail)
   local cx, cy = G:at(width / 2, 0)
-  col.hub, col.vault, col.sinks, col.tail = {x = cx, y = cy}, site.vault, sinks + F.TAIL - 1, F.TAIL
+  col.hub, col.vault, col.sinks, col.tail = {x = cx, y = cy}, site.vault, sinks + tail - 1, tail
   -- Ancient attractors aren't simple rocks and protect the initial drop before the first craft.
   local ancient = s.find_entities_filtered{name = "fulgoran-ruin-attractor", position = col.hub, radius = 110}
 
@@ -488,25 +490,38 @@ local function draw(col, site, n, sinks, scale)
   return true
 end
 
+-- Keep the only feasible layout. When both fit, the longer line must preserve the available mining capacity.
+function F.choose_line(short, long)
+  if not short or not long then return short or long end
+  if long.drills < max(F.WHOLE, short.drills) or (short.aux and not long.aux) then return short end
+  return long
+end
+
 function F.design(col)
   local vaults = E.surface().find_entities_filtered{name = VAULT, area = {{-T.R, -T.R}, {T.R, T.R}}}
   if #vaults == 0 then return false, "no vault" end
   -- A yellow input belt at 15 scrap/s. A recycler does 0.5 / 0.2 rolls/s.
   local n = ceil(15 * prototypes.recipe["scrap-recycling"].energy / prototypes.entity.recycler.get_crafting_speed())
   local sinks = ceil(n / 2)
-  local _, _, _, width = F.line(frame(nil, 0, 0), n, sinks)
-  local options = sites(width, vaults)
-  -- A failed expansion is discarded in full. Retry the original survey from its first site.
-  local trials = col.cfg.fulgora_scale and min(#options, 4) or 0
-  for try = 1, trials + min(#options, 40) do
-    local scale = try <= trials
-    local i = scale and try or try - trials
-    local candidate = {}
-    for k, v in pairs(col) do candidate[k] = type(v) == "table" and k ~= "cfg" and {} or v end
-    local ok, why = draw(candidate, options[i], n, sinks, scale)
-    E.log{event = "fulgora", try = try, scale = scale, why = why, drills = candidate.drills, aux = candidate.aux and candidate.aux.drills, at = candidate.hub, rods = candidate.rods and #candidate.rods}
-    if ok then for k, v in pairs(candidate) do col[k] = v end; return true end
+  -- A line with the few end sinks that every colony gets, and the longer one where it stands beside a whole mine and no fewer drills. (Wider, it was put on other ground on one map:
+  -- eight drills and not ten, and no scrap left within reach two million ticks later. On another, with eight for either, it stood on the ground of a later strip.)
+  local function survey(tail)
+    local _, _, _, width = F.line(frame(nil, 0, 0), n, sinks, false, nil, tail)
+    local options = sites(width, vaults)
+    -- A failed expansion is discarded in full. Retry the original survey from its first site.
+    local trials = col.cfg.fulgora_scale and min(#options, 4) or 0
+    for try = 1, trials + min(#options, 40) do
+      local scale = try <= trials
+      local i = scale and try or try - trials
+      local candidate = {}
+      for k, v in pairs(col) do candidate[k] = type(v) == "table" and k ~= "cfg" and {} or v end
+      local ok, why = draw(candidate, options[i], n, sinks, scale, tail)
+      E.log{event = "fulgora", try = try, tail = tail, scale = scale, why = why, drills = candidate.drills, aux = candidate.aux and candidate.aux.drills, at = candidate.hub, rods = candidate.rods and #candidate.rods}
+      if ok then return candidate end
+    end
   end
+  local best = F.choose_line(survey(F.TAIL), survey(F.LONG))
+  if best then for k, v in pairs(best) do col[k] = v end; return true end
   return false, "no protected scrap plateau"
 end
 
@@ -553,15 +568,24 @@ end
 -- scrap instead of 128. (With them in all six machines the colony used twice as much, and stood dark for a fifth of the time between the storms.) Asked for once there is a rocket in the
 -- making, so that neither the first cargo nor the engineer waits for them, and put in by robots.
 F.YIELD = {["holmium-solution"] = true, [PLATE] = true, [PACK] = true}
+-- Every pack takes an accumulator, and one machine makes them all: a hundred in a hundred thousand ticks on every map, with half as much scrap again too, while
+-- what comes after it stood full for more than half of the time. It gets speed modules.
+F.HASTE = {accumulator = true}
 local function modules(col)
-  if col.yield or K.locked("productivity-module") or not (col.silo and col.silo.valid and col.silo.rocket_parts > 0) then return end
-  local list = {}
-  for _, e in ipairs(col.process) do if F.YIELD[e.process] then
-    if not (e.e and e.e.valid) then return end
-    list[#list + 1] = e
-  end end
-  col.yield = true
-  E.modules(col, "yield", list, "productivity-module")
+  if not (col.silo and col.silo.valid and col.silo.rocket_parts > 0) then return end
+  for mark, q in pairs{yield = {F.YIELD, "productivity-module"}, haste = {F.HASTE, "speed-module"}} do
+    if not col[mark] and not K.locked(q[2]) then
+      local list, whole = {}, true   -- (all of them stand)
+      for _, e in ipairs(col.process) do if q[1][e.process] then
+        whole = whole and e.e and e.e.valid
+        list[#list + 1] = e
+      end end
+      if whole and #list > 0 then
+        col[mark] = true
+        E.modules(col, mark, list, q[2])
+      end
+    end
+  end
 end
 
 -- Leave the direct conductor handoff intact and keep feeding plates above the export floor.

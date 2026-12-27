@@ -33,6 +33,8 @@ G.MADE = {
 }
 G.WAYS = {nutrients = "nutrients-from-spoilage"}
 G.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-fuel"] = 100}
+G.SILO_KIT = true   -- its silo flies with the landing kit as far as there is room (manifest.lua); `silo_kit = false` sends all of it later
+G.MARGIN = {["iron-plate"] = 60, ["electronic-circuit"] = 15, landfill = 4, ["steel-plate"] = 20}
 G.LOAD = 200                        -- packs that are worth a flight: they rot within the hour
 G.SPARE = {["transport-belt"] = 20, ["medium-electric-pole"] = 5, pipe = 10, inserter = 2, ["fast-inserter"] = 2, ["gun-turret"] = 5, ["firearm-magazine"] = 60, ["repair-pack"] = 50}
 -- Guaranteed opening items in build order, for pre-loading the freighter before the planet is surveyed.
@@ -189,7 +191,9 @@ function G.lays(col)
   if not (arm and arm.valid) then return end
   local wait = col.breeder and col.breeder.primed ~= nil or false
   if col.breeds and col.hand and not col.hand.away then for _, id in ipairs(col.queue) do wait = wait or col.units[id].late or false end end
-  arm.use_filters = wait   -- (with a filter and nothing on it, it takes nothing)
+  -- (Only while nothing but the egg is missing: five chambers waited for plates from home, the eggs kept for them rotted in the tray, and with the last one the brood was gone. The
+  -- engineer went to another nest, was killed there, and what followed him tore down the farm.)
+  arm.use_filters = wait and (col.fresh_due ~= false or col.breeder ~= nil)   -- (with a filter and nothing on it, it takes nothing)
 end
 G.ready = Breeder.ready
 function G.tend(col)
@@ -305,6 +309,19 @@ function G.draw(col, a, b)
   for _, k in ipairs{"food", "mash", "jelly", "flux", "rich", "egg1", "egg2", "science"} do chambers[#chambers + 1] = o.C[k] end
   for _, l in ipairs{o.belts, o.pipes, o.small, chambers, o.towers} do E.claim(col, l) end
   Fiber.reserve(col, F)
+  -- Both dead ends of the bioflux belt get their drain now, while there is room. (Added later, when spoilage lay there, it found a power pole behind one of them and a chest beside
+  -- it: science stood for a million ticks before four pieces of spoilage, with eggs and bioflux enough.)
+  for _, x in ipairs{15, -2} do
+    local parts = {F:ent("fast-inserter", x, -7, SO, 1, 1, {filter = "spoilage"}), F:ent("steel-chest", x, -8)}
+    local fits = E.free(col, parts)
+    for _, e in ipairs(parts) do fits = fits and T.ready() and E.buildable(floor(e.x), floor(e.y), 1, 1) end
+    if fits then
+      E.claim(col, parts)
+      for _, e in ipairs(parts) do o.small[#o.small + 1] = e end
+      local ax, ay = F:tile(x, -5)
+      for _, e in ipairs(o.small) do if e.filter == "bioflux" and floor(e.x) == ax and floor(e.y) == ay then e.drain = true end end
+    end
+  end
   local WAY = {yumako = {-8, 5, 0, -1}, jellynut = {-8, 7, 0, 1}, water = {16, 5, 1, 0}}
   local function way(n, shut) local w = WAY[n]; for q = 0, 3 do local x, y = F:tile(w[1] + q * w[3], w[2] + q * w[4]); local k = k2(x, y); if shut then col.occ[k] = col.occ[k] or "way" elseif col.occ[k] == "way" then col.occ[k] = nil end end end
   for n in pairs(WAY) do way(n, true) end
