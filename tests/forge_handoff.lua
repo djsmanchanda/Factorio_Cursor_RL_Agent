@@ -30,6 +30,8 @@ net.get_item_count = function() return 0 end
 col.units[2] = {kind = "mend", ents = {{n = "fast-underground-belt", x = 5, y = 5}}}; col.queue = {1, 2}
 assert(why() == "go", "one belt is no reason to stay")
 col.units[2].kind = "works"; assert(why() == "local work")
+col.units[2].kind = "bank"; assert(why() == "local work", "the first accumulators stand before he leaves")
+col.units[2].unmanned = true; assert(why() == "go", "for the others he does not wait")
 col.units[2].kind = "mend"; surface.find_logistic_networks_by_construction_area = function() return {} end; assert(why() == "local work", "no robot gets there")
 col.units[2], col.queue = nil, {1}
 col.crew_for = "carbon-fiber"; assert(why() == "carbon-fiber")

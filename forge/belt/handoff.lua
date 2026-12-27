@@ -61,7 +61,9 @@ local function remote(col, net, surface)
           if not covered then return false end
           -- (what a demolisher broke robots put back when the part comes. One underground belt, of which there was no other, called off a pickup with the rocket ready and the ship on its way:
           -- a hundred thousand ticks)
-          if u.kind ~= "mend" then
+          -- (nor accumulators that are still to come: the first hundred and ten stand, and robots put up the others. For those from home two engineers stood beside a ready rocket for 144,000 and
+          -- 190,000 ticks, and the next planet waited for them)
+          if u.kind ~= "mend" and not u.unmanned then
             local item = e.item or e.n
             need[item] = (need[item] or 0) + 1
           end

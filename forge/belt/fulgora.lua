@@ -322,7 +322,7 @@ local function bank(col, count)
           E.emit(col, "bank", first, {nowire = true, size = 12})
           local from = #col.units + 1
           E.emit(col, "bank", rest, {nowire = true, size = 12})
-          for i = from, #col.units do col.units[i].here = true end
+          for i = from, #col.units do col.units[i].here, col.units[i].unmanned = true, true end   -- (`unmanned`: nobody has to stay for them)
           return true
         end
       end
