@@ -45,7 +45,7 @@ G.OPEN = {
   {"construction-robot", 30}, {"logistic-robot", 20},
   {"substation", 1}, {"solar-panel", 24}, {"accumulator", 26},
   {"assembling-machine-2", 1}, {"requester-chest", 1}, {"steel-chest", 3}, {"passive-provider-chest", 4},
-  {"fast-transport-belt", 28}, {"fast-inserter", 16}, {"inserter", 24},
+  {"fast-transport-belt", 28}, {"fast-inserter", 14}, {"bulk-inserter", 4}, {"inserter", 22},
   {"transport-belt", 20}, {"pipe", 10}, {"gun-turret", 5}, {"firearm-magazine", 60}, {"repair-pack", 50},
 }
 G.WATCH = {"carbon", "carbon-fiber", "yumako", "jellynut", "yumako-mash", "jelly", "bioflux", "nutrients", "pentapod-egg", "spoilage", G.PACK, "rocket-fuel", "biochamber", "agricultural-tower"}
@@ -63,6 +63,9 @@ local function river(F, local_fuel)
   local L, S = o.belts, o.small
   -- what an arm may take for its chamber: without a list it picks up whatever drifts by before the chamber stands, and holds it for ever
   local EAT = {filter = "nutrients"}
+  -- (measured over ten minutes of a running colony, 321 packs before and 441 after: a chamber for eggs with four speed modules takes seven nutrients a second and the fast arm brings four; the
+  -- chamber that makes them of bioflux stood four fifths of the time with its outlet full; science saw every other egg go by)
+  local BULK = K.locked("bulk-inserter") and "fast-inserter" or "bulk-inserter"
   for x = -6, local_fuel and 28 or 21 do put(L, "fast-transport-belt", x, 0, EA) end
   for x = -8, 5 do put(L, "transport-belt", x, 6, EA) end
   for x = 6, -2, -1 do put(L, "transport-belt", x, -6, W) end           -- bioflux back to the head, for nutrients
@@ -76,7 +79,7 @@ local function river(F, local_fuel)
   put(S, "inserter", -6, 5, N, 1, 1, {filter = "jellynut"}); put(S, "steel-chest", -6, 4, nil, 1, 1, {role = "hamper2"})
   -- nutrients from bioflux, before anybody who eats them
   chamber("rich", -3, -4, N, "nutrients-from-bioflux")
-  put(S, "fast-inserter", -3, -1, N); put(S, "fast-inserter", -2, -1, N); put(S, "inserter", -1, -1, SO, 1, 1, EAT); put(S, "inserter", -2, -5, N, 1, 1, {filter = "bioflux"})
+  put(S, BULK, -3, -1, N); put(S, BULK, -2, -1, N); put(S, "inserter", -1, -1, SO, 1, 1, EAT); put(S, "fast-inserter", -2, -5, N, 1, 1, {filter = "bioflux"})
   -- the pilot light: fruit to mash, and some of the mash straight to nutrients. The two keep each other going on yumako alone.
   chamber("mash", 1, 2, N, "yumako-processing"); put(S, "fast-inserter", 1, 5, SO, 1, 1, {filter = "yumako"}); put(S, "inserter", 3, 1, N, 1, 1, EAT)
   for q, x in ipairs{1, 2} do put(S, "fast-inserter", x, 1, SO, 1, 1, {role = "out1" .. q, filter = {"yumako-mash", "spoilage"}}) end
@@ -93,10 +96,10 @@ local function river(F, local_fuel)
   for _, x in ipairs{6, 8} do put(S, "inserter", x, -5, SO, 1, 1, {filter = "bioflux"}) end
   put(S, "inserter", 5, -3, EA, 1, 1, {filter = "spoilage"}); put(S, "passive-provider-chest", 4, -3, nil, 1, 1)
   -- eggs: each chamber takes one back for two and a half; what science leaves is burnt
-  chamber("egg1", 9, 2, SO, "pentapod-egg"); put(S, "inserter", 9, 1, SO, 1, 1, {role = "lay"}); put(S, "inserter", 10, 1, N, 1, 1, {filter = "pentapod-egg"}); put(S, "fast-inserter", 11, 1, N, 1, 1, {filter = "nutrients", brood_feed = true})
-  chamber("egg2", 13, 2, SO, "pentapod-egg"); put(S, "inserter", 13, 1, SO); put(S, "inserter", 14, 1, N, 1, 1, {filter = "pentapod-egg"}); put(S, "fast-inserter", 15, 1, N, 1, 1, EAT)
+  chamber("egg1", 9, 2, SO, "pentapod-egg"); put(S, "inserter", 9, 1, SO, 1, 1, {role = "lay"}); put(S, "inserter", 10, 1, N, 1, 1, {filter = "pentapod-egg"}); put(S, BULK, 11, 1, N, 1, 1, {filter = "nutrients", brood_feed = true})
+  chamber("egg2", 13, 2, SO, "pentapod-egg"); put(S, "inserter", 13, 1, SO); put(S, "inserter", 14, 1, N, 1, 1, {filter = "pentapod-egg"}); put(S, BULK, 15, 1, N, 1, 1, EAT)
   chamber("science", 15, -4, N, G.PACK)
-  put(S, "inserter", 15, -1, N, 1, 1, {filter = "spoilage"}); put(S, "inserter", 16, -1, SO, 1, 1, {filter = "pentapod-egg"}); put(S, "inserter", 17, -1, SO, 1, 1, EAT); put(S, "inserter", 15, -5, N, 1, 1, {filter = "bioflux"})
+  put(S, "inserter", 15, -1, N, 1, 1, {filter = "spoilage"}); put(S, "fast-inserter", 16, -1, SO, 1, 1, {filter = "pentapod-egg"}); put(S, "inserter", 17, -1, SO, 1, 1, EAT); put(S, "inserter", 15, -5, N, 1, 1, {filter = "bioflux"})
   put(S, "inserter", 16, -5, SO, 1, 1, {filter = G.PACK}); put(S, "passive-provider-chest", 16, -6, nil, 1, 1, {role = "packs"})
   -- spoilage for the hand-made spoonful and for new machines
   put(S, "inserter", 18, -1, SO, 1, 1, {filter = "spoilage"}); put(S, "passive-provider-chest", 18, -2, nil, 1, 1, {bar = 4})
@@ -280,6 +283,17 @@ function G.tend(col)
       {n = col.role.egg1.name, x = col.role.egg1.position.x, y = col.role.egg1.position.y, e = col.role.egg1},
       {n = col.role.egg2.name, x = col.role.egg2.position.x, y = col.role.egg2.position.y, e = col.role.egg2},
     }, "speed-module")
+  end
+  -- Science takes two eggs in the time of one with the same modules. The two chambers before it have time to spare and make a tenth more of the same mash.
+  if col.egg_mod and not col.pack_mod and col.role.science and col.role.science.valid then
+    col.pack_mod = true
+    local m = col.role.science
+    E.modules(col, "pack-speed", {{n = m.name, x = m.position.x, y = m.position.y, e = m}}, "speed-module")
+  end
+  if col.pack_mod and not col.yield_mod and not K.locked("productivity-module") then
+    local list = {}
+    for _, k in ipairs{"flux", "rich"} do local m = col.role[k]; if m and m.valid then list[#list + 1] = {n = m.name, x = m.position.x, y = m.position.y, e = m} end end
+    if #list == 2 then col.yield_mod = true; E.modules(col, "yield", list, "productivity-module") end
   end
   if game.tick % 3600 < col.cfg.plan_every then drain_branches(col) end
   for _, l in ipairs{col.queue, col.active} do for _, id in ipairs(l) do local u = col.units[id]; if u.kind == "light" or u.kind == "feed" or u.kind == "chamber" and not u.late then col.cold_t = nil; return end end end

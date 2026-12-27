@@ -3,7 +3,7 @@ script = {register_metatable = function() end}
 defines = {inventory = {hub_main = 1, cargo_landing_pad_main = 2, cargo_unit = 3},
   cargo_destination = {surface = 4}, entity_status = {no_fuel = 5}}
 storage = {world = "gleba", F = {}}
-game = {forces = {player = {technologies = {}}}}
+game = {forces = {player = {technologies = {}, recipes = {}}}}
 local sizes = {biochamber = 3, ["heating-tower"] = 3, ["assembling-machine-2"] = 3}
 prototypes = {entity = setmetatable({}, {__index = function(_, n)
   return {tile_width = sizes[n] or 1, tile_height = sizes[n] or 1}
