@@ -253,7 +253,8 @@ function M.past_goal(t, goals)
 end
 -- What the launchers have to have learnt before they meet the big asteroids. (With weapon speed three and explosives two one of those went through all four of them and
 -- then the hub; with these the same ship arrived without a scratch.)
-M.POLAR_STUDY = {"weapon-shooting-speed-5", "stronger-explosives-3"}
+-- Explosives four brings a big one down with seven rockets, not nine.
+M.POLAR_STUDY = {"weapon-shooting-speed-5", "stronger-explosives-3", "stronger-explosives-4"}
 function M.research_goals(st)
   local cfg = st.cfg
   if cfg.polar_pending then

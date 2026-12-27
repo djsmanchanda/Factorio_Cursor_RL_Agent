@@ -14,6 +14,9 @@ local WORKER = {["stone-furnace"] = true, ["steel-furnace"] = true, ["assembling
   ["chemical-plant"] = true, ["oil-refinery"] = true, lab = true, pumpjack = true}
 local SKIP = {shop = true, cell = true, smithy = true, plant = true, pilot = true, store = true, clear = true, road = true, ["mall-pole"] = true, ["up-tier"] = true, mall = true, boot = true, retire = true, port = true, depot = true, steam = true, ["steam-mine"] = true}
 
+-- Is there work in line that comes before upgrades? Swaps for a better kind and solar fields go on for ever, and a piece whose last part was lost
+-- can stay open for a long time: none of those may keep the factory from growing.
+local SIDE = {["up-tier"] = true, ["up-prod"] = true, solar = true, freight = true, cargo = true, wet = true, dock = true, clear = true, road = true, port = true}
 -- Everything that stands, by area. In a mixed row every recipe is an area of its own: helpers that rest would hide the machine
 -- that never does. Belts and inserters are kept with the row. Areas keep their own records, because a swap changes a piece's name.
 local function area(st, key, kind)
@@ -23,10 +26,9 @@ local function area(st, key, kind)
 end
 local function learn(st)
   st.areas = st.areas or {}
-  for i = (st.learnt or 0) + 1, #st.units do
-    local u = st.units[i]
-    if not u.done then return end
-    st.learnt = i
+  local late = st.learn_late or {}
+  st.learn_late = late
+  local function take(u)
     if not SKIP[u.kind] and not u.swap and not u.mods and not u.remove then
       local row = area(st, u.kind, u.kind)
       -- drills that came later get the same treatment as the first ones
@@ -42,6 +44,19 @@ local function learn(st)
         elseif FAST[e.n] then r.lane = u.lane; row.belts[#row.belts + 1] = r end
       end
     end
+  end
+  -- (What was put off for later may wait for ever, and nothing behind it was looked at: the row that makes rocket fuel stood behind three steam modules that never came,
+  -- worked without a pause and never got a module, while every rocket waited for its last cans.)
+  for k = #late, 1, -1 do
+    local u = st.units[late[k]]
+    if u.done then table.remove(late, k); take(u) end
+  end
+  for i = (st.learnt or 0) + 1, #st.units do
+    local u = st.units[i]
+    if u.done then take(u)
+    elseif (u.stage or 0) >= E.LATER or SIDE[u.kind] then late[#late + 1] = i
+    else return end
+    st.learnt = i
   end
 end
 
@@ -215,9 +230,6 @@ local function widen(st, l)
   end
   swap(st, "up-belts", list, FAST)
 end
--- Is there work in line that comes before upgrades? Swaps for a better kind and solar fields go on for ever, and a piece whose last part was lost
--- can stay open for a long time: none of those may keep the factory from growing.
-local SIDE = {["up-tier"] = true, ["up-prod"] = true, solar = true, freight = true, cargo = true, wet = true, dock = true, clear = true, road = true, port = true}
 -- Proactive productivity modules once bots fly: labs first (+8%/+12% free science on every pack), then rocket-part workshop benches,
 -- then high-value bus rows. One batch at a time, yielding whenever a rocket load is waiting or red circuits are tight.
 local PROD_MOD = {"productivity-module", "productivity-module-2"}

@@ -31,3 +31,15 @@ assert(third({down, {world = "gleba", step = "find"}, {world = "aquilo", step = 
 assert(third({down, {world = "gleba", step = "run", col = {landed = 5}}, {world = "aquilo", step = "find"}}) == "speed-module-2")
 storage.F, st.cfg.planets, st.trips = nil, nil, nil
 st.cfg.pace = false; a.step = 0; tick(30000); assert(not log, "switched off")
+-- A row behind a piece that was put off for later is learnt all the same, and that piece as soon as it stands. Fuel for rockets is raised as soon as there is a silo.
+st.cfg.pace, st.miles, st.silo, st.pace_t, a.full = nil, {}, {valid = true}, nil, true
+prototypes.recipe["rocket-fuel"] = {ingredients = {}, products = {{name = "rocket-fuel"}}}
+local burn, open_ = {kind = "burn", stage = 9, ents = {}}, {kind = "c-other", ents = {}}
+local fuel = {kind = "c-rocketfuel", done = 1, ents = {{n = "assembling-machine-2", x = 2, y = 0, recipe = "rocket-fuel"}}}
+st.units, st.learnt, st.learn_late = {{kind = "belt", ents = {}, done = 1}, burn, fuel, open_, {kind = "c-last", done = 1, ents = {}}}, 1, nil
+tick(60000)
+assert(st.areas["c-rocketfuel/rocket-fuel"] and log and log.area == "c-rocketfuel/rocket-fuel" and log.pace, "its row waits behind steam modules nobody has time for")
+assert(st.learnt == 3 and #st.learn_late == 1, "what is being built now is still waited for")
+burn.done, open_.done = 1, 1; tick(60600)
+assert(st.learnt >= 5 and #st.learn_late == 0 and st.areas.burn)
+print("ok")

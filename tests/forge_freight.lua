@@ -3,7 +3,7 @@ game, storage = {tick = 20000}, {}
 defines = {cargo_destination = {surface = 1}, inventory = {hub_main = 1, chest = 2, rocket_silo_rocket = 3}, rocket_silo_status = {rocket_ready = 7}}
 prototypes = {item = setmetatable({}, {__index = function() return {stack_size = 100, weight = 1000} end}), entity = {character = {}}}
 for _, n in ipairs{"terrain","router","space","blocks","frame","design","fleet","camp","handoff","ship","gleba","fulgora","aquilo","polar","nuclear","edge","exports"} do package.loaded[n] = {} end
-package.loaded.polar = {stores = {rocket = 700, ["firearm-magazine"] = 2000, ["uranium-fuel-cell"] = 20}, spare = {["repair-pack"] = 20}}
+package.loaded.polar = {stores = {rocket = 1300, ["firearm-magazine"] = 2000, ["uranium-fuel-cell"] = 20}, spare = {["repair-pack"] = 20}}
 package.loaded.ship.AMMO, package.loaded.ship.SPARE = "firearm-magazine", {inserter = 2}
 local surface = {entity_prototype_collides = function() return false end, find_non_colliding_position = function(_, p) return {x=p[1], y=p[2]} end}
 local logs = {}
@@ -274,4 +274,19 @@ elseif case == "hold" then
   assert(tidy(st) and sent.belt == 52 and sent.inserter == 13 and not sent.rocket and aboard.belt == 2, "what the hull still takes, its spares and its ammunition stay")
   assert(not tidy(st), "nothing more")
   aboard.belt, room = 50, false; assert(not tidy(st) and aboard.belt == 50, "the pad is full")
+  -- Seven hundred of its rockets are made on board, in two batches; the rest comes up finished.
+  local brew, orders, busy = upvalue(step.commission, "brew"), {}, nil
+  package.loaded.edge.brew = function(_, _, want) busy = want.rocket end
+  X.freight = function(_, items) orders[#orders + 1] = items end
+  st.cfg, st.stock_seen, st.queue, st.active, free = st.cfg or {}, {explosives = 400}, {}, {}, 60
+  aboard.rocket, aboard.explosives, aboard["iron-plate"] = 100, nil, 100
+  st.ship.ents = {{n = "assembling-machine-2", recipe = "firearm-magazine"}}
+  assert(brew(st) == 350 and busy == 1300 and #orders == 1 and orders[1].explosives == 350 and orders[1]["iron-plate"] == 600)
+  assert(brew(st) == 350 and #orders == 1, "what is in the air is not ordered again")
+  aboard.explosives, game.tick = 40, game.tick + 8000
+  assert(brew(st) == 40 and #orders == 2 and orders[2].explosives == 350)
+  aboard.explosives, game.tick = 0, game.tick + 8000
+  assert(brew(st) == 0 and #orders == 2, "and then it is done")
+  st.cfg.polar_brew, st.ship.brew = false, nil
+  assert(brew(st) == 0 and #orders == 2)
 else error(case) end

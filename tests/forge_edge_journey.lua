@@ -6,6 +6,7 @@ local log, tech = {}, {researched = false}
 package.loaded.engine = {size = function(n) local s = SIZE[n] or {1, 1}; return s[1], s[2] end, log = function(e) log[#log + 1] = (e.event or "") .. ":" .. (e.step or e.name or "") end,
   force = function() return {technologies = setmetatable({}, {__index = function() return tech end})} end}
 for _, m in ipairs{"terrain", "router", "tech", "design", "mrp", "hand", "blocks", "colony"} do package.loaded[m] = {} end
+package.loaded.tech.locked = function() return true end
 prototypes = {recipe = {
   ["railgun-ammo"] = {ingredients = {{name = "steel-plate", amount = 5}, {name = "copper-cable", amount = 10}, {name = "explosives", amount = 2}}, products = {{amount = 1}}},
   rocket = {ingredients = {{name = "explosives", amount = 1}, {name = "iron-plate", amount = 2}}, products = {{amount = 1}}},

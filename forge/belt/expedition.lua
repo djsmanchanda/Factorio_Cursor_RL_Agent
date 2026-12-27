@@ -517,7 +517,11 @@ end
 local function where(st) local p = st.ship.p; return p.space_location and p.space_location.name end
 -- (`home_t` begins anew with every return: after the very first journey it did not, and no plates were ordered on the way in)
 local function fly(st, to) st.ship.to, st.ship.home_t = to, nil; st.ship.p.schedule = {current = 1, records = {{station = to, wait_conditions = {{type = "time", ticks = 4e9}}}}}; st.ship.p.paused = false; E.log{event = "ship", step = "leaves", to = to} end
-local function fuel(st) return Ship.reach(st.ship.p) end
+local function fuel(st)
+  local s = st.ship
+  if s.polar then for _, e in ipairs(s.ents) do if e.role == "water" and e.e and e.e.valid then return Polar.reach(s.p, {water = e.e}) end end end
+  return Ship.reach(s.p)
+end
 -- Ready to leave: fuel, magazines in the hold, and some in every turret. On the way its machine makes a hundred and fifty, over another planet hardly more
 -- than the guns use there. So the freighter goes out with enough for both ways: a rocket at home lifts iron plates for 250.
 local function supply(st)
@@ -1126,7 +1130,7 @@ local function polar_stores(st, list, missing)
 end
 -- What the ship to Aquilo has no use for goes down to the pad, a pod at a time: packs nobody took, what is left of the old hull, spent cells. It loses the forty slots of its bays.
 -- (Whatever rose into a full hold was gone: eight hundred rockets, launched again and again, and all four rocket turrets with the only fiber there was.)
-local KEEP = {[Ship.AMMO] = Polar.stores[Ship.AMMO] + 100, rocket = Polar.stores.rocket + 100, ["uranium-fuel-cell"] = 1e9, ["cargo-landing-pad"] = 1e9, carbon = 200, ice = 200, ["iron-ore"] = 200, ["iron-plate"] = 400,
+local KEEP = {[Ship.AMMO] = Polar.stores[Ship.AMMO] + 100, rocket = Polar.stores.rocket + 100, ["uranium-fuel-cell"] = 1e9, ["cargo-landing-pad"] = 1e9, carbon = 200, ice = 200, ["iron-ore"] = 200, ["iron-plate"] = 1000, explosives = 500,
   superconductor = 60, ["holmium-plate"] = 100, ["carbonic-asteroid-chunk"] = 20, ["oxide-asteroid-chunk"] = 20, ["metallic-asteroid-chunk"] = 20}
 local function tidy(st)
   local h, pad = hub(st), st.pad
@@ -1167,15 +1171,45 @@ local function fits(st, want)
   end
   return out
 end
+-- One rocket lifts 25 rockets, or what five hundred are made of. The machine of the hub that makes magazines from plates makes most of them on board, a batch at a
+-- time, while the rest comes up finished. Returns how many are still to come out of it.
+local BREW, BATCH = {["assembling-machine-2"] = 700, ["assembling-machine-3"] = 1100}, 350
+local function brew(st)
+  local s = st.ship
+  if st.cfg.polar_brew == false then return 0 end
+  if not s.brew then
+    local n = 0
+    for _, e in ipairs(s.ents) do if e.recipe == Ship.AMMO then n = max(n, BREW[e.n] or 0) end end
+    s.brew = max(0, min(n, Polar.stores.rocket - holds(st, "rocket")))
+  end
+  local way = on_way(st)
+  local parts = holds(st, "explosives") + (way.explosives or 0)
+  if s.brew > 0 and parts < 50 and game.tick >= (s.brew_t or 0) then
+    local k = min(BATCH, s.brew)
+    if (st.stock_seen.explosives or 0) >= k and hub(st).get_inventory(HUB).count_empty_stacks() > 30 then
+      X.freight(st, {explosives = k, ["iron-plate"] = max(0, 2 * (parts + k) - holds(st, "iron-plate") - (way["iron-plate"] or 0))})
+      s.brew = s.brew - k
+      -- (what is in the air is on nobody's list)
+      s.brew_t = game.tick + 7200
+    end
+  end
+  Edge.brew(s.p, s.ents, {rocket = Polar.stores.rocket})
+  return s.brew + parts
+end
 function step.commission(st, t)
   local s = st.ship
   -- (the last rocket has left, but what it carries docks half a minute later: ordered again at once, four more rocket turrets waited for fiber there was none of)
+  local made = s.whole and brew(st) or 0
   if pending(st) > 0 then s.recheck = game.tick + 3600; return end
   if game.tick % 600 < 60 and tidy(st) then return end
   S.lay(s.p, s.ents, s.tiles)
   local open, roles = Polar.tend(s.p, s.ents)
   local want = S.missing(s.p)
-  if open == 0 then polar_stores(st, want, true) end
+  if open == 0 then
+    if not s.whole then s.whole = true; made = brew(st) end
+    polar_stores(st, want, true)
+    if want.rocket then want.rocket = want.rocket > made and want.rocket - made or nil end
+  end
   if open == 0 and Polar.ready(s.p, s.ents, roles) then t.step = "find"
   elseif next(want) and game.tick >= (s.recheck or 0) then
     want = fits(st, want)

@@ -10,6 +10,7 @@ local function size(n, d) local s = SIZE[n] or {1, 1}; if d == 4 or d == 12 then
 script, defines = {register_metatable = function() end}, {inventory = {hub_main = 1, turret_ammo = 2}}
 package.loaded.engine = {size = size}
 for _, m in ipairs{"terrain", "router", "tech", "design", "mrp", "hand", "blocks", "colony"} do package.loaded[m] = {} end
+package.loaded.tech.locked = function() return true end
 local M = require("edge")
 local DIR = {[0] = {0, -1}, [4] = {1, 0}, [8] = {0, 1}, [12] = {-1, 0}}
 local ents, tiles = M.plan()

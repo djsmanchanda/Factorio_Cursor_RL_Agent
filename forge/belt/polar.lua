@@ -3,6 +3,7 @@ local Ship = require("ship")
 local E = require("engine")
 local S = require("space")
 local frame = require("frame")
+local K = require("tech")
 local P = {targets = {"big-oxide-asteroid", "big-carbonic-asteroid", "big-metallic-asteroid"}}
 local N, EAST, SOUTH, W = 0, 4, 8, 12
 
@@ -58,6 +59,8 @@ local function fission(ents, advance)
       if ore or e.x + w / 2 > 4 and e.x - w / 2 < 12 and e.y + h / 2 > 2 and e.y - h / 2 < 6 then table.remove(ents, i) end
     end
     put("cargo-bay", 4, 2, N); put("cargo-bay", 8, 2, N)
+    -- (Its last machine makes most of the rockets, see `brew` in expedition.lua: the better kind with modules is three times as fast.)
+    if not K.locked("automation-3") then for _, e in ipairs(ents) do if e.recipe == Ship.AMMO then e.n, e.mods = "assembling-machine-3", 4 end end end
   end
   put("nuclear-reactor", -12, -4, N, {role = "reactor"})
   put("long-handed-inserter", -6, -2, EAST, {filter = "uranium-fuel-cell", role = "feed"})
@@ -210,10 +213,10 @@ function P.tend(p, ents)
   return open, roles
 end
 
--- What lies in the hub before it leaves: enough for both ways. (Six hundred rockets go on the way out, some while it hangs over Aquilo and as many again on the way
--- back. With 780 the first ship to land there was lost on its way home without one; with 500 more it came home with 54.) Guns and belts fill from it first, and are topped up.
-P.stores = {rocket = 1300, ["firearm-magazine"] = 2500, ["uranium-fuel-cell"] = 20}
-P.least = {rocket = 1250, ["firearm-magazine"] = 2400}
+-- What lies in the hub before it leaves: enough for both ways. (Six hundred rockets go on the way out, a hundred while it hangs over Aquilo and six hundred to a thousand on
+-- the way back, with explosives three. Of two ships that left with thirteen hundred one came home with fifty and one was lost on its last third.) Guns and belts fill from it first.
+P.stores = {rocket = 1600, ["firearm-magazine"] = 2500, ["uranium-fuel-cell"] = 20}
+P.least = {rocket = 1500, ["firearm-magazine"] = 2400}
 P.spare = {["transport-belt"] = 4, ["repair-pack"] = 20, ["space-platform-foundation"] = 10}
 -- (What the turbines need stays in the tank. It swallows twelve hundred pieces of ice before one is left in the hub: the hub alone said for good that there was no fuel.)
 function P.reach(p, roles) return Ship.reach(p, roles.water and math.max(0, roles.water.get_fluid_count("water") - 250) or 0) end

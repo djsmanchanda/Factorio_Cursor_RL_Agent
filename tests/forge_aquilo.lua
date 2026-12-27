@@ -2,7 +2,7 @@
 script = {register_metatable = function() end}
 defines = {inventory = {hub_main = 1, turret_ammo = 2}}
 local sizes = {["solar-panel"] = {3, 3}, ["gun-turret"] = {2, 2}, ["rocket-turret"] = {3, 3}, ["electric-furnace"] = {3, 3},
-  ["chemical-plant"] = {3, 3}, ["asteroid-collector"] = {3, 3}, ["assembling-machine-2"] = {3, 3}, crusher = {2, 3}, thruster = {4, 5},
+  ["chemical-plant"] = {3, 3}, ["asteroid-collector"] = {3, 3}, ["assembling-machine-2"] = {3, 3}, ["assembling-machine-3"] = {3, 3}, crusher = {2, 3}, thruster = {4, 5},
   ["steam-turbine"] = {3, 5}, ["cargo-bay"] = {4, 4}, ["nuclear-reactor"] = {5, 5}, ["heat-exchanger"] = {3, 2}, ["storage-tank"] = {3, 3}, accumulator = {2, 2}}
 local function size(n, d)
   local s = sizes[n] or {1, 1}
@@ -11,6 +11,7 @@ local function size(n, d)
 end
 package.loaded.engine = {size = size}
 for _, k in ipairs{"terrain", "design", "router", "hand", "tech", "mrp", "blocks", "colony"} do package.loaded[k] = {} end
+package.loaded.tech.locked = function() return false end
 local P = require("polar")
 local Ship = require("ship")
 local function key(x, y) return math.floor(x) * 4096 + math.floor(y) end
@@ -80,9 +81,9 @@ assert(Config.research_goals(st)==old, "leave the first research path alone")
 st.trips[1].col.landed = 1
 local goals = Config.research_goals(st)
 assert(st.study_i==#goals and Config.research_goals(st)==goals, "preserve the repeatable goal across activation")
-assert(#goals==#old+5 and goals[#old]=="uranium-mining" and goals[#goals]==old[#old])
-assert(goals[#goals-3]=="planet-discovery-aquilo" and goals[#goals-2]==P.STUDY[1] and goals[#goals-1]==P.STUDY[2])
-local known = {[P.STUDY[1]] = {}, [P.STUDY[2]] = {}}
+assert(#goals==#old+6 and goals[#old]=="uranium-mining" and goals[#goals]==old[#old])
+assert(goals[#goals-4]=="planet-discovery-aquilo" and goals[#goals-3]==P.STUDY[1] and goals[#goals-1]==P.STUDY[3])
+local known = {[P.STUDY[1]] = {}, [P.STUDY[2]] = {}, [P.STUDY[3]] = {researched = true}}
 package.loaded.engine.force = function() return {technologies = known} end
 assert(not P.armed(st), "big asteroids go through launchers that fire too slowly")
 known[P.STUDY[1]].researched, known[P.STUDY[2]].researched = true, true
@@ -90,7 +91,7 @@ assert(P.armed(st))
 -- a game saved before those studies were among its goals
 cfg.polar_study, cfg.goals, st.study_i = nil, {"a", "planet-discovery-aquilo", "z"}, 3
 goals = Config.research_goals(st)
-assert(#goals==5 and goals[3]==P.STUDY[1] and goals[5]=="z" and st.study_i==5 and Config.research_goals(st)==goals)
+assert(#goals==6 and goals[3]==P.STUDY[1] and goals[6]=="z" and st.study_i==6 and Config.research_goals(st)==goals)
 known[P.STUDY[1]].researched = false
 assert(P.armed{cfg={goals={"planet-discovery-aquilo"}}}, "goals given by hand are not held up")
 goals = {"x", "last"}
