@@ -1282,7 +1282,7 @@ local function study(st)
   -- Once rocket-silo, solar-energy, and robotics are researched, pause non-blocking filler research until the
   -- first platform starter pack is ordered (`orbit.step ~= "cargo"`). Otherwise 36 labs drain Bus 1 circuits
   -- and steel into optional techs and starve workshop blue chips for 150k-350k ticks.
-  if st.hand and st.orbit and st.orbit.step == "cargo" and not st.orbits then
+  if st.cfg.study_pause and st.hand and st.orbit and st.orbit.step == "cargo" and not st.orbits then
     local ts = f.technologies
     if ts["rocket-silo"] and ts["rocket-silo"].researched
       and ts["solar-energy"] and ts["solar-energy"].researched

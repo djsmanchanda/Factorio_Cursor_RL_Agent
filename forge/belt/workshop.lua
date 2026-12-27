@@ -236,7 +236,7 @@ function M.hopper(st, silo)
   local c = silo.F:ent("requester-chest", 2, 7, nil, 1, 1, {role = "hamper"})
   E.emit(st, silo.key, {silo.F:ent("fast-inserter", 3, 7, W, 1, 1, {fixed = true}), c}, {nowire = true})
   local fill = {}
-  for i, n in ipairs{"low-density-structure", "processing-unit", "rocket-fuel"} do fill[i] = {ent = c, x = c.x, y = c.y, item = n, keep = 200} end
+  for i, n in ipairs{"low-density-structure", "processing-unit", "rocket-fuel"} do fill[i] = {ent = c, x = c.x, y = c.y, item = n, keep = st.cfg.hopper_keep or 200} end
   st.benches = st.benches or {}
   -- (no `cap`: the mall makes nothing for it)
   st.benches[#st.benches + 1] = {give = {["rocket-part"] = 0}, silo = true, fill = fill}

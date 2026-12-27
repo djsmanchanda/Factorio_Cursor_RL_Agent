@@ -174,6 +174,12 @@ M.defaults = {
   campus = false, campus_from = "mp4", campus_target = 0.25,
   campus_rate = {["military-science-pack"] = 0.25, ["utility-science-pack"] = 0.25},
   campus_mall = {["processing-unit"] = 0.15, ["low-density-structure"] = 0.1, ["electric-engine-unit"] = 0.15, ["steel-plate"] = 2.5, ["rocket-fuel"] = 0.05},
+  -- Four habits of the opening that came after the fastest run so far (80eab1f7, Vulcanus at tick 1,269,000 on rich-4). With the same drawing the later code laid 9 of 33 steel belts
+  -- by tick 800,000 where that one had laid them all: its red circuits went into 55 speed modules, its roboports were 12 for 22, and the engineer walked without an exoskeleton.
+  study_pause = true,                      -- no studies beyond the silo until the first platform is ordered
+  early_modules = true,                    -- speed modules in the first science rows and the workshop while the factory is still being built
+  engine_reserve = true,                   -- electric engines for the silo before robots
+  hopper_keep = 200,                       -- of each rocket part in the chest beside the silo
   parts_first = false,                     -- the rows for structures and rocket fuel before military science
   silo_prod = false,                       -- productivity modules in the silos at home, not speed
   fuel_fast = false,                       -- speed modules in the machines behind the first rockets: solid fuel, rocket fuel, structures

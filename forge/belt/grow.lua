@@ -417,12 +417,12 @@ local function silo_mods(st)
 end
 local function pace(st, open_line, power_up)
   if st.cfg.pace == false or not (st.hand and st.crew_up) or K.locked("speed-module") then return end
-  shop_engine_mods(st)
+  if st.cfg.early_modules or st.cfg.fuel_fast then shop_engine_mods(st) end
   fuel_mods(st)
   silo_mods(st)
   if game.tick - (st.pace_t or -1e9) < 7200 or (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
   -- Unfreeze early science pack rows (step 0 speed modules only) while the factory is still building.
-  for _, key in ipairs(PACK_PACE) do
+  for _, key in ipairs(st.cfg.early_modules and PACK_PACE or {}) do
     local a = st.areas[key]
     if a and a.step == 0 and #a.work > 0 and a.busy >= 0.9 and not a.full then
       st.pace_t = game.tick
