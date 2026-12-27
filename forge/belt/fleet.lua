@@ -254,7 +254,10 @@ function M.robots(st, net, promote)
   -- (the workshop's engines and batteries make frames too, long before the second bus does)
   local frames = st.tapped["flying-robot-frame"] or st.hand and st.shop and st.shop.x and (st.stock_seen["electric-engine-unit"] or 0) >= 5
   if not c or st.hand and not st.robots_up or not frames or game.tick % 60 >= st.cfg.plan_every then return end
-  if st.hand and st.held then return end   -- a hundred robots draw as much as a hundred furnaces, and the boilers are behind already
+  -- A hundred robots draw as much as a hundred furnaces, and the boilers are behind already. (Builders up to `dim` all the same: the boilers were what waited for them. In one opening a hundred and
+  -- five were out from 770,000 to 1,035,000 with thirty boilers and forty engines still to place, and none was added all that time; with a hundred and eighty the shortage was over in 40,000.)
+  local short = st.hand and st.held
+  if short and (st.hand.away or not st.fleet or st.fleet.want["construction-robot"] >= (c.dim or 180)) then return end
   local waiting = #st.queue + #st.active
   st.strain = st.strain or {["construction-robot"] = 0, ["logistic-robot"] = 0}
   local out = {["construction-robot"] = net.available_construction_robots == 0 and #st.active > 6, ["logistic-robot"] = net.available_logistic_robots == 0 and waiting > 0}
@@ -294,7 +297,7 @@ function M.robots(st, net, promote)
   local crew = "logistic-robot"
   -- (Never while the builders have their hands full: made from the day the ship was begun they took the frames of a hundred of those, and the engineer left with a hundred and thirty-eight sites
   -- open instead of nine. The factory made a fifth less from then on, and the first load waited longer than before.)
-  if st.hand and not st.hand.away and st.ship and not K.locked("requester-chest") and f.want[crew] < (st.cfg.carriers or 0) and have[crew] >= f.want[crew] - 2
+  if st.hand and not short and not st.hand.away and st.ship and not K.locked("requester-chest") and f.want[crew] < (st.cfg.carriers or 0) and have[crew] >= f.want[crew] - 2
     and 2 * net.available_construction_robots >= net.all_construction_robots
     and (st.stock_seen["electric-engine-unit"] or 0) >= 80 and (st.stock_seen.battery or 0) >= 150 and (st.stock_seen["advanced-circuit"] or 0) >= 100 then
     local p, k = st.ports[1], min(50, st.cfg.carriers - f.want[crew])
@@ -313,7 +316,7 @@ function M.robots(st, net, promote)
   local pre_silo = st.hand and not (st.silo and st.silo.valid) and not K.locked("rocket-silo")
   local cap = pre_silo and min(c.most, 160) or c.most
   if pre_silo and not st.tapped["flying-robot-frame"] and (st.stock_seen["electric-engine-unit"] or 0) < 25 then return end
-  for _, n in ipairs{"construction-robot", "logistic-robot"} do
+  for _, n in ipairs(short and {"construction-robot"} or {"construction-robot", "logistic-robot"}) do
     st.strain[n] = st.strain[n] + ((out[n] and 1 or 0) - st.strain[n]) * 0.02
     if st.strain[n] > c.strain and have[n] >= f.want[n] and f.want[n] < cap then
       if st.hand and not st.hand.away then
