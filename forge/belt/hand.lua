@@ -1316,6 +1316,9 @@ function H.vital(u) return u.kind:find("crude$") ~= nil or u.kind:find("jack$") 
 -- What such a place is worth once its parts have lain in the bag for five minutes, `way` ticks off: more than anything that merely lies nearer. (Three pipes to a well three hundred and seventy
 -- tiles off were never worth the walk. Without its oil the workshop made no engine and no battery for four hundred thousand ticks, and there was not one robot.)
 function H.overdue(age, way) return age > 18000 and 6 * (way + 60) or 0 end
+-- Anything else that has lain in the bag for half an hour: from then on nothing at home goes before it. (Three lines four hundred tiles off, all their parts in the pockets, waited four hundred
+-- thousand ticks for the engineer: there was always a chest to fill near by. One of them was the only quarry, and without its bricks there was no furnace either.)
+function H.stale(age, way) return age > 100000 and 25 * (way + 60) or 0 end
 -- Does the factory lack what a bench makes (`short`: mrp.lua)?
 function H.wanted(st, b)
   for n in pairs(b.give) do if (st.short and st.short[n] or 0) > 0 then return true end end
@@ -1507,6 +1510,7 @@ local function decide(st, h, hx, hy)
     if q.port then offer(q[1], q[2], 15000, "port")
     elseif q.first and H.overdue(now - q.first, 0) > 0 then offer(tx, ty, max(1500 + q[3], H.overdue(now - q.first, max(0, dist(tx, ty) - 7) / spd)), "build")
     elseif q.hot then offer(tx, ty, 1500 + q[3], "camp")
+    elseif not st.outpost and q.cnt > 0 and H.stale(now - q[4], 0) > 0 then offer(tx, ty, H.stale(now - q[4], max(0, dist(tx, ty) - 7) / spd), "build")
     elseif go_out or st.outpost or old > 0 or dist(tx, ty) < 45 then offer(tx, ty, (q[3] + 20) * (go_out and st.cfg.scratch.keen or 1) + old, "build") end
   end
   -- fetching: first what is missing, then what piles up

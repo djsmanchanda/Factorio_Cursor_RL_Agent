@@ -22,6 +22,7 @@ M.defaults = {
     round = 60,                            -- seconds of work a machine is given at a time: the engineer comes by about this often
     open = 12, window = {6, 16},           -- pieces open at once, and how far ahead parts are made: for the first base, and after it
     bulk = 80,                             -- pieces open at once when their parts lie about in plenty
+    outside = 40,                          -- of them where no robot comes, once robots build (nil: any number)
     wood = 18,                             -- so many steps of the order stand on wooden poles
     ease = 1,                              -- so many steps more at once while there is enough of everything
     strict = true, rest = 12,              -- the next step begins when no more than so many pieces of this one are missing

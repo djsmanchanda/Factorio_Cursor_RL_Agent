@@ -44,14 +44,19 @@ function M.reaches(u)
 end
 -- How many of the pieces that lie open wait for nothing but robots to get there.
 function M.beyond(st)
-  if not (st.hand and st.hand.away) then st.beyond = nil; return 0 end
+  local home = st.hand and not st.hand.away
+  if not st.hand or home and not (st.crew_up and st.cfg.scratch.outside) then st.beyond = nil; return 0 end
   if not st.beyond or game.tick - st.beyond[1] >= 600 then
     local n = 0
     for _, id in ipairs(st.active) do if not M.reaches(st.units[id]) then n = n + 1 end end
     st.beyond = {game.tick, n}
   end
-  return min(st.beyond[2], #st.active)
+  -- (the engineer at home builds out there as well, but no more of it at a time than one pair of hands can do. Eighty pieces four hundred tiles off took every place there was: eighty robots
+  -- slept for four hundred thousand ticks beside a hundred and seventy-five furnaces, and the copper those were for was what the rocket parts waited for)
+  return min(max(0, st.beyond[2] - (home and st.cfg.scratch.outside or 0)), #st.active)
 end
+-- Is there as much open out there as the engineer can look after?
+function M.outside_full(st) return st.hand and not st.hand.away and st.beyond ~= nil and st.beyond[2] >= (st.cfg.scratch.outside or 1e9) end
 -- A port gets its electricity from what stands on the grid now, not from a line that was drawn for later and starts where no robot comes.
 local function rewire(st, u, promote)
   local main = E.anchor(st)

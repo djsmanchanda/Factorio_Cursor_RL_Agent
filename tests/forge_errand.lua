@@ -34,6 +34,8 @@ assert(H.feed(st, bench, fill(800), 0, 600, 0) == 15000 and H.feed(st, bench, fi
 assert(H.feed(st, bench, fill(500), 300, 600, 0) == 60 and H.feed(st, bench, fill(800), 0, 40, 0) == 200)
 st.short = {["steel-plate"] = 50}
 assert(H.feed(st, bench, fill(800), 0, 600, 0) == 200)
+-- what has lain in the bag for half an hour beats a hot errand next door, however far it is; younger work does not
+assert(H.stale(90000, 3000) == 0 and H.stale(110000, 3000) / 3060 > 15000 / 760 and H.stale(110000, 0) > 0)
 -- ore for a bench whose product the factory lacks is worth a walk; without that need, or with the chest full, it is not
 local mixer = {on = true, give = {concrete = 0.75}, fill = {{item = "iron-ore", keep = 60, lack = 60}, {item = "stone-brick", keep = 300}}}
 local yard = {short = {concrete = 200}, benches = {mixer}}

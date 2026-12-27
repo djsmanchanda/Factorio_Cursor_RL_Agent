@@ -10,6 +10,10 @@ def test_silo_share():
     run_lua("forge_silo_share.lua")
 
 
+def test_sites_outside():
+    run_lua("forge_outside.lua")
+
+
 def test_pack_belt():
     run_lua("forge_packbelt.lua")
 

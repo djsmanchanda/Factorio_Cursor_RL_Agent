@@ -2108,6 +2108,7 @@ local function plan(st)
   local hand_away = st.hand and st.hand.away
   local later_utility = X.first_silo(st)
   local gone = Fleet.beyond(st)   -- (what robots cannot reach takes nobody's place)
+  local outside_full = Fleet.outside_full(st)
   local space_busy_open = (st.orbit and st.orbit.step ~= "run")
     or (st.ship and st.ship.step ~= "ready" and not (st.hand and st.hand.away))
     or pressed
@@ -2223,7 +2224,7 @@ local function plan(st)
       if u.mw > 0.2 and not STEADY[ukind] and st.live_mw + u.mw > cap and u.mw > 0.2 and game.tick - st.t0 > 5400 then ready = false; held = held or i end
       -- with every robot out, one more open piece only holds up those before it
       if (st.robots_out and #active - gone >= st.cfg.crew or st.hand and #active - gone >= open_cap and not rich) and not u.vital and not u.poles then ready = false end
-      if hand_away and ok and ready and #u.ents > 0 and not Fleet.reaches(u) then ready = false end
+      if (hand_away or outside_full and not u.vital and not u.first) and ok and ready and #u.ents > 0 and not Fleet.reaches(u) then ready = false end
       if ok and ready then
         st.live_mw = st.live_mw + u.mw
         st.full_mw = (st.full_mw or 0) + u.mw
