@@ -160,13 +160,13 @@ function V.mixer(F)
   put(P, "pipe", 0, -1)
   o.acid = put(L, "chemical-plant", 0, 0, N, 3, 3, {recipe = "acid-neutralisation"})
   put(L, "chemical-plant", 0, 3, N, 3, 3, {recipe = "steam-condensation"})
-  put(L, "inserter", -1, 1, W); o.calcite = put(L, "iron-chest", -2, 1)
+  put(L, "inserter", -1, 1, W); o.calcite = put(L, "iron-chest", -2, 1, nil, 1, 1, {role = "hamper_calcite"})   -- (a plain chest is a store: the engineer took out for the last machine what lay there for the first)
   put(L, "medium-electric-pole", -1, 4)
   for x = 0, 3 * MIX - 2 do put(P, "pipe", x, 6) end
   o.bins = {}
   for i = 0, MIX - 1 do
     put(L, "assembling-machine-2", 3 * i, 7, N, 3, 3, {recipe = "concrete"})
-    put(L, "inserter", 3 * i, 10, SO); o.bins[i + 1] = put(L, "iron-chest", 3 * i, 11)
+    put(L, "inserter", 3 * i, 10, SO); o.bins[i + 1] = put(L, "iron-chest", 3 * i, 11, nil, 1, 1, {role = "hamper_mix" .. i})
     put(L, "inserter", 3 * i + 2, 10, N); put(L, "passive-provider-chest", 3 * i + 2, 11)
     put(L, "medium-electric-pole", 3 * i + 1, 10)
   end

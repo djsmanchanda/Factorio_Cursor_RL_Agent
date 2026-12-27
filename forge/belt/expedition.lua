@@ -1136,7 +1136,14 @@ local function check_load(st, t, expired)
   end
 end
 
+-- The ship digs its own iron ore, and its furnaces take what lies above sixty pieces. What the kit wants of it is left alone until the colony has it: nothing at home has any to send.
+local ORE = "iron-ore"
+local function spare_ore(st, t, keep)
+  local n = 60 + (keep and t.kit and t.kit[ORE] or 0)
+  if st.ship.ents and st.ship.ore_kept ~= n and S.spare then st.ship.ore_kept = n; S.spare(st.ship.ents, ORE, n) end
+end
 function step.kit(st, t)
+  spare_ore(st, t, true)
   local lack, missing = kit_gap(st, t)
   if not t.least or missing < t.least then
     t.progress = t.least and game.tick or max(st.ship.sent or 0, t.kit_t or game.tick)
@@ -1426,10 +1433,11 @@ function step.settle(st, t)
   if game.tick - t.sinks.t > X.UNLOAD then open = false end
   -- (fewer and fewer magazines: home it goes with what is still on board, as long as they last for that. It once waited to be unloaded until it had none)
   local fit, flee = homeward(st)
-  if flee then t.step = "run"; fly(st, storage.world or "nauvis"); return end
+  if flee then spare_ore(st, t, false); t.step = "run"; fly(st, storage.world or "nauvis"); return end
   if open or game.tick - col.landed < 5400 then t.quiet = nil; return end
   t.quiet = t.quiet or game.tick
   if game.tick - t.quiet < 1800 or not fit and game.tick - t.quiet < 60000 then return end
+  spare_ore(st, t, false)
   t.step = "run"
   fly(st, storage.world or "nauvis")
 end
