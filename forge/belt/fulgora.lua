@@ -206,7 +206,8 @@ local function plumb(col, fluids)
   E.claim(col, {shore.e}); out[1] = shore.e
   h[#h + 1] = {shore.x, shore.y, shore.q}
   col.occ[key(shore.x, shore.y)] = "mouth"
-  for _, name in ipairs{"electrolyte", "solution", "light", "water", "heavy"} do
+  -- Route light and water before solution so solution does not box in water inlets on rotated islands.
+  for _, name in ipairs{"electrolyte", "light", "water", "solution", "heavy"} do
     local ports = fluids[name]
     local tree = {ports[1]}
     for i = 2, #ports do
@@ -562,15 +563,17 @@ function F.design(col)
   local can_red = col.cfg.fulgora_red ~= false and force and force.recipes and not K.locked("fast-transport-belt")
   if can_red then
     local n12 = ceil(30 * prototypes.recipe["scrap-recycling"].energy / prototypes.entity.recycler.get_crafting_speed())
-    local sinks12, tail12 = 3, F.LONG
-    local _, _, _, width12 = F.line(frame(nil, 0, 0), n12, sinks12, false, nil, tail12, "fast-transport-belt")
-    local opts12 = sites(width12, vaults)
-    for try = 1, min(#opts12, 16) do
-      local candidate = {}
-      for k, v in pairs(col) do candidate[k] = type(v) == "table" and k ~= "cfg" and {} or v end
-      local ok, why = draw(candidate, opts12[try], n12, sinks12, false, tail12, "fast-transport-belt")
-      E.log{event = "fulgora", try = try, tail = tail12, red = true, why = why, drills = candidate.drills, at = candidate.hub, rods = candidate.rods and #candidate.rods}
-      if ok then for k, v in pairs(candidate) do col[k] = v end; return true end
+    for _, tail12 in ipairs{F.LONG, F.TAIL} do
+      local sinks12 = 3
+      local _, _, _, width12 = F.line(frame(nil, 0, 0), n12, sinks12, false, nil, tail12, "fast-transport-belt")
+      local opts12 = sites(width12, vaults)
+      for try = 1, min(#opts12, 16) do
+        local candidate = {}
+        for k, v in pairs(col) do candidate[k] = type(v) == "table" and k ~= "cfg" and {} or v end
+        local ok, why = draw(candidate, opts12[try], n12, sinks12, false, tail12, "fast-transport-belt")
+        E.log{event = "fulgora", try = try, tail = tail12, red = true, why = why, drills = candidate.drills, at = candidate.hub, rods = candidate.rods and #candidate.rods}
+        if ok then for k, v in pairs(candidate) do col[k] = v end; return true end
+      end
     end
   end
   -- A yellow input belt at 15 scrap/s. A recycler does 0.5 / 0.2 rolls/s.
