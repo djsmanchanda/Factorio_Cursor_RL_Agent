@@ -408,16 +408,18 @@ local function deliver_(st, b, tmp, l, sd, v, sideload)
     note(tmp, "cuts", -ck - 1, {lane = l, v = v, sd = 0})
     return run
   end
-  if l.v0 then
-    if v <= l.v0 or l.cuts[v + 1] then return nil end
-    local u = 3 * l.k + 1 + sd
+  -- A mirrored pair opens and joins the same output in one trial.
+  local head = tmp.new[l] or l
+  if head.v0 then
+    if v <= head.v0 or l.cuts[v + 1] then return nil end
+    local u = 3 * head.k + 1 + sd
     if not open(st, b, tmp, u, v) or not open(st, b, tmp, u, v + 1) or not open(st, b, tmp, u, v + 2) then return nil end
     local from = sd == 1 and b.w - 1 or 0
     local run = across(st, b, tmp, from, u + sd, v)
     if not run then return nil end
     run[#run + 1] = b.F:ent("transport-belt", u, v, 8)
     for q = 0, 2 do mark(b, tmp, u, v + q) end
-    note(tmp, "cuts", l.k * 65536 + (v + 1), {lane = l, v = v + 1, sd = sd, join = true})
+    note(tmp, "cuts", head.k * 65536 + (v + 1), {lane = l, v = v + 1, sd = sd, join = true})
     return run
   end
   local best
@@ -590,11 +592,37 @@ local function port_available(st, b, sd, port, probe, pc)
   return false
 end
 
--- First place down the bus where the row and all its branches fit. Rows sharing an output lane alternate sides.
-local function place_row(st, b, r, row)
+-- Only combine consecutive banks of one output. require_ finishes the longer
+-- bank first, so its centre feed always extends as far as the second needs.
+local function shareable(cfg, r, row, peer)
+  if not peer or not row.out or row.out ~= peer.out or row.side % 2 == 0 or row.take < peer.take
+      or not r.product or r.fluid or r.export or r.tail or r.lane or not r.belts.B or r.belts.C then return false end
+  for _, slot in ipairs{"A", "B"} do
+    if r.belts[slot] then
+      if type(r.belts[slot]) ~= "string" or row.inp[slot] ~= peer.inp[slot] then return false end
+      local load = row.need[slot] * row.take + peer.need[slot] * peer.take
+      if load > cfg.lane_cap then return false end
+    end
+  end
+  return true
+end
+
+local function place_row(st, b, r, row, peer, previous)
   local cells = row.take * #r.pattern + (r.tail and 1 or 0)
   if st.cfg.compact_rows ~= false then r = B.compact(r) end
   local len = B.row_len(cells, r)
+  -- Local q=7 is the product, q=8 an optional outer feed. The top bank
+  -- faces down towards the bottom bank across one or two input belts.
+  local edge = r.belts.D and 1 or 0
+  local centre = edge + 6
+  local mixed = peer and row.joint and peer.joint and row.joint.A and peer.joint.A
+  if mixed then
+    for _, slot in ipairs{"A","B"} do
+      if row.need[slot] * row.take + peer.need[slot] * peer.take > 6.5 then mixed = false end
+    end
+  end
+  local lower = centre - (r.belts.A and not mixed and 0 or 1)
+  local height = peer and lower + 8 + edge or B.ROW_H
   -- room beyond the far end: for a pipe, for the way out of an exported pack, or for packs coming in from the second bus
   local wide = len + (r.fluid and 2 or r.export and 1 or r.key == "lab" and st.cfg.campus and B.FEED + 3 or 0)
   local sides = row.want and {row.want} or b.flip and {1, -1} or {-1, 1}
@@ -607,23 +635,52 @@ local function place_row(st, b, r, row)
     end
   end
   local probe, bcache = new_tmp(), {}
-  for v0 = first, b.len - B.ROW_H - 2 do
+  -- Continue A/B/A/B along the same bus edge. The previous B owns the
+  -- footprint of the common third input, but either bank may open it.
+  local repeat_pair = peer and previous and previous.spec.outer and (not row.want or row.want == previous.sd)
+  local link = repeat_pair and edge == 1 and previous.cells >= cells and previous.row.inp.D == row.inp.D
+      and previous.row.need.D * previous.row.take + row.need.D * row.take <= st.cfg.lane_cap
+  local adjacent = repeat_pair and previous.v0 + 8 + (link and 0 or edge)
+  local limit = b.len - height - 2
+  if adjacent and (adjacent < first or adjacent > limit) then adjacent = nil end
+  for step = adjacent and first - 1 or first, limit do
+    local continuing = step < first
+    local reuse = continuing and link
+    local skip = reuse and 1 or 0
+    local v0 = continuing and adjacent or step
     local best
     for _, sd in ipairs(sides) do
       local F = frame(b.F, sd == 1 and b.w + B.MARGIN or -B.MARGIN, v0, 0, sd == -1)
-      if rect_ok(st, F, 0, 0, wide, B.ROW_H) then
+      if (not continuing or sd == previous.sd) and rect_ok(st, F, 0, skip, wide, height - skip) then
         local tmp, ports = new_tmp(), {}
-        for _, slot in ipairs{"A", "B", "C", "D"} do
-          if r.belts[slot] then ports[#ports + 1] = {slot = slot, lane = row.inp[slot], line = v0 + B.SLOT_Q[slot]} end
+        if peer then
+          -- Fixed exits keep the two product lanes on opposite halves through the merge.
+          local function port(slot, lane, offset, out)
+            ports[#ports + 1] = {slot = slot, lane = lane, line = v0 + offset, out = out, range = "SELF"}
+          end
+          port("C", row.out, edge, true)
+          if continuing then ports[1].range, ports[1].flip = "C", true end
+          if r.belts.A then port("A", row.inp.A, mixed and centre + 1 or centre) end
+          port("B", row.inp.B, lower + 1)
+          if r.belts.D and not reuse then port("D", row.inp.D, 0) end
+          port("C", peer.out, lower + 7, true)
+          if r.belts.D then
+            port("D", peer.inp.D, lower + 8)
+            ports[#ports].range = "D"  -- step past the output merge if it blocks the crossing
+          end
+        else
+          for _, slot in ipairs{"A", "B", "C", "D"} do
+            if r.belts[slot] then ports[#ports + 1] = {slot = slot, lane = row.inp[slot], line = v0 + B.SLOT_Q[slot]} end
+          end
+          if r.fluid and r.product then ports[#ports + 1] = {slot = "A", lane = row.out, line = v0, out = true, sideload = r.flank}
+          elseif r.product and not r.export then ports[#ports + 1] = {slot = "C", lane = row.out, line = v0 + 7, out = true} end
         end
-        if r.fluid and r.product then ports[#ports + 1] = {slot = "A", lane = row.out, line = v0, out = true, sideload = r.flank}
-        elseif r.product and not r.export then ports[#ports + 1] = {slot = "C", lane = row.out, line = v0 + 7, out = true} end
         for pi = 1, #ports do
           local bc = bcache[pi]
           if not bc then bc = {[-1] = {}, [1] = {}}; bcache[pi] = bc end
         end
         local try, acc, fail_idx = {}, nil, nil
-        if #ports > 1 then
+        if not peer and #ports > 1 then
           for pi = #ports, 2, -1 do
             if not port_available(st, b, sd, ports[pi], probe, bcache[pi][sd]) then fail_idx = pi; break end
           end
@@ -646,13 +703,13 @@ local function place_row(st, b, r, row)
           if r.key == "lab" then arms = {}; for i, w in ipairs(ports) do arms[w.slot] = flatten{acc[i]} end end
           -- Compare complete connections at equal depth before claiming either side.
           local trunks = T.trunks()
-          local cost = T.trees(F:rect(0, 0, len, B.ROW_H))
+          local cost = T.trees(F:rect(0, 0, len, height))
           for _, e in ipairs(runs) do
             cost = cost + (e.n == "underground-belt" and 4 or 1)
             if trunks[k2(floor(e.x), floor(e.y))] then cost = cost + R.TREE_COST end
           end
           if not best or cost < best.cost then
-            best = {cost = cost, tmp = tmp, sd = sd, F = F, runs = runs, arms = arms}
+            best = {cost = cost, tmp = tmp, sd = sd, F = F, runs = runs, arms = arms, paths = acc}
           end
         end
       end
@@ -660,16 +717,46 @@ local function place_row(st, b, r, row)
     if best then
       local tmp, sd, F, runs, arms = best.tmp, best.sd, best.F, best.runs, best.arms
       local cuts = commit(st, b, tmp)
-      b.deep = max(b.deep or 0, v0 + B.ROW_H + 5)
-      local x, y, w, h = F:rect(0, 0, r.key == "lab" and wide or len, B.ROW_H)
+      b.deep = max(b.deep or 0, v0 + height + 5)
+      local x, y, w, h = F:rect(0, skip, r.key == "lab" and wide or len, peer and centre + 2 - skip or height)
       E.claim_rect(st, x, y, w, h)
+      if peer then
+        E.claim_rect(st, F:rect(0, centre + 2, B.row_len(peer.take * #r.pattern, r), height - centre - 2))
+      end
       adopt(b, tmp)
       if r.fluid then for _, e in ipairs(B.fluid_belts(F, r, cells)) do if e.n == "pipe" then E.claim(st, {e}) end end end
       local seq = {}
       for _ = 1, row.take do for _, c in ipairs(r.pattern) do seq[#seq + 1] = c end end
       if r.tail then seq[#seq + 1] = r.tail end
       b.flip = sd == -1
-      return {key = b.pre .. r.key, spec = r, F = F, seq = seq, cells = cells, runs = runs, arms = arms, cuts = cuts, v0 = v0, sd = sd, row = row, pre = b.pre}
+      local p = {key = b.pre .. r.key, spec = r, F = F, seq = seq, cells = cells, runs = runs, arms = arms, cuts = cuts, v0 = v0, sd = sd, row = row, pre = b.pre}
+      if not peer then return p end
+      local top, bottom = {}, {}
+      for k, value in pairs(r) do top[k], bottom[k] = value, value end
+      top.reverse_inputs = r.belts.A ~= nil and not mixed
+      bottom.outer = {D = r.belts.D}
+      if not mixed then row.joint, peer.joint = nil, nil end
+      p.F, p.spec = frame(F, 0, edge + 8, 0, false, true), top
+      local other = {key = p.key, spec = bottom, F = frame(F, 0, lower), seq = seq,
+        cells = peer.take * #r.pattern, cuts = {}, v0 = v0 + lower, sd = sd, row = peer, pre = b.pre}
+      local paths, later = best.paths, {}
+      for i = 1, 1 + edge do table.insert(later, 1, table.remove(paths)) end
+      p.runs, other.runs = flatten(paths), flatten(later)
+      for i = #cuts, 1, -1 do
+        if cuts[i][2] >= v0 + lower + 7 then table.insert(other.cuts, table.remove(cuts, i)) end
+      end
+      if edge == 1 then
+        other.edge_count = #later[2][1] + #later[2][2]
+        if reuse then
+          local feed = {runs = {}, drawn = 0}
+          for i = 1, previous.edge_count do table.insert(feed.runs, 1, table.remove(previous.runs)) end
+          for i, cut in ipairs(previous.cuts) do
+            if cut[1] == row.inp.D then feed.cut = table.remove(previous.cuts, i); break end
+          end
+          previous.feed, p.feed = feed, feed
+        end
+      end
+      return p, other
     end
   end
 end
@@ -1833,8 +1920,8 @@ local function attempt(st, site, P)
   local trail = ""
   local sides = {}
   for i, r in ipairs(ROWS) do
-    local side
-    for _, row in ipairs(dem.rows[i]) do
+    local side, paired, previous
+    for index, row in ipairs(dem.rows[i]) do
       if row.side > 1 and side and row.out then row.want = (row.side % 2 == 1) and side or -side end
       if r.key == "oil" and #dem.rows[i] > 1 then row.want = row.side % 2 == 1 and -1 or 1 end
       if r.with then row.want = sides[r.with] end
@@ -1850,13 +1937,17 @@ local function attempt(st, site, P)
           if row.sulfur then row.sulfur.oils = {p} end
         end
       else
-        p = place_row(st, b, r, row)
+        local peer = dem.rows[i][index + 1]
+        if paired then p, paired = paired, nil
+        elseif shareable(st.cfg, r, row, peer) then p, paired = place_row(st, b, r, row, peer, previous) end
+        if not p then p = place_row(st, b, r, row) end
+        previous = p
         d.rows[#d.rows + 1] = p
         if p and row.out then row.out.rows = row.out.rows or {}; table.insert(row.out.rows, p) end
       end
       if not p then return nil, "row " .. r.key .. " deep " .. (b.deep or 0) .. " " .. trail end
       if row.side == 1 then side = p.sd; sides[r.key] = p.sd end
-      trail = trail .. r.key .. "@" .. p.v0 .. (p.sd == 1 and "R" or "L") .. (p.cells or "") .. " "
+      trail = trail .. r.key .. "@" .. p.v0 .. (p.sd == 1 and "R" or "L") .. (p.cells or "") .. (p.spec and p.spec.outer and "+shared " or " ")
       served(row)
       local l = row.out
       for _, l in pairs{row.sulfur} do if l.mall and not d.taps[l.item] then d.taps[l.item] = add_tap(st, b, l, st.cfg.tap_slots) end end

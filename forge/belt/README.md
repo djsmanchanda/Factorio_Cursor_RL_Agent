@@ -158,6 +158,12 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
 3. Independent solid assemblers share a central pole per pair. Three- and five-machine groups put direct inserters beside
    the poles between machines. A bank of three cable and two circuit assemblers uses four poles and keeps both transfer arms at each handoff. Consecutive groups abut, with the outer arms shifted inward for wooden pole reach.
    Labs, fluid rows, exports and incompatible arm patterns retain their original spacing. Set `compact_rows` to false for comparison.
+   Compatible banks of the same output alternate facing directions. The longer bank grows first and supplies
+   the centre belts. For circuits the order is output, machines, iron, copper, machines, output. When each
+   ingredient fits on half a belt (6.5/s across both banks), both use the same mixed belt. With a third input,
+   the outside feed between neighbouring pairs grows once, from whichever pair opens first. Each product belt
+   stays separate until the bus merge. Different input sources, excess load or obstructed connections retain
+   independent rows.
 4. Every ore line gets a straight strip of drills with a clear way out of the patch, a furnace column, and a run to its lane.
    Furnace columns grow from the ore end, so each chunk of four works as soon as it stands.
 5. Water and crude pipes go in before the long belts. Runs are searched twice: once quickly, then for the fewest bends in the

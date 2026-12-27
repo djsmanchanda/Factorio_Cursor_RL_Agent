@@ -381,6 +381,11 @@ local function row_base(st, p, slots)
   if p.spec.fluid then open_fluid(st, p.spec.fluid, p) end
   p.drawn = 0
   for _, c in ipairs(p.cuts) do lane_to(st, c[1], c[2]) end
+  if p.feed and p.feed.runs then
+    lane_to(st, p.feed.cut[1], p.feed.cut[2])
+    E.emit(st, p.key .. "-belt", p.feed.runs, {nowire = true, size = 40})
+    p.feed.runs = nil
+  end
   E.emit(st, p.key .. "-belt", p.runs, {nowire = true, size = 40})
   if p.spec.fluid then E.emit(st, p.key .. "-belt", B.fluid_belts(p.F, p.spec, p.cells, p.row.joint), {nowire = true, size = 60}) end
 end
@@ -393,7 +398,7 @@ local function row_unit(st, p)
   st.nchunk = (st.nchunk or 0) + 1; st.chunk, st.gives = st.nchunk, p.spec.product or p.spec.chest or p.spec.kit and "pipe" or "lab"
   local last = min(p.cells, p.drawn + #p.spec.pattern) - 1
   if p.spec.tail and last == p.cells - 2 then last = p.cells - 1 end
-  if not p.spec.fluid then E.emit(st, p.key .. "-belt", B.row_belts(p.F, p.open and {belts = lab_open(p)} or p.spec, p.drawn, last, p.row.joint), {nowire = true, size = 60}) end
+  if not p.spec.fluid then E.emit(st, p.key .. "-belt", B.row_belts(p.F, p.open and {belts = lab_open(p)} or p.spec, p.drawn, last, p.row.joint, nil, p.feed), {nowire = true, size = 60}) end
   local ents = p.spec.fluid and B.fluid_cells(p.F, p.spec, p.drawn, last, st.cfg.machine, p.row.joint) or B.row_cells(p.F, p.spec, p.seq, p.drawn, last, st.cfg.machine, p.row.joint)
   -- (three chests of three hundred belts are plenty: filling bigger ones takes the gears green science lives on)
   if st.hand and (p.key == "belt" or p.spec.key == "tile") then for _, e in ipairs(ents) do if e.part then e.bar = p.key == "belt" and 4 or 3 end end end

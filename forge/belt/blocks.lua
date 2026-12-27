@@ -153,12 +153,28 @@ local function lanes(F, e, belts, from, last, joint, laid)
   end
 end
 -- Belts beside cells i0 .. i1; they grow with the row, so a short start needs only short belts.
-function B.row_belts(F, spec, i0, i1, joint, laid)
+function B.row_belts(F, spec, i0, i1, joint, laid, feed)
   local e, from, last = {}, i0 == 0 and 0 or cell_start(spec, i0 - 1) + 3, cell_start(spec, i1) + 2
-  lanes(F, e, spec.belts, from, last, joint, laid)
+  -- The longer bank grows first. Its neighbour only adds outer belts.
+  local belts = spec.outer or spec.belts
+  if feed then
+    -- Shared outside belt between successive pairs. Build only a missing suffix.
+    for p = feed.drawn, last do e[#e + 1] = F:ent("transport-belt", p, 8, E) end
+    feed.drawn = math.max(feed.drawn, last + 1)
+    belts = {A = belts.A, B = belts.B}
+  end
+  lanes(F, e, belts, from, last, joint, laid)
   -- an exported product leaves at the far end instead of the bus
   if spec.product then for p = from, last do e[#e + 1] = F:ent("transport-belt", p, 7, spec.export and E or W) end end
   return e
+end
+-- Across two shared belts the near and far arms trade reach, not columns.
+local function arm(spec, slot)
+  if spec.reverse_inputs then
+    if slot == "A" then return SLOT.B[1] end
+    if slot == "B" then return SLOT.A[1] end
+  end
+  return SLOT[slot][1]
 end
 -- cells i0..i1 (0-based) of the row; `seq` lists the cell type at every index.
 function B.row_cells(F, spec, seq, i0, i1, machine, joint)
@@ -175,11 +191,12 @@ function B.row_cells(F, spec, seq, i0, i1, machine, joint)
     for slot in pairs(c.inp or {}) do
       local at = joint and joint[slot] and NEAR[slot] or slot
       local s = SLOT[at]
-      if not armed[at] then armed[at] = true; e[#e + 1] = F:ent(s[1], p + s[2] + (at == "D" and (last and -1 or 0) or shift), s[3], s[4]) end
+      if not armed[at] then armed[at] = true; e[#e + 1] = F:ent(arm(spec, at), p + s[2] + (at == "D" and (last and -1 or 0) or shift), s[3], s[4]) end
     end
     if c.inp2 then
-      local s = SLOT[joint and joint[c.inp2] and NEAR[c.inp2] or c.inp2]
-      e[#e + 1] = F:ent(s[1], p + (last and 1 or 2), s[3], s[4])
+      local at = joint and joint[c.inp2] and NEAR[c.inp2] or c.inp2
+      local s = SLOT[at]
+      e[#e + 1] = F:ent(arm(spec, at), p + (last and 1 or 2), s[3], s[4])
     end
     local box = spec.chest and F:ent("passive-provider-chest", p, 7, nil, 1, 1, {bar = 6, part = spec.chest}) or c.stock and F:ent("passive-provider-chest", p, 7, nil, 1, 1, {part = c.recipe}) or nil
     if c.out then e[#e + 1] = F:ent("inserter", p + shift, 6, N, 1, 1, c.stock and {stock = {c.recipe, c.stock}, box = box} or nil) end
