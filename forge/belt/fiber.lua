@@ -1,0 +1,136 @@
+-- Path: forge/belt/fiber.lua | Purpose: Make the polar refit's carbon fiber from surplus mash and asteroid carbon on Gleba.
+local E = require("engine")
+local Ship = require("ship")
+local frame = require("frame")
+local M = {}
+local FIBER, TARGET = "carbon-fiber", 80
+-- One carbon and ten mash per craft. A biochamber's built-in 50% productivity gives 81 fiber in 54 crafts.
+local CARBON = math.ceil(TARGET / 1.5)
+local N, EA, SO, W = 0, 4, 8, 12
+local function live(x) return x and x.valid end
+local function enabled(col)
+  if col.cfg.industrial_exports ~= true then return false end
+  for _, world in ipairs(col.cfg.planets or {}) do if world == "aquilo" then return true end end
+  return false
+end
+
+-- This gap lies between bioflux and science. The nutrient starter and both consumers of mash
+-- get first pick. The first egg chamber also takes nutrients before this one.
+function M.reserve(col, F)
+  col.fiber = nil  -- each trial of the river has its own occupancy map
+  if not enabled(col) then return end
+  local parts = {
+    F:ent("biochamber", 10, -4, N, 3, 3, {role = "fiber", process = FIBER}),
+    F:ent("fast-inserter", 10, -1, SO, 1, 1, {role = "fiber_mash", filter = {}}),
+    F:ent("inserter", 11, -1, N, 1, 1, {filter = "spoilage"}),
+    F:ent("inserter", 12, -1, SO, 1, 1, {role = "fiber_fuel", filter = {}}),
+    F:ent("inserter", 13, -4, EA, 1, 1, {filter = "carbon"}),
+    F:ent("requester-chest", 14, -4, nil, 1, 1, {role = "fiber_carbon", ask = {carbon = CARBON}}),
+    F:ent("inserter", 13, -3, W, 1, 1, {filter = FIBER}),
+    F:ent("passive-provider-chest", 14, -3, nil, 1, 1, {role = "fiber_out", bar = 2}),
+  }
+  if not E.free(col, parts) then return end
+  E.claim(col, parts)
+  col.fiber = {parts = parts}
+end
+
+function M.draw(col, F)
+  if not enabled(col) then return end
+  if not col.fiber and F then M.reserve(col, F) end
+  local shop = col.fiber
+  if not shop or not shop.parts then return end
+  -- An egg is needed to build the chamber. The breeder holds eggs for late jobs.
+  -- Wait for the science chamber, and leave this one without a recipe until research.
+  local deps = {}
+  for id, role in pairs(col.up) do if role == "science" then deps[id] = true end end
+  local chamber = table.remove(shop.parts, 1)
+  E.add(col, {kind = "chamber", ents = {chamber}, frame = "p0", deps = deps, late = true})
+  E.emit(col, "fiber", shop.parts, {nowire = true})
+  if col.landed then
+    col.index = nil  -- the damage lookup may already exist on an older save
+    for _, e in ipairs(shop.parts) do if e.n:find("%-chest$") then E.cover(col, e.x, e.y, 23) end end
+  end
+  shop.parts = nil
+end
+
+-- An older save can still pay for the extra chamber while the engineer is there.
+-- Recover the original frame from the science chamber's center and orientation.
+local function retrofit(col)
+  if not (col.hand and not col.hand.away and col.up) then return end
+  for id, role in pairs(col.up) do if role == "science" then
+    local e = col.units[id].ents[1]
+    local F = frame(nil, 0, 0, e.d / 4)
+    local x, y = F:at(16.5, -2.5)
+    F.ox, F.oy = e.x - x, e.y - y
+    M.draw(col, F)
+    if not col.fiber then col.fiber = {blocked = true} end
+    return
+  end end
+end
+
+-- The ship already crushes carbon. Drop only its surplus in a real pod, without
+-- adding a Nauvis order or leaving a standing pad request that could drain fuel.
+local function drop(col, ship, need)
+  local p = ship and ship.p
+  if not (live(p) and p.space_location and p.space_location.name == col.world and live(p.hub)) then return end
+  local hold = p.hub.get_inventory(defines.inventory.hub_main)
+  local q = math.min(need, hold.get_item_count("carbon") - math.ceil(Ship.REACH / 37.5))
+  if q <= 0 or not col.pad.get_inventory(defines.inventory.cargo_landing_pad_main).can_insert{name = "carbon", count = q} then return end
+  local pod = p.hub.create_cargo_pod()
+  if not pod then return end
+  local taken = hold.remove{name = "carbon", count = q}
+  local sent = pod.get_inventory(defines.inventory.cargo_unit).insert{name = "carbon", count = taken}
+  if sent < taken then hold.insert{name = "carbon", count = taken - sent} end
+  pod.cargo_pod_destination = {type = defines.cargo_destination.surface, surface = col.world}
+  col.fiber.drop = game.tick
+  E.log{event = "fiber", step = "carbon", world = col.world, sent = sent}
+  return true
+end
+
+local function supply(col, chamber, made)
+  local shop, st = col.fiber, storage.F
+  if not (st and live(col.pad) and live(col.role.fiber_carbon)) then return end
+  if shop.drop and game.tick - shop.drop < 3600 then return end
+  -- Recount after delivery so a lost load can be replaced. The requester and
+  -- chamber are outside the available stock measured by the logistic network.
+  local need = CARBON - math.ceil(made / 1.5) - (chamber.crafting_progress > 0 and 1 or 0)
+    - (col.stock_seen.carbon or 0) - col.role.fiber_carbon.get_item_count("carbon") - chamber.get_item_count("carbon")
+  if need > 0 and not drop(col, st.ship, need) then drop(col, st.liner, need) end
+end
+
+local function feed(col, m)
+  local r = col.role
+  if not (live(m) and live(r.fiber_out) and live(r.fiber_mash) and live(r.fiber_fuel)) then return end
+  local made = E.force().get_item_production_statistics(E.surface()).get_input_count(FIBER)
+  if made >= TARGET then
+    col.fiber.done = game.tick
+    E.log{event = "fiber", step = "made", world = col.world, count = made}
+    return
+  end
+  supply(col, m, made)
+  local recipe = E.force().recipes[FIBER]
+  if not (recipe and recipe.enabled) then return end
+  if not m.get_recipe() then m.set_recipe(FIBER) end
+  local running = m.get_recipe()
+  if not running or running.name ~= FIBER or col.cold_t or col.egg_t then return end
+  if not live(r.science) or r.science.status == defines.entity_status.no_fuel then return end
+  -- No fruit until carbon arrives. Finish the last craft even after its carbon
+  -- has disappeared from the input inventory, including a mid-craft fuel outage.
+  local mash = m.get_item_count("carbon") > 0
+  local fuel = m.crafting_progress > 0 or m.is_crafting() or mash and m.get_item_count("yumako-mash") >= 10
+  return mash, fuel
+end
+
+function M.tend(col)
+  local on = enabled(col)
+  if on and not col.fiber then retrofit(col) end
+  local shop, r = col.fiber, col.role
+  if not shop or shop.blocked or shop.done then return end
+  local mash, fuel
+  if on then mash, fuel = feed(col, r.fiber) end
+  -- Both are built with an empty whitelist. The spoilage arm always runs.
+  if live(r.fiber_mash) then r.fiber_mash.set_filter(1, mash and "yumako-mash" or nil) end
+  if live(r.fiber_fuel) then r.fiber_fuel.set_filter(1, fuel and "nutrients" or nil) end
+end
+
+return M

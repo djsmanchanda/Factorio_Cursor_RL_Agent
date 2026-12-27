@@ -1,4 +1,4 @@
-# Path: tests/test_forge_liner.py | Purpose: The freighter with the fixed schedule loads and leaves as it should (without the game).
+# Path: tests/test_forge_liner.py | Purpose: Check liner construction, scheduling and cargo offline.
 from tests.support.forge_ops import run_lua
 
 

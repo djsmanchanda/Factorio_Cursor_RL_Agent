@@ -488,6 +488,27 @@ function H.plan(st)
     for k, v in pairs(hot_map) do ch[k] = v end
     h._td_need, h._td_free, h._td_hot, h._td_clean = cn, cf, ch, (h._td_dirty or 0)
   end
+  -- Only one manual rocket is active. Its load records are live, so a
+  -- partial delivery immediately releases exactly what went into the silo.
+  local freight, laden = nil, true
+  if st.silo and not st.outpost then
+    for _, q in ipairs(todo) do if q.rocket and not q.gone then
+      freight = freight or {}
+      freight[q.item] = q
+      if q.l.commit then want(q.item, q.l.commit - q.l.q) end
+      if (pocket[q.item] or 0) < q.l.q then laden = false end
+    end end
+  end
+  -- Stop an old errand when the order opens, or a long fetch when
+  -- the last stack was picked up along the way.
+  if freight and (not h.freight or laden and h.goal and h.doing ~= "rocket" and h.doing ~= "stage"
+      and st.silo.valid and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready)
+      and not h.walk_to and not h.dig then
+    halt(h)
+    h.goal, h.final, h.asked, h.lost, h.idle = nil, nil, nil, nil, nil
+    h.doing = "freight"
+  end
+  h.freight = freight
   -- Cap total mall/bench demand per item so one material never eats 20+ inventory slots, and never ask for space items on Nauvis.
   local mall_want = {}
   for _, p in pairs(st.pairs) do if p.req and p.req.valid then
@@ -770,6 +791,11 @@ function H.replaced(st, e, new)
   end
 end
 local function chop(h, x) h.dig = {x = x.position.x, y = x.position.y, n = x.name, t = game.tick, from = {h.c.position.x, h.c.position.y}}; h.dig_e = x end
+local function reserved(h, n)
+  local q = h.freight and h.freight[n]
+  return q and (q.l.commit or q.l.q) or 0
+end
+
 local ACT = {}
 -- Not now: a later look, longer each time, and a word in the log about what is in the way.
 local function put_off(q, why, x)
@@ -854,9 +880,9 @@ function ACT.mods(st, h, q)
   if not m then q.gone = true; h._td_dirty = (h._td_dirty or 0) + 1; return false end
   local inv = m.get_module_inventory()
   for _, g in pairs(E.surface().find_entities_filtered{name = "item-request-proxy", position = {q.x, q.y}, radius = 0.6}) do g.destroy() end
-  local room = count(h, q.item)
+  local room = count(h, q.item) - reserved(h, q.item)
   for i = 1, #inv do if room > 0 and inv[i].valid_for_read and inv[i].name ~= q.item and h.c.insert{name = inv[i].name, count = 1} > 0 then inv[i].clear(); room = room - 1 end end
-  local d = inv.insert{name = q.item, count = min(q.q.slots, count(h, q.item))}
+  local d = inv.insert{name = q.item, count = min(q.q.slots, count(h, q.item) - reserved(h, q.item))}
   if d > 0 then give(h, q.item, d) end
   if inv.get_item_count(q.item) >= q.q.slots then q.gone = true; h._td_dirty = (h._td_dirty or 0) + 1 end
   h.cool = game.tick + 10
@@ -878,17 +904,14 @@ function ACT.load(st, h, q)
   local x = l.rocket and st.silo or E.surface().find_entity(l.at or "roboport", {q.x, q.y})
   if l.rocket then x = x and x.valid and x.get_inventory(defines.inventory.rocket_silo_rocket) end
   if not x then q.skip = game.tick + 300; return false end
-  -- What a rocket still lacks goes to no camp. (One panel was taken out of the chest of a camp for a rocket and put back again, as that chest was nearer and wanted panels
-  -- too, for a hundred thousand ticks; and nobody made a new one, since there was one.)
-  local most = q.l.q
-  if l.free and st.silo and not st.outpost then
-    local left = count(h, l.n)
-    for _, o in ipairs(h.todo) do if o.t == "load" and o.l.rocket and not o.gone and o.l.n == l.n then left = left - o.l.q end end
-    most = min(most, left)
-    if most <= 0 then q.skip = game.tick + 300; return false end
-  end
+  if l.inlet == "input" then x = x.get_inventory(defines.inventory.crafter_input)
+  elseif l.inlet == "fuel" then x = x.get_fuel_inventory() end
+  if not x then q.skip = game.tick + 300; return false end
+  local most = l.commit or l.q
+  if not l.rocket then most = min(most, count(h, l.n) - reserved(h, l.n)) end
   local d = put(h, x, q.l.n, most)
   q.l.q = q.l.q - d
+  if l.commit then l.commit = l.commit - d end
   if d > 0 then h._td_dirty = (h._td_dirty or 0) + 1 end
   if q.l.q <= 0 then q.gone = true; h._td_dirty = (h._td_dirty or 0) + 1 end
   h.cool = game.tick + 6
@@ -937,13 +960,18 @@ local function work_here(st, h, moving, px, py)
   local bags = {}
   local function qcount(n) local v = bags[n]; if v == nil then v = main_inv.get_item_count(n); bags[n] = v end return v end
   local function qput(x, n, q)
-    q = min(q, qcount(n))
+    q = min(q, qcount(n) - reserved(h, n))
     if q <= 0 then return 0 end
     local d = x.insert{name = n, count = q}
     if d > 0 then give(h, n, d); bags[n] = bags[n] - d end
     return d
   end
   local function near(q) local dx, dy = q.x - px, q.y - py; return abs(dx) < REACH and abs(dy) < REACH and dx * dx + dy * dy <= REACH2 end
+  if h.freight and st.silo and st.silo.valid and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready then
+    for n, q in pairs(h.freight) do
+      if not q.gone and reserved(h, n) > 0 and (q.skip or 0) <= now and near(q) and qcount(n) > 0 then return ACT.load(st, h, q) end
+    end
+  end
   -- the mall: parts in, leftovers out
   for _, p in pairs(st.pairs) do if p.req and p.req.valid and near(p.at) then
     -- a silo takes 2,500 parts, an hour's work for the inserter: big lots go straight into the machine
@@ -1067,6 +1095,7 @@ local function work_here(st, h, moving, px, py)
             local want_ah = not no_spec and free > 10 and h.ahead and h.ahead[i.name] and max(0, h.ahead[i.name] - mine) or 0
             local spec = not no_spec and free > 12 and spare(st, h, i.name, mine) or 0
             local top = max(lack, want_ah, spec)
+            if h.freight and (h.doing == "freight" or h.doing == "rocket" or h.doing == "stage") then top = reserved(h, i.name) - mine end
             local k = ceil(min(q.twin and max(0, i.count - 6) or q.brood and i.count - 1 or i.count, top))   -- (what keeps the pair going stays in it)
             if k > 0 and (free > 2 or mine > 0) then
               k = c.insert{name = i.name, count = k}
@@ -1114,14 +1143,14 @@ local function work_here(st, h, moving, px, py)
       local cell = tg[g4 + gy]
       if cell then for i = 1, #cell do
         local q = cell[i]
-        if not q.gone and (q.e and q.e.skip or q.skip or 0) <= now and near(q) and (q.t == "mine" or q.t == "take" or qcount(q.item) > 0) and not (moving and q.e and q.e.over) then
+        if not q.rocket and not q.gone and (q.e and q.e.skip or q.skip or 0) <= now and near(q) and (q.t == "mine" or q.t == "take" or qcount(q.item) > reserved(h, q.item)) and not (moving and q.e and q.e.over) then
           if not best or q.k < best.k or (q.k == best.k and q._i < best._i) then best = q end
         end
       end end
     end end
   else
     for _, q in ipairs(h.todo) do
-      if not q.gone and (q.e and q.e.skip or q.skip or 0) <= now and near(q) and (q.t == "mine" or q.t == "take" or qcount(q.item) > 0) and not (moving and q.e and q.e.over) then
+      if not q.rocket and not q.gone and (q.e and q.e.skip or q.skip or 0) <= now and near(q) and (q.t == "mine" or q.t == "take" or qcount(q.item) > reserved(h, q.item)) and not (moving and q.e and q.e.over) then
         if not best or q.k < best.k then best = q end
         if best.k == 1 then break end
       end
@@ -1330,6 +1359,36 @@ local function decide(st, h, hx, hy)
     local v = value / (max(0, dist(x, y) - 7) / spd + 60 + (work or 0))
     if not bs or v > bs then best, bs = {x = x, y = y, what = what}, v end
   end
+  -- Collect one order before comparing ordinary errands. A nearby trickle
+  -- should not beat a chest that can finish the load in one stop. If only
+  -- part fits or is available, unload it and free the pockets for more.
+  local ready_t = st.silo and st.silo.valid and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready
+  if h.freight then
+    local free, carrying, missing, laden = inv.count_empty_stacks(), nil, {}, true
+    for n, q in pairs(h.freight) do if not q.gone and (q.skip or 0) <= now then
+      local mine, claim = count(h, n), reserved(h, n)
+      if mine > 0 and claim > 0 then carrying = q end
+      if mine < q.l.q then laden = false end
+      if mine < claim and (free > 2 or mine % prototypes.item[n].stack_size > 0) then missing[n] = claim - mine end
+    end end
+    if next(missing) then
+      for _, q in ipairs(h.out) do
+        local x = (q.look or 0) <= now and alive(q)
+        if x then
+          local value = 0
+          for _, i in pairs(bag(q, x).get_contents()) do
+            local d = missing[i.name]
+            if d then value = value + min(1, max(0, i.count - (q.twin and 6 or q.brood and 1 or 0)) / d) end
+          end
+          if value > 0 then offer(q.x, q.y, value, "freight") end
+        end
+      end
+    end
+    -- Stage the full load within reach while the rocket finishes. The
+    -- ordinary in-vain cooldown lets us leave to help a stalled silo.
+    if not best and carrying and (ready_t or laden) then offer(carrying.x, carrying.y, 1, ready_t and "rocket" or "stage") end
+    if best then return best end
+  end
   local function cell(x, y) return floor(x / 12) * 4096 + floor(y / 12) end
   local coal = count(h, "coal") + count(h, "wood")
   -- fires that go out
@@ -1391,12 +1450,7 @@ local function decide(st, h, hx, hy)
   end
   -- blueprints, marks and orders
   spots = {}
-  local ready_t = st.silo and st.silo.valid and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready
-  -- (with all of its load in the pockets the way to a rocket is worth more than anything nearer by: one stood ready for sixty thousand ticks, two hundred tiles
-  -- off, while there was always something to build round the corner)
-  local laden = false
-  for _, q in ipairs(h.todo) do if q.t == "load" and q.l.rocket and not q.gone then if count(h, q.item) < q.l.q then laden = false; break end laden = true end end
-  for _, q in ipairs(h.todo) do if not q.gone and (q.e and q.e.skip or q.skip or 0) <= now and (q.t == "mine" or q.t == "take" or count(h, q.item) > 0) and not (q.t == "load" and q.l.rocket and not ready_t) then
+  for _, q in ipairs(h.todo) do if not q.gone and (q.e and q.e.skip or q.skip or 0) <= now and (q.t == "mine" or q.t == "take" or count(h, q.item) > reserved(h, q.item)) and not q.rocket then
     local k = cell(q.x, q.y)
     local o = spots[k]
     if not o then o = {q.x, q.y, 0, now, sx = 0, sy = 0, cnt = 0, used = {}}; spots[k] = o end
@@ -1413,7 +1467,6 @@ local function decide(st, h, hx, hy)
     if q.hot then o.hot = true end
     if q.vital and usable then o.first = min(o.first or now, q.old or now) end
     if q.port then o.port = true end
-    if q.t == "load" and q.l.rocket and laden then o.off = true end
   end end
   -- With most of the parts in the bag it is time to go and use them up: a trip for a handful costs as much as one for a hundred. The further the place,
   -- the more has to be in the bag, or most of the day goes by on the road. What is still being made is waited for, but not for ever.
@@ -1443,8 +1496,7 @@ local function decide(st, h, hx, hy)
     local tx = q.cnt > 0 and q.sx / q.cnt or q[1]
     local ty = q.cnt > 0 and q.sy / q.cnt or q[2]
     local old = min(3000, max(0, now - q[4] - 7200) / 15)
-    if q.off then offer(q[1], q[2], 60000, "rocket")
-    elseif q.port then offer(q[1], q[2], 15000, "port")
+    if q.port then offer(q[1], q[2], 15000, "port")
     elseif q.first and H.overdue(now - q.first, 0) > 0 then offer(tx, ty, max(1500 + q[3], H.overdue(now - q.first, max(0, dist(tx, ty) - 7) / spd)), "build")
     elseif q.hot then offer(tx, ty, 1500 + q[3], "camp")
     elseif go_out or st.outpost or old > 0 or dist(tx, ty) < 45 then offer(tx, ty, (q[3] + 20) * (go_out and st.cfg.scratch.keen or 1) + old, "build") end
@@ -1555,6 +1607,11 @@ local function craft(st, h)
     local can = h.c.get_craftable_count(name)
     if can == 0 then czero[name] = true; return false end
     local k = min(ceil(want_n / r.y), can, max(1, ceil(secs / r.t)))
+    -- Automatic subcrafts can spend reserved cargo as well. While
+    -- collecting a load, use only uncommitted direct ingredients.
+    if h.freight then
+      for n, amt in pairs(r.i) do k = min(k, floor(((cinv[n] or 0) - reserved(h, n)) / amt)) end
+    end
     if k <= 0 then return false end
     k = h.c.begin_crafting{recipe = name, count = k, silent = true}
     if k > 0 then

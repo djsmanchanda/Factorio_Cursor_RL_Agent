@@ -1,0 +1,184 @@
+-- Path: tests/forge_freight.lua | Purpose: Exercise the real landing bill, repacker and engineer against small inventories.
+game, storage = {tick = 20000}, {}
+defines = {inventory = {hub_main = 1, chest = 2, rocket_silo_rocket = 3}, rocket_silo_status = {rocket_ready = 7}}
+prototypes = {item = setmetatable({}, {__index = function() return {stack_size = 100, weight = 1000} end}), entity = {character = {}}}
+for _, n in ipairs{"terrain","router","space","blocks","frame","design","fleet","camp","handoff","ship","gleba","fulgora","aquilo","polar","nuclear","edge","exports"} do package.loaded[n] = {} end
+local surface = {entity_prototype_collides = function() return false end, find_non_colliding_position = function(_, p) return {x=p[1], y=p[2]} end}
+local logs = {}
+package.loaded.engine = {
+  surface = function() return surface end,
+  log = function(e) logs[e.step] = e end, reorder = function() end,
+  add = function(st, u)
+    u.bom, u.id = u.extra, #st.units + 1
+    st.units[u.id], st.queue[#st.queue+1] = u, u.id
+  end,
+}
+package.loaded.tech = {locked = function() return false end}
+package.loaded.mrp = {recipes = function() return {} end}
+local C, H, M, X = require("colony"), require("hand"), require("manifest"), require("expedition")
+X.may_go = function() return true end
+local function upvalue(fn, name)
+  for i = 1, math.huge do
+    local k, v = debug.getupvalue(fn, i)
+    assert(k, name)
+    if k == name then return v end
+  end
+end
+local step = upvalue(X.tick, "step")
+local pad, barrel, concrete, gear = "cargo-landing-pad", "lubricant-barrel", "refined-concrete", "iron-gear-wheel"
+local function inventory(stock)
+  return {
+    get_item_count = function(n) return stock[n] or 0 end,
+    count_empty_stacks = function() return 20 end,
+    get_contents = function()
+      local out = {}
+      for n, q in pairs(stock) do if q > 0 then out[#out+1] = {name=n, count=q} end end
+      return out
+    end,
+    insert = function(i) stock[i.name] = (stock[i.name] or 0) + i.count; return i.count end,
+    remove = function(i) assert(stock[i.name] >= i.count); stock[i.name] = stock[i.name] - i.count; return i.count end,
+  }
+end
+local aboard = {[pad]=1}
+local hub = {get_inventory = function() return inventory(aboard) end}
+local st = {queue={}, active={}, units={}, stock_seen={}, pairs={}, cfg={scratch={trip=1}, plan_every=30},
+  silo={valid=true, position={x=300,y=0}, rocket_silo_status=7}, ship={hauler=true, p={valid=true, hub=hub}}}
+local t = {kit_t=0, step="kit", world="vulcanus", whole=true, kit={[pad]=1,[barrel]=2,[concrete]=80}, core={[pad]=1,[barrel]=2,[concrete]=80}}
+local case = arg[1]
+if case == "assembly" then
+  -- A long belt before the yard pushed all four assembly jobs past stack 30.
+  local col = {cfg={}, world=t.world, active={}, queue={}, units={}, stock_seen={}, crafts=true}
+  local function add(kind, bom, deps, makes)
+    local id = #col.queue+1
+    col.units[id], col.queue[id] = {kind=kind, bom=bom, deps=deps, makes=makes}, id
+    return id
+  end
+  add("pad", {[pad]=1})
+  add("belt", {["transport-belt"]=3400})
+  local base = add("floor", {landfill=10})
+  local yard = add("yard", {["assembling-machine-2"]=2}, {[base]=true})
+  add("barrels", {[barrel]=2})
+  for _ = 1, 4 do
+    add("foundry", {[concrete]=20, ["steel-plate"]=50, ["electronic-circuit"]=30, ["tungsten-carbide"]=50}, {[yard]=true}, true)
+    add("works", {foundry=1})
+  end
+  add("silo", {["rocket-silo"]=1})
+  for _, ranked in ipairs{false,true} do
+    col.cfg.export_kit = ranked
+    local kit, _, order, core = M.kit(C, col, 63)
+    assert(core[barrel]==2 and core[concrete]==80 and core["steel-plate"]==200 and core["electronic-circuit"]==120)
+    assert(core.landfill==10 and core["assembling-machine-2"]==2 and not core.foundry and not core["tungsten-carbide"])
+    assert(not core[gear] and kit[gear]>=1700 and not kit["rocket-silo"] and col.queue[2]==2 and order[2]==base)
+    local tiny = M.kit(C, col, 2)
+    assert(tiny[pad]==1 and tiny.landfill==10 and not tiny[concrete] and not tiny["assembling-machine-2"])
+  end
+elseif case == "reservations" then
+  st.stock_seen = {[concrete]=80,[gear]=632}
+  st.ghosted, st.pending, st.aside, st.reserved = {[gear]=10}, {[gear]=20}, {[gear]=30}, {[gear]=40}
+  st.standing, st.standing_more = {{gear,60}}, {{gear,100},{concrete,80}}
+  st.liner = {step="run", p={valid=true, space_location={name="nauvis"}}}
+  t.kit[gear] = 596
+  X.freight(st, {[gear]=596,[barrel]=2,[concrete]=80})
+  step.kit(st, t)
+  local r = assert(logs.repacks)
+  assert(r.go[gear]==432 and not r.go[concrete] and r.stay[barrel]==2 and r.stay[concrete]==80)
+  assert(st.units[st.queue[1]].bom[gear]==432 and t.kit[gear]==432 and not t.whole)
+  assert(t.kit[barrel]==2 and t.kit[concrete]==80 and t.step=="kit")
+  aboard[gear], st.liner.p.space_location = 432, nil
+  table.remove(st.queue, 1)
+  game.tick = game.tick + 15000
+  step.kit(st, t)
+  assert(logs.repacks.go[concrete]==80 and logs.repacks.stay[barrel]==2)
+elseif case == "retry" then
+  -- A lost pod leaves nothing queued. Give the flight time to land,
+  -- then order only the shortfall and keep a ready load independent.
+  aboard[concrete] = 20
+  st.stock_seen[concrete] = 60
+  step.kit(st, t)
+  assert(#st.queue==0 and t.step=="kit")
+  game.tick = game.tick + 7300
+  step.kit(st, t)
+  assert(#st.queue==2 and st.units[st.queue[1]].bom[concrete]==60 and st.units[st.queue[2]].bom[barrel]==2)
+  assert(t.kit[concrete]==80 and t.kit[barrel]==2)
+  -- Partial success resets the wait for the remaining barrel order.
+  aboard[concrete] = 80
+  table.remove(st.queue, 1)
+  game.tick = 56000
+  step.kit(st, t)
+  game.tick = 70000
+  step.kit(st, t)
+  assert(t.step=="kit" and t.kit[barrel]==2 and #st.queue==1)
+elseif case == "partial" then
+  X.freight(st, {[concrete]=80})
+  st.active, st.queue = st.queue, {}
+  st.silo.get_inventory = function() return {is_empty=function() return false end} end
+  local line = st.units[1].loads[1]
+  step.kit(st, t)
+  game.tick, line.q = 61000, 30
+  step.kit(st, t)
+  assert(line.q==30 and not logs.partial, "recent delivery still progressing")
+  game.tick = 78000
+  step.kit(st, t)
+  assert(line.q==0 and logs.partial.left==30 and #st.active==1 and t.step=="kit", "finish the real partial launch")
+  assert(t.kit[concrete]==80 and not aboard[concrete], "do not credit the missing concrete")
+elseif case == "stall" then
+  X.freight(st, {[barrel]=2,[concrete]=80})
+  step.kit(st, t)
+  assert(t.step=="kit" and #st.queue==1 and t.kit[barrel]==2)
+  game.tick = 61000
+  step.kit(st, t)
+  assert(t.step=="wait" and #st.queue==0 and not t.whole and t.kit[barrel]==0)
+  -- Even the timeout cannot waive the pad.
+  aboard[pad], t.step, t.least = nil, "kit", nil
+  X.freight(st, {[pad]=1})
+  game.tick = 90000
+  step.kit(st, t)
+  assert(t.step=="kit" and t.kit[pad]==1)
+  game.tick = 98000
+  step.kit(st, t)
+  assert(#st.queue==1 and st.units[st.queue[1]].bom[pad]==1)
+elseif case == "pickup" then
+  local pocket, cargo, stock = {[gear]=98}, {[gear]=2,["processing-unit"]=47}, {[gear]=534}
+  local inv = inventory(pocket)
+  local function chest(x, contents)
+    return {x=x,y=0,ent={e={valid=true,type="container",get_inventory=function() return inventory(contents) end}}}
+  end
+  local c = {valid=true,position={x=0,y=0},get_main_inventory=function() return inv end,insert=inv.insert,remove_item=inv.remove}
+  local h = {c=c,geared=true,burn={},cool=0,stats={},out={chest(20,{[gear]=1}),chest(80,stock)},goal={x=-500,y=0}}
+  st.hand, st.silo.get_inventory, storage.F = h, function() return inventory(cargo) end, st
+  st.crew_up, st.stock_seen[gear] = true, 632
+  local feed = {valid=true,type="container",get_inventory=function() return inventory({}) end,insert=function() error("mall took committed gears") end}
+  st.pairs[1] = {req=feed,at={x=0,y=0},want={[gear]=100}}
+  X.freight(st, {[gear]=596})
+  st.active, st.queue = st.queue, {}
+  local u = st.units[st.active[1]]
+  -- First pass has not charged the new order yet. After tracking it,
+  -- only this order's own 596 may be credited back.
+  u.placed, st.ghosted, st.standing_more = game.tick, {[gear]=10}, {{gear,100}}
+  step.kit(st, t)
+  assert(u.loads[1].commit==522)
+  st.ghosted[gear], game.tick = 606, game.tick + 60
+  step.kit(st, t)
+  assert(u.loads[1].commit==522)
+  st.standing_more, game.tick = nil, game.tick + 60
+  step.kit(st, t)
+  assert(u.loads[1].commit==596)
+  H.plan(st)
+  assert(not h.goal)
+  local function act(x)
+    c.position.x, h.goal, game.tick = x, nil, game.tick + 7
+    H.tick(st)
+  end
+  act(0)
+  assert(h.doing=="freight" and h.final.x==80)
+  act(80)
+  assert(pocket[gear]==596 and stock[gear]==36)
+  st.silo.rocket_silo_status = 0
+  act(80)
+  assert(h.doing=="stage" and h.final.x==300)
+  st.silo.rocket_silo_status = 7
+  act(80)
+  assert(h.doing=="rocket" and h.final.x==300)
+  act(300)
+  assert(cargo[gear]==598 and pocket[gear]==0 and st.units[1].loads[1].q==0)
+else error(case) end

@@ -93,7 +93,7 @@ elseif case == "hangar" or case == "alternate" then
     assert(unit.ents[1].x < 0 and not st.occ[key(2, -2)] and not st.occ[key(3, -2)])
   end
 elseif case == "heat" then
-  local heat = upvalue(upvalue(require("aquilo").design, "draw"), "heat")
+  local heat = require("aquilo").heat
   for _, y in ipairs{1, 0} do for _, width in ipairs{1, 3} do
     local left = -(width + 1) / 2
     local layout = {{n = "inserter", x = left + 0.5, y = y + 0.5}}

@@ -12,8 +12,11 @@ local R = require("router")
 local C = require("colony")
 local B = require("blocks")
 local frame = require("frame")
+local Farms = require("gleba_farms")
+local Breeder = require("gleba_breeder")
 local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, math.ceil
 local N, EA, SO, W = 0, 4, 8, 12
+local Fiber = require("fiber")
 local G = {}
 G.PACK = "agricultural-science-pack"
 G.FLOW = {"bioflux", "nutrients", "pentapod-egg"}
@@ -42,7 +45,7 @@ G.OPEN = {
   {"fast-transport-belt", 28}, {"fast-inserter", 16}, {"inserter", 24},
   {"transport-belt", 20}, {"pipe", 10}, {"gun-turret", 5}, {"firearm-magazine", 60}, {"repair-pack", 50},
 }
-G.WATCH = {"yumako", "jellynut", "yumako-mash", "jelly", "bioflux", "nutrients", "pentapod-egg", "spoilage", G.PACK, "biochamber", "agricultural-tower"}
+G.WATCH = {"carbon", "carbon-fiber", "yumako", "jellynut", "yumako-mash", "jelly", "bioflux", "nutrients", "pentapod-egg", "spoilage", G.PACK, "biochamber", "agricultural-tower"}
 local function k2(x, y) return x * 4096 + y end
 local function h(F, d) return floor(F:dir(d) / 4) + 1 end
 
@@ -86,7 +89,7 @@ local function river(F)
   for _, x in ipairs{6, 8} do put(S, "inserter", x, -5, SO, 1, 1, {filter = "bioflux"}) end
   put(S, "inserter", 5, -3, EA, 1, 1, {filter = "spoilage"}); put(S, "passive-provider-chest", 4, -3, nil, 1, 1)
   -- eggs: each chamber takes one back for two and a half; what science leaves is burnt
-  chamber("egg1", 9, 2, SO, "pentapod-egg"); put(S, "inserter", 9, 1, SO, 1, 1, {role = "lay"}); put(S, "inserter", 10, 1, N, 1, 1, {filter = "pentapod-egg"}); put(S, "fast-inserter", 11, 1, N, 1, 1, EAT)
+  chamber("egg1", 9, 2, SO, "pentapod-egg"); put(S, "inserter", 9, 1, SO, 1, 1, {role = "lay"}); put(S, "inserter", 10, 1, N, 1, 1, {filter = "pentapod-egg"}); put(S, "fast-inserter", 11, 1, N, 1, 1, {filter = "nutrients", brood_feed = true})
   chamber("egg2", 13, 2, SO, "pentapod-egg"); put(S, "inserter", 13, 1, SO); put(S, "inserter", 14, 1, N, 1, 1, {filter = "pentapod-egg"}); put(S, "fast-inserter", 15, 1, N, 1, 1, EAT)
   chamber("science", 15, -4, N, G.PACK)
   put(S, "inserter", 15, -1, N, 1, 1, {filter = "spoilage"}); put(S, "inserter", 16, -1, SO, 1, 1, {filter = "pentapod-egg"}); put(S, "inserter", 17, -1, SO, 1, 1, EAT); put(S, "inserter", 15, -5, N, 1, 1, {filter = "bioflux"})
@@ -104,36 +107,6 @@ local function river(F)
 end
 
 ---------------------------------------------------------------- the towers
--- A tower works a square of seven by seven beds of three tiles. Counts those that lie wholly on the right soil, less the two its own arms stand on.
-local function beds(count, x, y)
-  local n = 0
-  for i = -3, 3 do for j = -3, 3 do if (i ~= 0 or j ~= 0) and count(x - 1 + 3 * i, y - 1 + 3 * j, 3, 3) == 9 then n = n + 1 end end end
-  return n
-end
-local function soils(col, name)
-  local set, list = {}, {}
-  for _, t in pairs(E.surface().find_tiles_filtered{name = name, area = {{-T.R + 30, -T.R + 30}, {T.R - 30, T.R - 30}}}) do set[k2(t.position.x, t.position.y)] = true end
-  local count = T.counter(set)
-  for k in pairs(set) do
-    local x = floor(k / 4096 + 0.5); local y = k - x * 4096
-    for _, d in ipairs{{0, 0}, {4, 0}, {-4, 0}, {0, 4}, {0, -4}} do
-      local cx, cy = x + d[1], y + d[2]
-      if (cx + cy) % 2 == 0 and T.clear(cx - 1, cy - 1, 3, 3) then
-        local n = beds(count, cx, cy)
-        if n >= 6 then list[#list + 1] = {x = cx, y = cy, n = n} end
-      end
-    end
-  end
-  table.sort(list, function(a, b) local p, q = min(a.n, 14) * 6 - (abs(a.x) + abs(a.y)) * 0.25, min(b.n, 14) * 6 - (abs(b.x) + abs(b.y)) * 0.25; if p ~= q then return p > q end return k2(a.x, a.y) < k2(b.x, b.y) end)
-  -- a few places well apart
-  local out = {}
-  for _, c in ipairs(list) do
-    local far = true
-    for _, o in ipairs(out) do if abs(o.x - c.x) + abs(o.y - c.y) < 30 then far = false end end
-    if far and #out < 5 then out[#out + 1] = c end
-  end
-  return out
-end
 -- The tower with its arms: seeds come in on one side, fruit leaves on the other. `rot` turns the fruit side.
 local function tower(col, c, rot, seed, fruit)
   local F = frame(nil, c.x, c.y, rot)
@@ -214,12 +187,15 @@ function G.lays(col)
   -- chamber. The engineer puts one back into it when it takes the others (`brood`, hand.lua).
   local arm = col.role.lay
   if not (arm and arm.valid) then return end
-  local wait = false
+  local wait = col.breeder and col.breeder.primed ~= nil or false
   if col.breeds and col.hand and not col.hand.away then for _, id in ipairs(col.queue) do wait = wait or col.units[id].late or false end end
   arm.use_filters = wait   -- (with a filter and nothing on it, it takes nothing)
 end
+G.ready = Breeder.ready
 function G.tend(col)
   G.lays(col)
+  Fiber.tend(col)
+  Breeder.tend(col)
   if game.tick % 3600 < col.cfg.plan_every then drain_branches(col) end
   for _, l in ipairs{col.queue, col.active} do for _, id in ipairs(l) do local u = col.units[id]; if u.kind == "light" or u.kind == "feed" or u.kind == "chamber" and not u.late then col.cold_t = nil; return end end end
   local out = {}
@@ -247,7 +223,15 @@ function G.tend(col)
   for i, q in ipairs{{"yumako", "yumako-tree"}, {"jellynut", "jellystem"}} do
     local g, m = col.grove[q[1]], col.role["hamper" .. i]
     col.trees[q[1]] = E.surface().count_entities_filtered{name = q[2], area = {{g.x - 10, g.y - 10}, {g.x + 11, g.y + 11}}}
-    if col.trees[q[1]] < min(FEW, g.n) and m and m.valid and m.get_item_count(q[1]) < 10 then out[#out + 1] = {n = q[1], q = 200, at = m.name, x = m.position.x, y = m.position.y} end
+    local low = col.trees[q[1]] < min(FEW, g.n)
+    local fruit = m and m.valid and m.get_item_count(q[1])
+    if low ~= g.low then
+      local box = col.role["seeds" .. i]
+      E.log{event = "gleba-orchard", fruit = q[1], beds = g.n, trees = col.trees[q[1]], low = low,
+        hamper = fruit, seeds = box and box.valid and box.get_item_count(q[1] .. "-seed")}
+      g.low = low
+    end
+    if low and fruit and fruit < 10 then out[#out + 1] = {n = q[1], q = 200, at = m.name, x = m.position.x, y = m.position.y} end
   end
   if #out > 0 then return feed(col, out) end
   -- (the second egg chamber picks its first egg from the river, once the first one works)
@@ -261,35 +245,47 @@ function G.tend(col)
   col.egg_t = nil
 end
 function G.design(col)
-  local ys, js = soils(col, "natural-yumako-soil"), soils(col, "natural-jellynut-soil")
-  if #ys == 0 or #js == 0 then return false, "no soil: " .. #ys .. " " .. #js end
-  local pairs_ = {}
-  for _, a in ipairs(ys) do for _, b in ipairs(js) do pairs_[#pairs_ + 1] = {a = a, b = b, v = abs(a.x - b.x) + abs(a.y - b.y) + 0.5 * (abs(a.x + b.x) + abs(a.y + b.y)) / 2 - 3 * min(a.n, 12) - 3 * min(b.n, 12)} end end
-  table.sort(pairs_, function(p, q) if p.v ~= q.v then return p.v < q.v end return p.a.x < q.a.x end)
-  local function try(i)
-    local p, ok, why = pairs_[i], nil, nil
+  local legacy = col.cfg.gleba_farms ~= true
+  local ys, js = Farms.soils("natural-yumako-soil", legacy), Farms.soils("natural-jellynut-soil", legacy)
+  if #ys.near == 0 or #js.near == 0 then return false, "no soil: " .. #ys.near .. " " .. #js.near end
+  local attempts, best, last, why = 0, nil, nil, nil
+  local function try(p, pass)
     -- a try that fails leaves nothing behind
     col.occ, col.fl, col.ug, col.ugb, col.grid, col.ports, col.posts, col.units, col.queue, col.planned, col.pumps, col.depot_site = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
     col.nchunk, col.plan_mw, col.fail, col.filled, col.landfill, col.cast = nil, nil, nil, nil, nil, nil
-    ok, why = G.draw(col, p.a, p.b)
-    E.log{event = "gleba", try = i, beds = {p.a.n, p.b.n}, at = {p.a.x, p.a.y, p.b.x, p.b.y}, why = why, landfill = col.landfill}
-    return ok, why
+    attempts, last = attempts + 1, p
+    local ok, reason = G.draw(col, p.a, p.b)
+    if ok and not legacy then
+      local a, b = col.grove.yumako, col.grove.jellynut
+      p.y, p.j = Farms.beds(ys.count, a.x, a.y, col.occ), Farms.beds(js.count, b.x, b.y, col.occ)
+      a.n, b.n = p.y, p.j
+      if min(p.y, p.j) == 0 then ok, reason = false, "no free fruit beds" end
+    end
+    p.fill, why = col.landfill or 0, reason
+    E.log{event = "gleba", try = attempts, pass = pass, beds = {p.a.n, p.b.n}, free = ok and not legacy and {p.y, p.j} or nil,
+      at = {p.a.x, p.a.y, p.b.x, p.b.y}, why = reason, landfill = col.landfill}
+    return ok
   end
-  -- landfill weighs fifty kilos a piece: of the first three sites that work the driest one, unless one needs next to none
-  local best, at, good, why = nil, nil, 0, nil
-  for i = 1, min(8, #pairs_) do
-    local ok
-    ok, why = try(i); at = i
-    if ok then
-      local n = col.landfill or 0
-      if n <= 60 then return true end
-      if not best or n < best.n then best = {i = i, n = n} end
-      good = good + 1
-      if good == 3 then break end
+  local function search(near)
+    local pairs_ = Farms.pairs(near and ys.near or ys.rich, near and js.near or js.rich, near)
+    local good = 0
+    for i = 1, min(8, #pairs_) do
+      local p = pairs_[i]
+      if try(p, near and "near" or "fruit") then
+        if legacy and p.fill <= 60 then best = p; return end
+        if not best or legacy and p.fill < best.fill or not legacy and Farms.better(p, best) then best = p end
+        good = good + 1
+        if good == 3 then break end
+      end
     end
   end
+  if not legacy then search(false) end
+  -- A rich but isolated patch must not make an otherwise playable map fail.
+  if not best or min(best.y, best.j) < FEW then search(true) end
   if not best then return false, why end
-  if best.i ~= at then try(best.i) end
+  if best ~= last and not try(best, "redraw") then return false, why end
+  E.log{event = "gleba-farms", policy = legacy and "near" or "fruit", tries = attempts, yumako = col.grove.yumako,
+    jellynut = col.grove.jellynut, landfill = best.fill}
   return true
 end
 function G.draw(col, a, b)
@@ -308,6 +304,7 @@ function G.draw(col, a, b)
   local chambers = {}
   for _, k in ipairs{"food", "mash", "jelly", "flux", "rich", "egg1", "egg2", "science"} do chambers[#chambers + 1] = o.C[k] end
   for _, l in ipairs{o.belts, o.pipes, o.small, chambers, o.towers} do E.claim(col, l) end
+  Fiber.reserve(col, F)
   local WAY = {yumako = {-8, 5, 0, -1}, jellynut = {-8, 7, 0, 1}, water = {16, 5, 1, 0}}
   local function way(n, shut) local w = WAY[n]; for q = 0, 3 do local x, y = F:tile(w[1] + q * w[3], w[2] + q * w[4]); local k = k2(x, y); if shut then col.occ[k] = col.occ[k] or "way" elseif col.occ[k] == "way" then col.occ[k] = nil end end end
   for n in pairs(WAY) do way(n, true) end
@@ -350,6 +347,10 @@ function G.draw(col, a, b)
       end
     end
     if not best then return false, "no place for the " .. n .. " tower" end
+    if col.cfg.gleba_farms == true then
+      local t = best.e[1]
+      col.grove[n] = {x = floor(t.x), y = floor(t.y), n = c.n}
+    end
     E.claim(col, best.e)
     local run = D.run_belt(col, n, best.sx, best.sy, best.sd, gx, gy, past and h(P, EA) or h(F, gd))
     if not run then return false, n .. " run" end
@@ -401,6 +402,7 @@ function G.draw(col, a, b)
   end
   for _, t in ipairs(o.towers) do E.add(col, {kind = "river", ents = {t}, frame = "p0"}) end
   col.at, col.up = {}, {}
+  local starter = Breeder.plan(col, first, o)
   -- Every chamber is made with an egg. Three of them can do without the others, and the third one lays: four eggs from nests are enough, and the rest are our own. (Ten were asked for:
   -- one colony laid two hundred and forty while its last chamber waited forty thousand ticks for one from a nest, another found no more nests and never delivered a pack.)
   local late = {}
@@ -414,14 +416,19 @@ function G.draw(col, a, b)
   for _, e in ipairs(o.small) do if e.role and e.role:find("^hamper") then col.at[e.role] = {n = e.n, x = e.x, y = e.y} end end
   -- the rest of the sack goes where the spoonful is made
   local rot; for _, e in ipairs(o.small) do if e.role == "rot" then rot = e end end
-  if rot then E.add(col, {kind = "larder", ents = {}, extra = {spoilage = 300}, loads = {{n = "spoilage", q = 300, at = rot.n, x = rot.x, y = rot.y}}, deps = {[first.id] = true}}) end
+  local sack = E.add(col, {kind = "larder", ents = {}, extra = {spoilage = 300}, loads = {{n = "spoilage", q = 300, at = rot.n, x = rot.x, y = rot.y}}, deps = {[first.id] = true}})
   local lit = G.light(col, 250)
   -- (the second egg chamber picks its first egg from the river)
   local deps = {[lit.id] = true}
   for id, k in pairs(col.up) do if k == "egg1" then deps[id] = true end end
   local laid = E.add(col, {kind = "feed", ents = {}, extra = {["pentapod-egg"] = 1}, loads = {{n = "pentapod-egg", q = 1, at = o.C.egg1.n, x = o.C.egg1.x, y = o.C.egg1.y}}, deps = deps})
   for _, u in ipairs(late) do u.deps[laid.id] = true end
+  if starter then
+    starter.light, starter.laid, starter.rot, starter.materials = lit, laid, sack, G.MADE.biochamber
+    for _, u in ipairs(late) do u.deps[lit.id] = true end
+  end
   C.silo(col)
+  Fiber.draw(col, F)
   return true
 end
 C.PLANET.gleba = G

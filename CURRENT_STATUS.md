@@ -505,3 +505,7 @@ Open: rich-3051748211's farm of 6 and 11 plots loses its last egg near 1.0M in t
 no pack by 5.4M. No game from tick zero. Lifecycle: mod update, standing colonies gain at once.
 
 2026-12-27 06:07 IST — Three plain-3820122461 drawings had 37 disconnected wooden poles even though the finished grid passed. Forge now retries the wire search from the destination. Long-barrier regression and fast 152/152 passed. Fresh drawings only. Exact map rerun pending.
+
+## 2026-12-27 06:21 IST — Interplanetary supply trials integrated
+
+[Staged kits and rotating freight](forge/belt/INTERPLANETARY.md) retain the current Gleba harvest rule. Ranked farms remain opt-in because five earlier paired colonies all made their first packs later. Industrial exports, breeding, the second scrap line, biolabs and the Aquilo armory also require explicit settings. A supplied Aquilo trial loaded four railguns. No full victory was verified. Offline integration checks and the Fulgora supply plan passed. Freeze a new belt mod before colony surveys.

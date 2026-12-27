@@ -2,6 +2,7 @@
 local D = require("design")
 local E, C, R, T = require("engine"), require("colony"), require("router"), require("terrain")
 local frame = require("frame")
+local Armory = require("armory")
 local abs, floor, min, max = math.abs, math.floor, math.min, math.max
 local N, EAST, S, W = 0, 4, 8, 12
 local CRYO, PACK, ICE = "cryogenic-plant", "cryogenic-science-pack", "ice-platform"
@@ -13,6 +14,7 @@ A.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-
 A.SPARE = {[ROD] = 10, ["holmium-plate"] = 100, ["solid-fuel"] = 40}
 A.OPEN = {{"cargo-landing-pad", 1}, {"nuclear-reactor", 2}, {ROD, 40}, {"heat-exchanger", 1}, {"steam-turbine", 2}}
 A.WATCH = {"ice", "lithium", PLATE, CRYO, PACK, "rocket-part", ICE}
+A.DUG[Armory.EMP] = true  -- only Fulgora can supply the plant, never order it at home
 local function key(x, y) return x * 4096 + y end
 local function coords(k) local x = floor(k / 4096 + 0.5); return x, k - x * 4096 end
 local function size(e)
@@ -30,7 +32,7 @@ local function part(g, list)
     return e
   end
 end
-local function cell(g, list, ports)
+function A.cell(g, list, ports, armory)
   local put = part(g, list)
   local function mouth(name, x, y, d)
     local a, b = g:tile(x, y)
@@ -76,14 +78,33 @@ local function cell(g, list, ports)
   put(BOX, furnace + 4, 3, nil, {bar = 3}); arm(science - 1, 3, W, PLATE)
   machine(CRYO, science, 0, S, PACK)
   arm(science + 2, 5, N, PACK); put(BOX, science + 2, 6, nil, {role = "packs"})
-  arm(science, -1, N, "ice"); put(REQ, science, -2, nil, {ask = {ice = 12}})
+  arm(science, -1, N, "ice"); put(REQ, science, -2, nil, {ask = {ice = 12}, role = "scienceIce"})
   machine(CRYO, cool - 4, 10, S, "fluoroketone-cooling")
   local a, b = fluoro + 4, science + 4
   put("pipe-to-ground", a, 5, N); put("pipe-to-ground", a, 7, S)
   put("storage-tank", a - 3, 7, N, {role = "returnTank"}); pipe(a, 9)
-  pipe(a, 8); span(a, 8, EAST, cool - a); span(cool, 8, EAST, b - cool)
+  pipe(a, 8); span(a, 8, EAST, cool - a)
+  if armory then
+    -- In 2.1.28 the south-facing EM plant takes cold fluid on its east side
+    -- and returns hot fluid at the top. Leave gaps for the heat branches.
+    span(cool, 8, EAST, 3); span(17, 8, EAST, b - 17); pipe(17, 9)
+    machine(Armory.EMP, 16, 10, S, Armory.CHIP)
+    put(REQ, 19, 8, nil, {role = "chipFeed"}); arm(19, 9, N)
+    arm(17, 14, N, Armory.CHIP); put(BOX, 17, 15, nil, {bar = 5, role = "chips"})
+    machine(CRYO, 22, 10, N, Armory.GUN)
+    put(REQ, 22, 8, nil, {role = "gunFeed"}); arm(22, 9, N)
+    arm(26, 9, S, Armory.GUN); put(BOX, 26, 8, nil, {bar = 2, role = "guns"})
+  else
+    span(cool, 8, EAST, b - cool)
+  end
   pipe(cool, 9); pipe(b, 5); pipe(b, 6); pipe(b, 7)
-  pipe(cool, 15); span(cool, 15, EAST, b + 3 - cool)
+  pipe(cool, 15)
+  if armory then
+    span(cool, 15, EAST, 6); span(20, 15, EAST, 2); span(22, 15, EAST, 5)
+    for y = 11, 14 do pipe(20, y) end
+  else
+    span(cool, 15, EAST, b + 3 - cool)
+  end
   span(b + 3, 15, N, 18); span(b + 3, -3, W, 3); span(b, -3, S, 2)
   machine("chemical-plant", 4, -7, N, "ammoniacal-solution-separation")
   mouth("sea", 4, -8, N)
@@ -94,7 +115,7 @@ local function cell(g, list, ports)
   span(2, -3, S, 4); span(4, -3, EAST, 2); span(6, -3, S, 2)
   machine("assembling-machine-2", 14, -4, W, ICE)
   span(6, -3, EAST, 7)
-  put(REQ, 15, -6, nil, {ask = {ice = 50}}); arm(15, -5, N, "ice")
+  put(REQ, 15, -6, nil, {ask = {ice = 50}, role = "floorIce"}); arm(15, -5, N, "ice")
   arm(17, -3, W, ICE); put(BOX, 18, -3, nil, {bar = 3})
   machine("assembling-machine-2", 1, 10, N, CRYO)
   put(REQ, -1, 11, nil, {role = "workshop"}); arm(0, 11, W)
@@ -211,7 +232,7 @@ end
 -- Connect each freezable footprint back to a hot branch. Search from every edge tile,
 -- preferring dry ground to an equally short crossing. The heat tree itself never jumps.
 local steps = {1, -1, 4096, -4096}
-local function heat(col, layout, power, wet)
+function A.heat(col, layout, power, wet)
   local hot, pipes = {}, {}
   for _, e in ipairs(power) do if e.n == HEAT then hot[key(floor(e.x), floor(e.y))] = true end end
   local function attach(e, diagonal)
@@ -319,7 +340,11 @@ local function draw(col, center, wet)
   E.claim(col, power)
   local row = block(col, 30, 25, -2, -9, center, center.margin)
   if not row then return false, "no works site" end
-  cell(row, works, ports)
+  if col.cfg.aquilo_armory then
+    col.armory = {waiting = {}}
+    silo[3].role = "launchFeed"
+  end
+  A.cell(row, works, ports, col.armory)
   -- Fuel is primed by hand. Later deliveries reach the cores by ordinary arms.
   local add = part(g, works)
   add(ARM, -3, -1, N, {filter = ROD}); add(REQ, -3, -2, nil, {ask = {[ROD] = 5}})
@@ -388,7 +413,7 @@ local function draw(col, center, wet)
   local priority = {}
   for _, e in ipairs(layout) do if e.n == "roboport" then priority[#priority + 1] = e end end
   for _, e in ipairs(layout) do if e.n ~= "roboport" then priority[#priority + 1] = e end end
-  local pipes, fail = heat(col, priority, power, wet)
+  local pipes, fail = A.heat(col, priority, power, wet)
   if not pipes then return false, fail end
   for i = 1, 20 do
     local panel = E.spot(col, pole.x, pole.y, "solar-panel", 32)
@@ -442,7 +467,9 @@ local function draw(col, center, wet)
   col.process = {}
   for _, e in ipairs(works) do
     if e.process then col.process[#col.process + 1] = e end
-    if e.n == CRYO then plants[#plants + 1] = e else machines[#machines + 1] = e end
+    if e.process == Armory.CHIP or e.process == Armory.GUN then
+      E.add(col, {kind = "armory", ents = {e}})
+    elseif e.n == CRYO then plants[#plants + 1] = e else machines[#machines + 1] = e end
   end
   table.sort(machines, near)
   batch("works", machines, 8)
@@ -456,6 +483,7 @@ local function draw(col, center, wet)
   col.crossing = 0
   col.initial_only = true
   paving(col)
+  if col.armory then Armory.reserve(col) end
   col.heat = #pipes
   return true
 end
@@ -477,6 +505,12 @@ end
 
 function A.ready(col, u)
   return u.early or col.hot and (not u.remote or col.cleared)
+end
+
+-- Only Nauvis goods go through the normal resupply route. The colony
+-- orders these in addition to its standing rocket-part buffer.
+function A.reserve(col)
+  return col.armory and col.armory.home or {}
 end
 
 function A.tend(col)
@@ -531,7 +565,9 @@ function A.tend(col)
       if e.e.supports_direction then e.e.direction = e.d end
     end
   end
-  if col.role.workshop and not col.ordered and f.recipes[CRYO].enabled then
+  if col.armory then
+    Armory.tend(col)
+  elseif col.role.workshop and not col.ordered and f.recipes[CRYO].enabled then
     E.ask(col.role.workshop, {[PLATE] = 20, superconductor = 20, ["refined-concrete"] = 40, ["processing-unit"] = 20})
     col.ordered = true
   end
