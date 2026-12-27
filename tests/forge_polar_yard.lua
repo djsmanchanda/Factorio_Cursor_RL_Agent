@@ -1,6 +1,6 @@
 -- Path: tests/forge_polar_yard.lua | Purpose: Exercise background Polar hull build, arming, export draining, and instant promotion at Aquilo discovery.
 script = {register_metatable = function() end}
-defines = {inventory = {hub_main = 1, cargo_landing_pad_main = 1, cargo_unit = 1}, cargo_destination = {surface = 1}}
+defines = {inventory = {hub_main = 1, cargo_landing_pad_main = 1, cargo_unit = 1, rocket_silo_rocket = 9}, cargo_destination = {surface = 1}, rocket_silo_status = {rocket_ready = 7}}
 storage = {world = "nauvis"}
 game = {tick = 1000}
 
@@ -107,6 +107,24 @@ assert(brewed == 1 and ordered and ordered.explosives == 400 and ordered["iron-p
 st.ship.slots = 2
 Y.tick(st, X)
 assert(st.standing_yard == nil and not next(ordered) and st.polar_yard.out.slots == 0)
+
+-- But a finished rocket that stands empty is lent, for long enough to be filled, and not while a hand loads it.
+do
+  local empty = true
+  st.silo.rocket_silo_status, st.silo.get_inventory = 7, function() return {is_empty = function() return empty end} end
+  local t0 = game.tick
+  Y.tick(st, X); assert(not next(ordered), "the hauler still has the first call on it")
+  game.tick = t0 + Y.IDLE; Y.tick(st, X)
+  assert(ordered.explosives == 400, "nobody took it for half a minute")
+  empty = false; game.tick = game.tick + 600; Y.tick(st, X)
+  assert(next(ordered), "its own first crate does not end the loan")
+  game.tick = t0 + Y.IDLE + Y.LEASE; Y.tick(st, X)
+  assert(not next(ordered), "then it goes back")
+  empty = true; Y.tick(st, X); st.silo.use_transitional_requests = false; game.tick = game.tick + Y.IDLE; Y.tick(st, X)
+  assert(not next(ordered), "the engineer's own load is left alone")
+  st.silo.use_transitional_requests = true
+  st.polar_yard.idle_t, st.polar_yard.lease = nil, nil
+end
 st.ship.slots = 0
 
 -- Reach ready state -> clears orders and standing_yard.

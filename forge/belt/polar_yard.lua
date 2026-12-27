@@ -40,6 +40,22 @@ local function idle_silo(st)
   return true
 end
 
+-- A finished rocket that nobody loads belongs to whoever has something for it. The hauler hangs over home most of the time and waits for one thing or other that is not made yet: by the rule above
+-- its claim kept the silo from this ship for four hundred and thirty thousand ticks, with an empty rocket standing ready nearly all the while, and Aquilo was found with not one round aboard.
+-- What is granted is granted for a while: taken back as soon as the first crate lay in the rocket, no order would ever be filled.
+Y.IDLE, Y.LEASE = 1800, 9000
+local function spare_rocket(st, y)
+  local s = st.silo
+  if not (s and s.valid and s.use_transitional_requests) then y.idle_t, y.lease = nil, nil; return false end
+  if y.lease and game.tick < y.lease then return true end
+  local free = s.rocket_silo_status == defines.rocket_silo_status.rocket_ready and s.get_inventory(defines.inventory.rocket_silo_rocket).is_empty()
+  y.idle_t = free and (y.idle_t or game.tick) or nil
+  if not free or game.tick - y.idle_t < Y.IDLE then y.lease = nil; return false end
+  y.idle_t, y.lease = nil, game.tick + Y.LEASE
+  return true
+end
+Y._spare_rocket = spare_rocket
+
 local function publish(st, want)
   if not want or not next(want) then st.standing_yard = nil; return end
   local out = {}
@@ -105,7 +121,7 @@ function Y.tick(st, X)
     st.polar_yard, st.standing_yard = nil, nil
     return
   end
-  local can = idle_silo(st)
+  local can = idle_silo(st) or spare_rocket(st, y)
   if y.step == "pack" then
     local want = S.bill(y.ents)
     want[STARTER], want[TILE] = 1, 0
