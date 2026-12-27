@@ -78,7 +78,7 @@ function M.gap(st,holds)
   for _,world in ipairs{"gleba","fulgora"} do for _,t in ipairs(st.trips) do if t.world == world then
     for _,v in ipairs(goods[world]) do
       local n = v[1]
-      local gap = required(st,n,v[2],holds) - (n == fiber and 0 or holds(st,n))
+      local gap = required(st,n,v[2],holds) - (n == fiber and 0 or holds(st,n) + home(st,n))
       if gap > 0 and gives(t,n) then return world,n,gap end
     end
   end end end

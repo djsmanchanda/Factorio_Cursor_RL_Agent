@@ -76,7 +76,12 @@ local st = {
   stock_seen = {["space-platform-starter-pack"] = 1},
 }
 local ordered = nil
-local X = {orders = function(_, _, list) ordered = list end}
+local X = {orders = function(_, out, list)
+  ordered = list
+  local n = 0
+  for _ in pairs(list) do n = n + 1 end
+  out.slots = n
+end}
 
 -- Locked rocket-turret: stays dormant.
 Y.tick(st, X)
@@ -98,6 +103,12 @@ assert(st.polar_yard.step == "arm")
 Y.tick(st, X)
 assert(brewed == 1 and ordered and ordered.explosives == 400 and ordered["iron-plate"] == 1000 and not ordered["uranium-fuel-cell"])
 
+-- When Hauler is actively loading at Nauvis, PolarYard yields and clears its orbital requests.
+st.ship.slots = 2
+Y.tick(st, X)
+assert(st.standing_yard == nil and not next(ordered) and st.polar_yard.out.slots == 0)
+st.ship.slots = 0
+
 -- Reach ready state -> clears orders and standing_yard.
 polar_inv.items.rocket = 1600
 polar_inv.items["firearm-magazine"] = 2500
@@ -105,10 +116,11 @@ ready = true
 Y.tick(st, X)
 assert(st.polar_yard.step == "ready" and st.standing_yard == nil and not next(ordered))
 
--- Promote at Aquilo discovery: first drains off-world exports off old Hauler, then swaps st.ship cleanly.
+-- Promote at Aquilo discovery: swaps st.ship immediately and drains off-world exports off retired Hauler without blocking Exports.gap.
 local r1 = Y.promote(st, X)
-assert(r1 == "wait" and pod_sent and old_inv.items["holmium-plate"] == 0 and old_inv.items.superconductor == 0 and old_inv.items["firearm-magazine"] == 500)
-local r2 = Y.promote(st, X)
-assert(r2 == "ready" and st.ship.polar and st.ship.p == polar_p and st.polar_yard == nil and st.retired_hauler.p == old_p)
+assert(r1 == "ready" and st.ship.polar and st.ship.p == polar_p and st.polar_yard == nil and st.retired_hauler.p == old_p)
+assert(pod_sent and old_inv.items["holmium-plate"] == 0 and old_inv.items.superconductor == 0 and old_inv.items["firearm-magazine"] == 500)
+Y.tick(st, X)
+assert(st.retired_hauler == nil)
 
 print("ok")

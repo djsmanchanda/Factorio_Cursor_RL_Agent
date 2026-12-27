@@ -43,7 +43,7 @@ for _, u in ipairs(col.units) do for _, e in ipairs(u.ents) do
     occupied[k] = e.n
   end end
 end end
-assert(counts.accumulator == 264 and counts.recycler == 19 + F.LONG and roles.aux_charge)
+assert(counts.accumulator == 308 and counts.recycler == 19 + F.LONG and roles.aux_charge)
 assert(roles.conductor_store and roles.plate_store and roles.aux_solution)
 if arg[1] then
   local file = assert(io.open(arg[1], "w"))
@@ -157,4 +157,4 @@ for _, u in ipairs(single.units) do for _, e in ipairs(u.ents) do
   if e.role == "plate_store" or e.role == "conductor_store" then stores = stores + 1 end
   assert(e.role ~= "aux_solution" and u.tag ~= "aux")
 end end
-assert(stores == 2 and bank == 176)
+assert(stores == 2 and bank == 264)

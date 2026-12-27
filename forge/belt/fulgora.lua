@@ -531,8 +531,8 @@ local function draw(col, site, n, sinks, scale, tail, belt_name)
     if e.n:find("%-chest$") and e.n ~= "steel-chest" then E.cover(col, e.x, e.y, 23) end
     if (e.process or e.n == ARM or e.n == "recycler") and not wire(col, e) then return false, "power" end
   end end
-  -- Allow 14 MW for a 10-recycler red line, 12 MW for auxiliary scale, or 8 MW for the standard 6-recycler line.
-  local bank_mw = red and 14 or scale and 12 or 8
+  -- Allow 18 MW for a 10-recycler red line, 14 MW for auxiliary scale, or 12 MW for a speed-modded 6-recycler line.
+  local bank_mw = red and 18 or scale and 14 or 12
   if not bank(col, ceil(bank_mw * 110 / 5)) then return false, "bank" end
   -- A rod cannot wait on robots to clear its own site.
   for _, e in pairs(clear) do E.claim_rect(col, floor(e.position.x) - 2, floor(e.position.y) - 2, 5, 5) end
@@ -682,6 +682,29 @@ local function modules(col)
         col[mark] = tier
         E.modules(col, mark, list, want)
       end
+    end
+  end
+  -- Once the full accumulator bank stands, speed-module scrap drills, drain recyclers and recover recyclers
+  -- so even 10-11 drill islands saturate the belt and drains never back up.
+  if mature and (not col.cfg or col.cfg.fulgora_drill_speed ~= false) and col.units then
+    local stier = not K.locked("speed-module-2") and 2 or not K.locked("speed-module") and 1 or 0
+    if stier > 0 then
+      local swant = stier == 2 and "speed-module-2" or "speed-module"
+      local dry = defines and defines.entity_status and defines.entity_status.no_minable_resources
+      local slist = {}
+      for _, u in ipairs(col.units) do
+        if u.done and (u.kind == "scrap-mine" or u.kind == "drain" or u.kind == "recover") then
+          for _, e in ipairs(u.ents) do
+            if (e.n == "electric-mining-drill" or e.n == "recycler") and e.e and e.e.valid and (e.mod_tier or 0) < stier then
+              if e.n ~= "electric-mining-drill" or not dry or e.e.status ~= dry then
+                e.mod_tier = stier
+                slist[#slist + 1] = e
+              end
+            end
+          end
+        end
+      end
+      if #slist > 0 then E.modules(col, "scrap-speed", slist, swant) end
     end
   end
 end

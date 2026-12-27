@@ -144,11 +144,29 @@ do
   col.process[5] = m("accumulator"); tend(); assert(not fast, "it does not stand yet")
   col.process[5] = m("accumulator", true); assert(not tend() and fast.n == 1 and fast.item == "speed-module" and fast.what == "accumulator")
   fast = nil; tend(); assert(not fast, "once")
-  -- Once EM packs flow and tier-2 modules are unlocked, Fulgora upgrades to T2 modules across the mature chain (including electrolyte).
+  -- Once EM packs flow and tier-2 modules are unlocked, Fulgora upgrades to T2 modules across the mature chain (including electrolyte)
+  -- and adds speed-module-2 to live scrap drills and drain/recover recyclers once the accumulator bank stands.
+  local scrap_mod
+  local orig_modules = E.modules
+  E.modules = function(c, kind, list, item)
+    if kind == "scrap-speed" then scrap_mod = {n = #list, item = item} else orig_modules(c, kind, list, item) end
+  end
+  col.units = {
+    {kind = "scrap-mine", done = true, ents = {
+      {n = "electric-mining-drill", e = {valid = true, status = 2}},
+      {n = "electric-mining-drill", e = {valid = true, status = 1}}, -- dry drill skipped
+    }},
+    {kind = "drain", done = true, ents = {{n = "recycler", e = {valid = true}}}},
+    {kind = "recover", done = true, ents = {{n = "recycler", e = {valid = true}}}},
+  }
+  defines = {entity_status = {no_minable_resources = 1, working = 2}}
   col.role["electromagnetic-science-pack"] = {valid = true, products_finished = 25}
   local q2 = tend()
   assert(q2 and q2.n == 4 and q2.item == "productivity-module-2", "tier-2 prod upgrade once mature")
   assert(fast and fast.n == 1 and fast.item == "speed-module-2", "tier-2 speed upgrade once mature")
+  assert(scrap_mod and scrap_mod.n == 3 and scrap_mod.item == "speed-module-2", "speed-module-2 on live drills + drain/recover recyclers")
+  scrap_mod = nil; tend(); assert(not scrap_mod, "each drill/recycler upgraded once per tier")
+  E.modules = orig_modules
 end
 -- Look for more scrap once at most half of the original drill count still has resources.
 do

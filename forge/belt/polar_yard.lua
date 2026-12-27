@@ -27,15 +27,16 @@ local function has_aquilo(st)
   return false
 end
 
--- Yield Nauvis silos whenever the Hauler, Liner construction, or white-science platform is using them.
+-- Yield Nauvis silos whenever the Hauler, Liner, or white-science platform is using them.
 local function idle_silo(st)
   if not (st.silo and st.silo.valid and st.silo.use_transitional_requests) then return false end
   if st.orbit and st.orbit.step ~= "run" then return false end
   local s = st.ship
   if s and (s.mix or s.step ~= "ready") then return false end
-  if s and s.p and s.p.valid and at(s) == home() and s.route and s.to ~= home() then return false end
+  if s and s.p and s.p.valid and at(s) == home() and ((s.route and s.to ~= home()) or (s.slots or 0) > 0 or (s.load and next(s.load))) then return false end
   local l = st.liner
   if l and l.step ~= "run" then return false end
+  if l and l.p and l.p.valid and at(l) == home() and (l.slots or 0) > 0 then return false end
   return true
 end
 
@@ -47,9 +48,9 @@ local function publish(st, want)
   st.standing_yard = #out > 0 and out or nil
 end
 
--- Drop any off-world exports left in the old Hauler's hub down to Nauvis pad before swapping ships.
-function Y.drain_old(st)
-  local s, pad = st.ship, st.pad
+-- Drop any off-world exports left in a retired Hauler's hub down to Nauvis pad after swapping ships.
+function Y.drain_old(st, ship)
+  local s, pad = ship or st.retired_hauler or st.ship, st.pad
   local h = s and s.p and s.p.valid and s.p.hub
   if not (h and pad and pad.valid) or at(s) ~= home() then return false end
   local inv, below = h.get_inventory(HUB), pad.get_inventory(PAD_INV)
@@ -72,6 +73,9 @@ end
 
 -- Build and arm Polar in the background while Aquilo is being researched.
 function Y.tick(st, X)
+  if st.retired_hauler then
+    if not Y.drain_old(st, st.retired_hauler) then st.retired_hauler = nil end
+  end
   if st.cfg.parallel_polar == false or not has_aquilo(st) then return end
   if st.ship and st.ship.polar then st.standing_yard = nil; return end
   local y = st.polar_yard
@@ -184,21 +188,26 @@ function Y.tick(st, X)
       y.ord_t = game.tick + 3600
     elseif not can then
       publish(st, nil)
+      -- Clear active orbital requests while Hauler or Liner owns Nauvis silos so Polar never steals launches.
+      if (y.out.slots or 0) > 0 then
+        X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out, {}, home())
+        y.ord_t = 0
+      end
     end
   end
 end
 
--- Promote a pre-built Polar hull into st.ship at Aquilo discovery. Returns "ready", "commission", "wait", or nil (fall back to Polar.refit).
+-- Promote a pre-built Polar hull into st.ship at Aquilo discovery. Returns "ready", "commission", or nil (fall back to Polar.refit).
 function Y.promote(st, X)
   local y = st.polar_yard
   if not (y and y.p and y.p.valid and y.p.hub) then return nil end
   if y.step ~= "ready" and y.step ~= "arm" then return nil end
-  -- Drain any off-world exports still aboard the old Hauler down to Nauvis pad before switching.
-  if Y.drain_old(st) then return "wait" end
   y.p.hub.request_missing_construction_materials = false
   X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out or {}, {}, home())
   st.standing_yard = nil
   st.retired_hauler = st.ship
+  -- Drain any off-world exports from the retired Hauler down to Nauvis pad (continues in Y.tick if multiple pods are needed).
+  if not Y.drain_old(st, st.retired_hauler) then st.retired_hauler = nil end
   st.ship = {
     p = y.p, ents = y.ents, tiles = y.tiles, step = "ready",
     big = true, polar = true, hauler = true, whole = true,
