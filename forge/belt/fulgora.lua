@@ -696,8 +696,13 @@ local function breed(col)
     held = held + have
     if left * i.amount > have then ask[i.name] = left * i.amount - m.get_item_count(i.name) end
   end
-  if left == 0 and busy == 0 and held == 0 and m.get_output_inventory().is_empty() then
-    m.set_recipe("superconductor"); arm.set_filter(1, nil); col.bred, ask = true, {}
+  if left == 0 and busy == 0 and m.get_output_inventory().is_empty() then
+    local dump = m.set_recipe("superconductor")
+    if dump and box.valid and box.get_inventory and defines and defines.inventory and defines.inventory.chest then
+      local inv = box.get_inventory(defines.inventory.chest)
+      if inv then for _, stack in ipairs(dump) do inv.insert(stack) end end
+    end
+    arm.set_filter(1, nil); col.bred, ask = true, {}
   end
   E.ask(box, ask)
 end

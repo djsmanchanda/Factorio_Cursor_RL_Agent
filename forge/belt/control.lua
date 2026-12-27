@@ -2064,9 +2064,8 @@ local function plan(st)
   -- solar fields as well. Held back until the platform works it gained nothing more)
   local eager = pressed or st.hand and st.orbit and st.orbit.step == "cargo" and not st.orbits and not K.locked("rocket-fuel")
   local function yields(u)
-    -- (never what makes electricity while blocks are held back for want of it: the rocket waited for a load, that for new lines, those for power, and four poles for the boilers
-    -- waited for the rocket. A third of one game went by like that)
-    if st.held_t and u.kind:find("^steam") then return false end
+    -- (never what makes electricity — or any promoted dependency such as water/port/road — while blocks are held back for want of power)
+    if st.held_t and (u.first or u.kind:find("^steam") or u.kind == "water") then return false end
     return eager and ((u.stage or 0) >= E.LATER or u.kind == "solar" and not st.held_t or u.kind == "up-prod" or u.kind == "up-tier" and u.bom["electric-furnace"]) and true or false
   end
   local spill = front and st.cfg.scratch.spill and game.tick - (st.front_t or 0) > st.cfg.scratch.spill
