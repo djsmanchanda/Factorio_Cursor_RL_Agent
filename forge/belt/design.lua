@@ -1631,6 +1631,7 @@ end
 local function reset(st)
   st.occ, st.fl, st.ug, st.ugb, st.pumps, st.wells, st.mouth = {}, {}, {}, {}, {}, {}, {}
   for k in pairs(st.start_occ) do st.occ[k] = true end
+  for tab, l in pairs(st.start_pipes or {}) do for k, v in pairs(l) do st[tab][k] = v end end
 end
 
 -- Supply lines of one raw lane: how many mining strips and smelter columns feed it.
@@ -2583,6 +2584,10 @@ function D.plan(st)
   local spots = clusters()
   st.start_occ = {}
   for k in pairs(st.occ) do st.start_occ[k] = true end
+  -- (and what of it carries a fluid, above the ground and under it. Of the first steam engines only the ground was remembered: the water for a workshop ran past the open end of one, took its steam
+  -- instead, and the refinery got not a drop. No engines, no silo: one map of five stood still for good.)
+  st.start_pipes = {fl = {}, ug = {}, ugb = {}}
+  for tab, l in pairs(st.start_pipes) do for k, v in pairs(st[tab] or {}) do l[k] = v end end
   local best, hx, hy
   for x = -200, 200, 16 do for y = -200, 200, 16 do
     local c = ore_cost(spots, x, y) + 0.3 * (abs(x) + abs(y))
