@@ -2599,6 +2599,11 @@ local function harbour(st)
   local list = {}
   for _, t in pairs(f.technologies) do if known(t) and not (st.cfg.guns and t.name:find("^physical%-projectile") and t.level > st.cfg.guns) then list[#list + 1] = t end end
   for _ = 1, 40 do for _, t in ipairs(list) do if not t.researched then local open = true; for _, p in pairs(t.prerequisites) do open = open and p.researched end; if open then t.researched = true end end end end
+  -- (and all that the way to Aquilo teaches, when the game begins there. No connection leads to it from home: with neither Gleba nor Fulgora found the ship had its orders and lay still for good)
+  if st.cfg.planets and st.cfg.planets[1] == "aquilo" then
+    K.learnt()
+    for _, n in ipairs(K.road({}, {"planet-discovery-aquilo"})) do if n ~= "planet-discovery-aquilo" then f.technologies[n].researched = true end end
+  end
   K.learnt()
   local m = st.designs[1].mall
   local port = s.create_entity{name = "roboport", position = {m.x + 21, m.y + 13}, force = f}
