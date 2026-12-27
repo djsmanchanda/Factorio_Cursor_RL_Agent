@@ -116,6 +116,14 @@ sample(1200, 0, 0)
 -- Under armory/edge exports (cap=1200), plate_feed's `>` floor must stay capped <= 250 (< bar 4 = 400) so plate_store can never jam EM science.
 col.cfg.edge, col.exported = true, {}
 sample(2400, 250, 560)
+-- Not before the packs for the way to Aquilo are made: until then the small allowance stands.
+local Engine, made = require("engine"), 2000
+local force = Engine.force
+Engine.force = function() return setmetatable({get_item_production_statistics = function() return {get_input_count = function(n) return n == F.PACK and made or 0 end} end}, {__index = force()}) end
+col.cfg.armory_after, col.export_step, col.export_stock = 2700, nil, {}
+sample(2400, 100, 60)
+made = 2700; sample(2406, 250, 560)
+Engine.force, col.cfg.armory_after = force, nil
 col.cfg.edge, col.exported = nil, {["holmium-plate"] = 100, superconductor = 60}
 col.main_strip.no_strip = true
 sample(1300, 0, 0)

@@ -179,6 +179,8 @@ M.defaults = {
   -- Habits of the opening, tried on rich-4 with this drawing, one run each. No pause and an early exoskeleton: first landing at tick 1,345,000, and none by 1,650,000 with neither. With `fuel_fast`
   -- besides, the engineer was home at 1,575,000, and not by 1,645,000 without. Fewer modules, no reserve of engines and a smaller hopper on top: 113,000 later. On rich-1 all of it landed at
   -- 1,275,000, the larger drawing with the old habits at 1,458,000.
+  armory_after = 2700,                     -- electromagnetic packs made before Fulgora lays plates and conductors aside for Aquilo's armory (fulgora.lua)
+  fulgora_open_pad = true,                 -- the wide scrap line may land where no ancient attractor stands
   carriers = 250,                          -- logistic robots at home before the engineer leaves with the freighter (0: as many as the strain asks for)
   scraps = true,                           -- a ship does not wait for what home makes by the handful (expedition.lua)
   ready_first = true,                      -- ships load what lies ready for a whole rocket before what is short (expedition.lua)

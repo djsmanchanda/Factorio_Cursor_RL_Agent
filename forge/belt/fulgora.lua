@@ -485,7 +485,9 @@ local function draw(col, site, n, sinks, scale, tail, belt_name)
   local pad = col.units[col.pad_unit].ents[1]
   local shield
   for _, e in ipairs(ancient) do if not clear[e.unit_number] and dist(e.position, pad) < 16^2 then shield = true end end
-  if not shield then return false, "unprotected pad" end
+  -- (The wide line may do without: a strike takes a fifteenth of the pad, and the first two rods are made as soon as it stands. On one map of three it found no other place, and the narrow one
+  -- gives half as many packs for the rest of the game.)
+  if not shield and not (red and col.cfg.fulgora_open_pad) then return false, "unprotected pad" end
   col.clear = clear
 
   C.robots(col, 30, 15)
@@ -719,8 +721,10 @@ local function exports(col)
   if not (r.plate_feed and r.plate_feed.valid and r.plate_store and r.plate_store.valid
       and r.conductor_export and r.conductor_export.valid and r.conductor_store and r.conductor_store.valid) then return end
   local packs = r[PACK]
-  local armory = col.cfg and (col.cfg.edge or col.cfg.aquilo_armory)
   local done_packs = packs and packs.valid and packs.products_finished or 0
+  -- (The plates and conductors for the armory on Aquilo wait until the packs that lead there are made: three thousand of them, on one belt of scrap. Plates for it took a third of the holmium
+  -- while the labs stood still for want of nothing else.)
+  local armory = col.cfg and (col.cfg.edge or col.cfg.aquilo_armory) and (not col.cfg.armory_after or E.force().get_item_production_statistics(E.surface()).get_input_count(PACK) >= col.cfg.armory_after)
   local rate = armory and done_packs >= 200 and 2 or 6
   local step = Exports.on(col.cfg) and floor(done_packs / rate) or 0
   local earned = max(0, step - (col.export_step or 0))
