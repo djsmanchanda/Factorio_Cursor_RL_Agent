@@ -80,6 +80,17 @@ local _, flee = X.homeward(trip); assert(not flee, "it has only just arrived")
 game.tick, mags = game.tick + 4000, 380
 _, flee = X.homeward(trip); assert(flee, "forty gone in a minute, and nothing to replace them")
 
+-- The ship unloads as long as something comes down; its own spare parts never do, however many of them the colony wants.
+mags = 700
+local hold = {["fast-inserter"] = 2, accumulator = 40}
+hull.hub.get_inventory = function() return {get_item_count = function(n) return n == "firearm-magazine" and mags or hold[n] or 0 end} end
+local down = {world = "fulgora", step = "settle", kit = {["fast-inserter"] = 73, accumulator = 110}, col = {landed = 0, pad = {valid = true}, want = {["fast-inserter"] = 73, accumulator = 396}}}
+trip.ship.to, trip.ship.mags = nil, nil; game.tick = 200000
+X.settle(trip, down); game.tick = game.tick + 5000; hold.accumulator = 1; X.settle(trip, down)
+game.tick = game.tick + X.UNLOAD - 60; X.settle(trip, down); assert(down.step == "settle", "the last one came down two minutes ago")
+for _ = 1, 40 do game.tick = game.tick + 60; X.settle(trip, down) end
+assert(down.step == "run" and trip.ship.to == "nauvis", "two inserters and an accumulator are no reason to stay")
+
 -- Utility packs wait for the first colony's silo, not for ever and not without a journey.
 local far = {cfg = {utility_late = true, planets = {"vulcanus"}}, t0 = 0, trips = {}}
 game.tick = 1000000

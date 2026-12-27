@@ -1412,12 +1412,18 @@ function step.land(st, t)
   t.step = "settle"
   E.log{event = "trip", world = t.world, step = "lands", at = c and {floor(c.position.x), floor(c.position.y)}}
 end
+X.UNLOAD = 7200
 -- The freighter unloads as long as the pad asks for something it has, then goes home.
 function step.settle(st, t)
   local col = t.col
   if not (col.pad and col.pad.valid) then return end
   local open = false
-  for n in pairs(t.kit) do if n ~= "cargo-landing-pad" and holds(st, n) > 0 and col.want and (col.want[n] or 0) > 0 then open = true end end
+  local left = 0
+  for n in pairs(t.kit) do if n ~= "cargo-landing-pad" and holds(st, n) > 0 and col.want and (col.want[n] or 0) > 0 then open, left = true, left + holds(st, n) end end
+  -- (what a ship keeps for its own repairs does not come down, whoever asks for it. Two inserters and an accumulator, of which the colony wanted more, held the only supply ship over Fulgora for
+  -- four hundred and ninety thousand ticks, with the engineer idle below)
+  if not t.sinks or left ~= t.sinks.n then t.sinks = {n = left, t = game.tick} end
+  if game.tick - t.sinks.t > X.UNLOAD then open = false end
   -- (fewer and fewer magazines: home it goes with what is still on board, as long as they last for that. It once waited to be unloaded until it had none)
   local fit, flee = homeward(st)
   if flee then t.step = "run"; fly(st, storage.world or "nauvis"); return end
@@ -1427,6 +1433,8 @@ function step.settle(st, t)
   t.step = "run"
   fly(st, storage.world or "nauvis")
 end
+
+X.settle = step.settle
 
 ---------------------------------------------------------------- the line between home and the colonies
 -- Out with what a colony misses, back with its packs.
