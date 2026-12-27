@@ -65,6 +65,8 @@ if case == "assembly" then
     add("works", {foundry=1})
   end
   add("silo", {["rocket-silo"]=1})
+  assert(C.PLANET.vulcanus.SILO_KIT, "with its own concrete the first colony brings its silo along")
+  C.PLANET[t.world].SILO_KIT = nil
   for _, ranked in ipairs{false,true} do
     col.cfg.export_kit = ranked
     local kit, _, order, core = M.kit(C, col, 63)

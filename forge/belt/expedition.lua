@@ -913,6 +913,21 @@ function X.scraps(load, held, stock, must)
   end
   return some
 end
+-- Has a rocket stood here half loaded for two minutes and more, with nothing in it but what this ship asked for, while the one after it is finished already? (Four chests, a few pipes and one arm lay
+-- in one for sixty thousand ticks, as three machines the same list asked for had yet to be made. Fuel, steel and chips for the whole silo of a colony lay ready beside it.)
+X.STALL = 7200
+function X.stalled(st, s, held)
+  local silo = st.silo
+  if silo.rocket_silo_status ~= defines.rocket_silo_status.rocket_ready then s.box = nil; return false end
+  local some = false
+  for _, i in pairs(silo.get_inventory(defines.inventory.rocket_silo_rocket).get_contents()) do
+    if (s.all[i.name] or 0) <= (held[i.name] or 0) then s.box = nil; return false end
+    some = true
+  end
+  if not some then s.box = nil; return false end
+  s.box = s.box or game.tick
+  return game.tick - s.box > X.STALL and (silo.rocket_parts or 0) >= 50 and (st.stock_seen["processing-unit"] or 0) >= 100
+end
 -- Are robots on their way to the silo? Orders written anew send every one of them back to the stores with what it carries.
 function X.fed(silo)
   local point = silo.get_requester_point and silo.get_requester_point()
@@ -1877,6 +1892,9 @@ local function line(st)
           if d > 0 then left = left + d; if (st.stock_seen[n] or 0) >= min(d, LIFT / prototypes.item[n].weight) then ready[n] = true end end
         end
         if left ~= s.left then s.left, s.left_t = left, game.tick
+        elseif X.stalled(st, s, held) then
+          -- (the next rocket is finished and has no place to stand: what this one holds goes up as it is)
+          if st.silo.launch_rocket({type = defines.cargo_destination.station, station = h_ent}) then s.shot, s.left_t, s.box = game.tick, game.tick, nil; E.log{event = "ship", step = "sends", what = "half"} end
         elseif game.tick - s.left_t < 12000 and X.fed(st.silo) then return   -- (it is on its way)
         elseif game.tick - s.left_t > (AUTO and 1800 or 6000) and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready and st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
           s.left_t = game.tick

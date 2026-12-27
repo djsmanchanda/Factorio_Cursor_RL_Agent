@@ -127,7 +127,7 @@ local haul, haul_deck = ship.plan(false, true); check("hauler", haul, haul_deck,
 local haul2, haul2_deck = ship.plan(true, true); check("grown hauler", haul2, haul2_deck, -4, 3); plumbing("grown hauler", haul2)
 do
   local bill, plain, b2, p2 = S.bill(haul), S.bill(small), S.bill(haul2), S.bill(big)
-  assert(bill["cargo-bay"] == ship.BAYS and not plain["cargo-bay"], "bays")
+  assert(bill["cargo-bay"] == ship.BAYS + ship.MORE and not plain["cargo-bay"], "bays")
   for _, n in ipairs{"gun-turret", "solar-panel", "accumulator", "crusher", "thruster"} do assert(bill[n] == plain[n] and b2[n] == p2[n], "the hauler has fewer of " .. n) end
   local box, joined = {{-4, -4, 3, 3}}, {true}
   for _, e in ipairs(haul) do if e.n == "cargo-bay" then box[#box + 1] = {e.x - 2, e.y - 2, e.x + 1, e.y + 1} end end
@@ -138,7 +138,7 @@ do
   assert(#joined == #box, "a bay that touches nothing")
   S.solid(haul_deck); local w = S.solid(ship.plan(false) and select(2, ship.plan(false)))
   print("hauler tiles", count(haul_deck), "freighter tiles", count(w))
-  assert(count(haul_deck) <= 370, "the hauler has grown to " .. count(haul_deck) .. " tiles")
+  assert(count(haul_deck) <= 372, "the hauler has grown to " .. count(haul_deck) .. " tiles")
 end
 for _, pair in ipairs{{haul, haul2, "hauler"}} do
   local there = {}

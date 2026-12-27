@@ -20,6 +20,9 @@ M.SPARE = {["transport-belt"] = 4, inserter = 2, ["fast-inserter"] = 2, ["gun-tu
 -- vanished as soon as the platform came to it). The hub has arms on all four sides, so on the left the two guns beside it go out to the belt of the wing, and two bays in a row lie in
 -- their place. That is twice twenty slots for some forty tiles, less than one rocket.
 M.BAYS, M.SLOTS = 2, 20
+-- (A third one hangs below the outer of those, and the panels under it make room: with it the silo of the first colony flies with everything else, and the engineer need not stand there idle until the ship has been home
+-- for it, two hundred and fifty thousand ticks on rich-4.)
+M.MORE = 1
 -- Hub on tiles -4 .. 3 both ways, the bow at -y, the thruster at +y. The arms of the hub stand on the ring of deck that comes with it.
 function M.plan(grown, hauler)
   local e, F = {}, frame(nil, 0, 0, 0)
@@ -63,7 +66,10 @@ function M.plan(grown, hauler)
   -- ice to water, and that under the arms of the hub to both plants
   -- (each of these three arms takes its own kind only: while a refit moved the melter one of them took a cargo bay out of the hub, held it for good, and the ship drifted home without water)
   put("inserter", -5, 3, EA, 1, 1, {filter = "ice"}); put("chemical-plant", -8, 2, W, 3, 3, {recipe = "ice-melting"})
-  if hauler then for i = 1, M.BAYS do put("cargo-bay", -4 - 4 * i, -2, N, 4, 4) end end
+  if hauler then
+    for i = 1, M.BAYS do put("cargo-bay", -4 - 4 * i, -2, N, 4, 4) end
+    if M.MORE > 0 then put("cargo-bay", -4 - 4 * M.BAYS, 2, N, 4, 4) end
+  end
   put("pipe", -5, 4); put("pipe-to-ground", -4, 4, W); put("pipe-to-ground", 0, 4, EA); put("pipe", 1, 4)
   -- Magazines from ore, on their own: down a belt past four furnaces, and the plates come back to a machine that puts nothing but magazines into the hub. (Plates
   -- in the hub go down to whoever asks for them below. A ship with one furnace, a quarter of the magazines, hung over Vulcanus until its guns were empty.)
@@ -88,10 +94,11 @@ function M.plan(grown, hauler)
   put("pipe", -5, 8); put("pipe", -4, 8); put("pipe", 1, 8)
   put("thruster", -3, 8, N, 4, 5)
   -- power (no poles: a platform is one electric network from end to end)
-  for _, p in ipairs{{-8, 5}, {4, 5}, {-8, 8}, {4, 8}, {-8, 11}, {4, 11}, {-11, 5}} do put("solar-panel", p[1], p[2], N, 3, 3) end
+  local low = hauler and M.MORE or 0   -- (one tile down, below the third bay)
+  for _, p in ipairs{{-8, 5}, {4, 5}, {-8, 8}, {4, 8}, {-8, 11}, {4, 11}, {-11, 5 + low}} do put("solar-panel", p[1], p[2], N, 3, 3) end
   for _, p in ipairs{{2, 8}, {-5, 9}, {2, 10}, {-5, 11}} do put("accumulator", p[1], p[2], N, 2, 2) end
   if grown then
-    for _, p in ipairs{{-11, 2}, {-11, 8}, {-11, 11}} do put("solar-panel", p[1], p[2], N, 3, 3) end
+    for _, p in ipairs{low > 0 and {-14, 6} or {-11, 2}, {-11, 8 + low}, {-11, 11 + low}} do put("solar-panel", p[1], p[2], N, 3, 3) end
     -- (with four accumulators they run empty on two legs of three and the machines slow down; twice as many and two more panels carry every peak)
     for y = 5, 11, 2 do put("accumulator", 7, y, N, 2, 2) end
   end

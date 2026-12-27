@@ -63,7 +63,7 @@ end
 -- What the silo takes, and its first rocket. (All of it used to follow on a second flight. The engineer stood on Gleba for a hundred thousand ticks and more meanwhile: robots
 -- brought the steel and the bricks to a waiting rocket one kind after the other, and the last chips or cans of fuel went into the silo at home instead of the hold.)
 local function silo_bill(C, P, col, order)
-  if not P.SILO_KIT or col.cfg.silo_kit == false then return {} end
+  if not P.SILO_KIT or col.cfg and col.cfg.silo_kit == false then return {} end
   local there = false
   for _, id in ipairs(order) do there = there or col.units[id].kind == "silo" end
   if not there then return {} end

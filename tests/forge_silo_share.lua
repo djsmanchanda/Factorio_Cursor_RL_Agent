@@ -62,6 +62,18 @@ assert(X.scraps(list, {accumulator = 20}, {["speed-module-2"] = 9}, {}), "nine o
 assert(not X.scraps(list, {accumulator = 5}, {accumulator = 40}, {}), "the rest lies in the chests")
 assert(not X.scraps(list, {accumulator = 20}, {}, {["speed-module-2"] = 2}), "two of them are what the colony stands still for")
 assert(X.scraps(list, {accumulator = 20, ["speed-module-2"] = 2}, {}, {["speed-module-2"] = 2}) and not X.scraps(list, list, {}, {}))
+-- A half loaded rocket goes up as it is once the next one is finished; not at once, not with somebody else's load, and not when chips are short.
+do
+  local load = {{name = "iron-chest", count = 4}, {name = "pipe", count = 5}}
+  local silo = {rocket_silo_status = 7, rocket_parts = 50, get_inventory = function() return {get_contents = function() return load end} end}
+  local yard, ship = {silo = silo, stock_seen = {["processing-unit"] = 400}}, {all = {["iron-chest"] = 4, pipe = 19, ["steel-plate"] = 1000}}
+  local t0 = game.tick
+  assert(not X.stalled(yard, ship, {})); game.tick = t0 + X.STALL + 60; assert(X.stalled(yard, ship, {}), "pipes are still missing, and nobody waits for them")
+  silo.rocket_parts = 20; assert(not X.stalled(yard, ship, {}), "nothing is gained before the next one is finished"); silo.rocket_parts = 50
+  yard.stock_seen["processing-unit"] = 50; assert(not X.stalled(yard, ship, {})); yard.stock_seen["processing-unit"] = 400
+  load[3] = {name = "solar-panel", count = 1}; assert(not X.stalled(yard, ship, {}), "the panel is somebody else's"); load[3] = nil
+  assert(not X.stalled(yard, ship, {}), "and the clock begins again"); game.tick = t0
+end
 -- A list is not written anew while robots carry something to the silo.
 local point = {targeted_items_deliver = {}}
 local pad = {get_requester_point = function() return point end}

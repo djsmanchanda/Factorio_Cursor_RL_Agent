@@ -343,6 +343,36 @@ function M.report(st)
   return o
 end
 
+-- Eighty slabs of refined concrete go into the first foundries. The machine made for them takes its orders from robots only, which the labs learn last of all: every engineer waited fifty to a hundred
+-- thousand ticks for them beside a full ship. The mixer has nothing to do once silo and pad stand.
+M.FINE = 100
+local function refine(st)
+  local q = st.shop
+  local x = q and q.mixer and q.mixer.e
+  if not q or q.refined or not (x and x.valid) or not st.hand or K.locked("refined-concrete") then return end
+  local fine, plain = st.stock_seen["refined-concrete"] or 0, st.stock_seen.concrete or 0
+  local function turn(recipe, rate, cap, list)
+    for _, i in pairs(x.set_recipe(recipe) or {}) do local c = q.mix.fill[1].ent.e; if c and c.valid then c.insert{name = i.name, count = i.count} end end
+    q.mixer.recipe = recipe
+    local e = q.mix.fill[1].ent
+    q.mix.give, q.mix.cap, q.mix.fill = {[recipe] = rate}, cap, {}
+    for _, l in ipairs(list) do q.mix.fill[#q.mix.fill + 1] = {ent = e, x = e.x, y = e.y, item = l[1], keep = l[2]} end
+    E.log{event = "shop", mixer = recipe}
+  end
+  if not q.fine then
+    if fine >= M.FINE then q.refined = true
+    elseif st.silo and st.silo.valid and st.pad and st.pad.valid and plain >= 300 then
+      q.fine = true
+      turn("refined-concrete", 0.5, M.FINE, {{"concrete", 200}, {"iron-stick", 80}, {"steel-plate", 10}})
+    end
+  elseif fine >= M.FINE then
+    q.refined = true
+    turn("concrete", 0.75, 1250, {{"stone-brick", 300}, {"iron-ore", 60}})
+  end
+end
+
+M.refine = refine
+
 -- Blue science flows and the oil field is tapped: a place near the mall, crude from the pipes that lie there, water from the shore.
 function M.open(st, promote)
   -- the later pieces as soon as what they make is known
@@ -352,13 +382,14 @@ function M.open(st, promote)
       local n0, ids = #st.units, {}
       E.emit(st, "shop", q.works, {size = 14})   -- (the first half need not wait for the parts of the second)
       st.benches[#st.benches + 1] = {give = {[q.item] = q.rate}, cap = q.cap, fill = q.fill}
+      if q.item == "concrete" then st.shop.mixer, st.shop.mix = q.works[1], st.benches[#st.benches] end
       table.remove(st.shop.later, i)
       for k = n0 + 1, #st.units do ids[#ids + 1] = k end
       promote(st, ids)
     end
   end
   if not st.hand or not st.cfg.scratch.workshop or not st.miles.blue or game.tick % 300 >= st.cfg.plan_every then return end
-  widen(st); frames(st, promote)
+  widen(st); frames(st, promote); refine(st)
   if st.shop then return end
   local nets, fields = {}, {}
   for _, o in ipairs(st.D.oils or {}) do if o.drawn then nets[#nets + 1] = o.crude; fields[o.crude] = o; for _, j in ipairs(o.jacks) do nets[#nets + 1] = j.pipes; fields[j.pipes] = o end end end

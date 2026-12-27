@@ -68,4 +68,21 @@ local list, fills = W.frames(F)
 local n = {}
 for _, q in ipairs(list) do n[q.n] = (n[q.n] or 0) + 1; assert(not (q.n:find("chest") and q.fixed)) end
 assert(n["requester-chest"] == 3 and n["passive-provider-chest"] == 3 and not n["iron-chest"] and #fills == 9)
+-- Once silo and pad stand the mixer makes the refined slabs for the first foundries, and goes back to plain ones when there are enough.
+do
+  local bin, set = chest("iron-chest", {["stone-brick"] = 40}), {}
+  bin.insert = function(q) bin.items[q.name] = (bin.items[q.name] or 0) + q.count; return q.count end
+  local mixer = {recipe = "concrete", e = {valid = true, set_recipe = function(n) set[#set + 1] = n; return {{name = "stone-brick", count = 10}} end}}
+  local e = {e = bin, x = 3, y = 4}
+  local bench = {give = {concrete = 0.75}, cap = 1250, fill = {{ent = e, x = 3, y = 4, item = "stone-brick", keep = 300}, {ent = e, x = 3, y = 4, item = "iron-ore", keep = 60}}}
+  local y = {hand = {}, stock_seen = {concrete = 200}, shop = {mixer = mixer, mix = bench}, silo = {valid = true}, pad = {valid = true}}
+  W.refine(y); assert(#set == 0, "the pad has first call on the slabs there are")
+  y.stock_seen.concrete = 600; y.pad = nil; W.refine(y); assert(#set == 0, "no pad yet"); y.pad = {valid = true}
+  W.refine(y); assert(set[1] == "refined-concrete" and mixer.recipe == set[1] and bench.give["refined-concrete"] and bench.cap == W.FINE and bin.items["stone-brick"] == 50)
+  local keep = {}; for _, f in ipairs(bench.fill) do keep[f.item] = f.keep end
+  assert(keep.concrete == 200 and keep["iron-stick"] == 80 and keep["steel-plate"] == 10 and not keep["stone-brick"], "what a hundred of them take")
+  W.refine(y); assert(#set == 1, "once")
+  y.stock_seen["refined-concrete"] = 100; W.refine(y); assert(set[2] == "concrete" and bench.cap == 1250 and bench.fill[1].item == "stone-brick")
+  y.stock_seen["refined-concrete"] = 0; W.refine(y); assert(#set == 2, "robots see to more of them later")
+end
 print("ok")

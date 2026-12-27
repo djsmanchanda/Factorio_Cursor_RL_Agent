@@ -24,6 +24,7 @@ V.MADE = {
   foundry = {}, ["big-mining-drill"] = {},   -- their parts are ordered by the pieces that fill the machines
   ["rocket-silo"] = {["steel-plate"] = 1000, concrete = 1000, pipe = 100, ["processing-unit"] = 200, ["electric-engine-unit"] = 200},
 }
+V.SILO_KIT = true   -- its silo flies with the landing kit (manifest.lua): with the concrete made there the rest of it has room in the hold
 V.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-fuel"] = 100}   -- for two rockets
 -- to mend what a demolisher flattens: comes with the first load and is kept in stock
 V.LOAD = 800                        -- packs that are worth a flight
@@ -44,6 +45,9 @@ V.OPEN = {
   {"solar-panel", 24}, {"accumulator", 26}, {"roboport", 10}, {"electronic-circuit", 120}, {"steel-plate", 200}, {"refined-concrete", 80}, {"lubricant-barrel", 2}, {"assembling-machine-2", 2},
   {"electric-engine-unit", 40}, {"advanced-circuit", 40}, {"electric-mining-drill", 14}, {"iron-gear-wheel", 400}, {"iron-plate", 860}, {"medium-electric-pole", 12}, {"big-electric-pole", 24},
   {"inserter", 3}, {"bulk-inserter", 1}, {"substation", 1}, {"speed-module", 2},
+  -- what the slabs for the silo are made of, and the silo itself with the parts of its first rocket. (The ship hangs over home for seventy thousand ticks before the labs find the way.)
+  {"stone-brick", 520}, {"assembling-machine-2", 4}, {"chemical-plant", 2}, {"inserter", 9},
+  {"electric-engine-unit", 200}, {"processing-unit", 250}, {"low-density-structure", 50}, {"pipe", 100}, {"steel-plate", 1000}, {"rocket-fuel", 50},
 }
 V.WATCH = {"tungsten-ore", "calcite", "coal", "carbon", "tungsten-carbide", "tungsten-plate", V.PACK, "foundry", "big-mining-drill"}
 local function k2(x, y) return x * 4096 + y end
