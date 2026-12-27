@@ -201,6 +201,22 @@ M.defaults = {
   tap_rate = 3,                            -- items per second a tap is trusted for before the mall makes its own
   cap = {}, defer = {}, packs = {},
 }
+-- The labs look for the planets in the order in which they are to be settled.
+local INNER = {"vulcanus", "gleba", "fulgora"}
+function M.follow(cfg)
+  local order, seen, slot, usual = {}, {}, {}, true
+  for _, w in ipairs(cfg.planets or {}) do for _, i in ipairs(INNER) do if i == w and not seen[w] then seen[w] = true; order[#order + 1] = w end end end
+  for _, w in ipairs(INNER) do if not seen[w] then order[#order + 1] = w end end
+  for i, w in ipairs(order) do slot["planet-discovery-" .. INNER[i]] = "planet-discovery-" .. w; usual = usual and w == INNER[i] end
+  if usual or cfg.given.goals then return end
+  local function swap(l) local o = {}; for i, n in ipairs(l or {}) do o[i] = slot[n] or n end; return o end
+  cfg.goals, cfg.extras, cfg.scratch.path = swap(cfg.goals), swap(cfg.extras), swap(cfg.scratch.path)
+  -- (a new game takes its goals from here when it begins)
+  local set = {}
+  for k, v in pairs(cfg.scratch.set or {}) do set[k] = v end
+  set.goals, set.extras = swap(set.goals), swap(set.extras)
+  cfg.scratch.set = set
+end
 function M.load(arg)
   local cfg = {given = {}}
   for k, v in pairs(M.defaults) do cfg[k] = v end
@@ -214,6 +230,7 @@ function M.load(arg)
     over.scratch = nil
     for k, v in pairs(over) do cfg[k] = v; cfg.given[k] = true end
   end
+  M.follow(cfg)
   -- Keep the first flight's research path intact. Goals are searched for
   -- prerequisites even when all of the earlier goals are waiting on science.
   if cfg.given.planets and not cfg.given.goals then
