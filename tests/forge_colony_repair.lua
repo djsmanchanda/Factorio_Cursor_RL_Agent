@@ -8,7 +8,8 @@ for _, name in ipairs{"design", "blocks", "router", "fleet", "manifest", "handof
 local function noop() end
 package.loaded.terrain = {use = noop}
 package.loaded.engine = {track = noop, surface = function() return surface end}
-package.loaded.hand = {recipes = function() return {} end, tick = noop, triggers = noop, plan = noop}
+local making = {}
+package.loaded.hand = {recipes = function() return {} end, tick = noop, triggers = noop, plan = noop, wip = function(_, o) for n, q in pairs(making) do o[n] = (o[n] or 0) + q end end}
 
 local C = require("colony")
 C.PLANET.aquilo = {MADE = {}, DIG = {}, DUG = {}}
@@ -33,6 +34,10 @@ stock = {{name = "pipe", quality = "normal", count = 1}}
 check(3660, 1, 1)
 stock = {{name = "pipe", quality = "normal", count = 2}, {name = "transport-belt", quality = "normal", count = 1}}
 check(3690)
+-- What is being crafted is not asked for a second time, nor are the parts for it. (One tower was wanted and two were made.)
+stock, making = {}, {pipe = 1, ["transport-belt"] = 1}
+check(3690, 1)
+making = {}
 stock, col.hand.away = {}, true
 check(3720)
 col.hand.away, col.crafts = false, false

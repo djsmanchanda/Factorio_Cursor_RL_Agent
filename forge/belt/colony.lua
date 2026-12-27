@@ -336,7 +336,14 @@ local function plan(col)
   -- by hand, down to what has to be gathered for it
   local rec = Hand.recipes(col)
   local batch = {}
+  -- What the hands are on already is not begun again. (One tower was wanted, a tower takes ten seconds and this is looked at every second: parts for a second one were
+  -- fetched meanwhile, and it was made as well. The last chamber of the colony then waited sixty-five thousand ticks for three circuits.)
+  local doing = {}
+  if col.hand then Hand.wip(col, doing) end
   local function made_here(n, q, depth)
+    local d = min(q, doing[n] or 0)
+    if d > 0 then doing[n], q = doing[n] - d, q - d end
+    if q <= 0 then return end
     craft[#craft + 1] = {item = n, n = q}
     local r = rec[n]
     if not r or depth > 4 then return end
