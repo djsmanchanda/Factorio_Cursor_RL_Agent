@@ -18,40 +18,77 @@ local function nearest(list, target)
   return best, best and d or 512
 end
 
--- Count adjacent, well-covered drill sites near the closest iron. A long thin
--- seam can have as much ore as a square patch but feed fewer machines.
-function M.terrain(s)
+-- Separate disconnected ore before counting reserves. Sample non-overlapping
+-- 3x3 footprints with the strip planner's 5x5 ore and purity requirements.
+local function starter(tiles, target, other, minimum)
+  local best, at, total = nil, nil, 0
+  for first in pairs(tiles) do
+    local queue, patch = {first}, {[first] = tiles[first]}
+    tiles[first] = nil
+    local amount, sites, near, dist = 0, 0, nil, math.huge
+    for _, k in ipairs(queue) do
+      local e = patch[k]
+      amount = amount + e.amount
+      local d = distance(e.position, target)
+      if d < dist then near, dist = e.position, d end
+      for dx = -1, 1 do for dy = -1, 1 do
+        local j = k + dx*4096 + dy
+        if tiles[j] then
+          queue[#queue+1], patch[j], tiles[j] = j, tiles[j], nil
+        end
+      end end
+    end
+    for k, e in pairs(patch) do
+      if floor(e.position.x) % 3 == 1 and floor(e.position.y) % 3 == 1 then
+        local count, reserve, mixed = 0, 0, false
+        for dx = -2, 2 do for dy = -2, 2 do
+          local j = k + dx*4096 + dy
+          if patch[j] then
+            count, reserve = count + 1, reserve + patch[j].amount
+          elseif other[j] and other[j] ~= other[k] then mixed = true end
+        end end
+        if not mixed and count >= 12 and reserve >= minimum then sites = sites + 1 end
+      end
+    end
+    if sites > 0 then
+      total = total + #queue
+      if not best or dist < best.distance or dist == best.distance and sites > best.sites then
+        best, at = {distance = dist, tiles = #queue, amount = amount, sites = sites}, near
+      end
+    end
+  end
+  best = best or {distance = 512, tiles = 0, amount = 0, sites = 0}
+  return best, at, total - best.tiles
+end
+
+function M.terrain(s, minimum)
   local area = generate(s, 192)
   local function ore(name) return s.find_entities_filtered{name = name, area = area} end
-  local iron, copper = ore("iron-ore"), ore("copper-ore")
-  local hub, spawn = nearest(iron, origin)
+  local deposits, kinds = {}, {}
+  for _, name in ipairs{"iron-ore", "copper-ore", "coal", "stone", "uranium-ore"} do
+    local tiles = {}
+    for _, e in pairs(ore(name)) do
+      local k = floor(e.position.x)*4096 + floor(e.position.y)
+      tiles[k], kinds[k] = e, name
+    end
+    deposits[name] = tiles
+  end
+  minimum = minimum or 5000
+  local iron, hub, extra_iron = starter(deposits["iron-ore"], origin, kinds, minimum)
   hub = hub or origin
-  local coal, fuel = nearest(ore("coal"), hub)
-  local _, plates = nearest(copper, hub)
-  local _, stone = nearest(ore("stone"), hub)
+  local copper, _, extra_copper = starter(deposits["copper-ore"], hub, kinds, minimum)
+  local fuel, coal = starter(deposits.coal, hub, kinds, minimum)
+  local stone = starter(deposits.stone, hub, kinds, minimum)
   local oil = ore("crude-oil")
   local _, crude = nearest(oil, hub)
   local yield = 0
   for _, e in pairs(oil) do yield = yield + e.amount end
-  local bins, expansion = {}, 0
-  for _, patch in ipairs{iron, copper} do
-    for _, e in pairs(patch) do
-      local p = e.position
-      if distance(p, hub) > 64 then expansion = expansion + 1
-      elseif patch == iron then
-        local k = floor(p.x / 3) * 4096 + floor(p.y / 3)
-        bins[k] = (bins[k] or 0) + 1
-      end
-    end
-  end
-  local drills = 0
-  for k, n in pairs(bins) do
-    if n >= 6 and max(bins[k-1] or 0, bins[k+1] or 0, bins[k-4096] or 0, bins[k+4096] or 0) >= 6 then drills = drills + 1 end
-  end
   local centre = coal or hub
   local _, water = nearest(s.find_tiles_filtered{collision_mask = "water_tile", position = centre, radius = 128}, centre)
   local function nearby(kind) return s.count_entities_filtered{type = kind, position = hub, radius = 80} end
-  return {event = "terrain", spawn = spawn, cluster = fuel + plates + stone, drills = drills, expansion = expansion,
+  return {event = "terrain", spawn = iron.distance, cluster = fuel.distance + copper.distance + stone.distance,
+    patches = {iron = iron, copper = copper, coal = fuel, stone = stone},
+    drills = iron.sites, expansion = extra_iron + extra_copper,
     oil = crude, oil_amount = yield, water = water, trees = nearby("tree"), cliffs = nearby("cliff"),
     wet = s.count_tiles_filtered{collision_mask = "water_tile", position = hub, radius = 80},
     wood = s.count_entities_filtered{type = "tree", position = origin, radius = 200, limit = 1}}
@@ -127,6 +164,7 @@ function M.plan(st, s)
     if resources[name] then worlds[name] = planet(name) end
   end
   return {event = "scout", trees = trees, worlds = worlds, rate = st.cfg.rate,
+    missing_drills = st.D and st.D.short or 0, campus_missing_drills = st.D2 and st.D2.short or 0,
     campus = not st.cfg.campus or st.D2 ~= nil, fail = st.fail or 0}
 end
 return M

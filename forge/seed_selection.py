@@ -30,11 +30,24 @@ def candidates(values):
     return list(seeds)
 
 
+def patch_cost(patches):
+    # Soft opening targets. A wide but thin deposit and a dense sliver both
+    # run short. A surplus on one resource cannot pay for a missing one.
+    deficits = []
+    for ore, target in (("iron", 80), ("copper", 48), ("coal", 16), ("stone", 20)):
+        p = patches[ore]
+        space = target / (target + p["sites"])
+        stock = target / (target + p["amount"] / 5000)
+        deficits.append((space + stock) / 2)
+    return 100 * (sum(deficits) + max(deficits))
+
+
 def terrain_cost(t):
     # Soft distances. A small survey may miss a usable patch beyond its edge.
     return (t["spawn"] + t["cluster"] + t["water"] + t["oil"] / 2
             + t["trees"] / 10 + t["cliffs"] * 2 + t["wet"] / 100
-            - min(40, t["drills"]) * 2 - min(40, t["expansion"] / 50)
+            + (patch_cost(t["patches"]) if "patches" in t else -min(40, t["drills"]) * 2)
+            - min(40, t["expansion"] / 50)
             - min(30, t["oil_amount"] / 100000))
 
 
@@ -88,7 +101,8 @@ def plan_cost(row):
     # Extra crafting effort for specialised parts, in addition to placement count.
     return (row["items"] + 5*row["trees"] + row["travel"]/4 + row["belt_tiles"]/4
             + row["pipe_tiles"]/4 + 5*row["underground"] + 12*row["fast_ends"]
-            + 5*row["splitters"] + 2*row["poles"] + 10*planet_cost(row["worlds"]))
+            + 5*row["splitters"] + 2*row["poles"] + 10*planet_cost(row["worlds"])
+            + 100*row.get("missing_drills", 0) + 50*row.get("campus_missing_drills", 0))
 
 
 GOALS = ("landing", "ride", "space", "launch", "robots", "blue", "green", "red", "electricity")

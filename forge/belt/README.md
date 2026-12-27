@@ -255,10 +255,17 @@ python3 forge/forge.py speed-seeds --mod belt --select-only \
 ```
 
 1. **Terrain.** Each distinct seed gets a disposable preview. Score the distance to iron, spacing of the four starting patches,
-   contiguous drill space, expansion ore, water near coal, oil, cliffs, water cover and trees. Keep wood within 200 tiles.
-   The search covers the starting square to 192 tiles in each direction. Missing resources cost distance, since a wider search may find them.
+   ore reserves, drill space, expansion ore, water near coal, oil, cliffs, water cover and trees. Keep wood within 200 tiles.
+   Inside the 192-tile half-width survey, group each ore by edge or corner contact. Use the nearest usable iron patch to spawn
+   and the nearest usable copper, coal and stone patches to that iron. Only other usable iron and copper patches count as expansion.
+   Each patch reports tiles, amount, distance and estimated sites. Sample 3×3 footprints centred on ore on a fixed grid.
+   Require at least 12 matching tiles, no other solid ore and at least `min_ore` (default 5,000) in the 5×5 mining area.
+   These estimates omit obstacles and space for belts and power. Missing usable deposits receive a distance penalty.
+   Score space and reserves separately against soft targets of 80 iron, 48 copper, 16 coal and 20 stone sites and
+   5,000 ore per site. Give the largest deficit double weight. The full drawing checks how many drills actually fit.
 2. **Design.** Draw the best 50 by default. Reject failed drawings, missing requested campuses, wiring failures and
    [plan checker](../check_plan.py) errors. Prefer the highest primary science rate, then lower estimated construction cost.
+   Charge 100 cost units per missing primary drill and 50 per missing campus drill, including dropped supply lines.
    Count trees intersecting occupied tiles, parts, poles, splitters and underground ends. Measure belt and pipe tiles including
    buried spans. Estimate walking by visiting placements in drawing order with ten-tile reach. The actual engineer can visit them in another order.
    Survey each requested planet in the disposable preview. Compare connected clear plots and access to ores, fluids, vaults,

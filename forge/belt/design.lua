@@ -2101,7 +2101,8 @@ local function attempt(st, site, P)
     if not L.strip then
       if not L.merge then return nil, "strip " .. L.key end
       L.dead = true; d.dropped = (d.dropped or "") .. L.key .. " "
-    else d.short = (d.short or 0) + max(0, L.n - L.strip.count) end
+    end
+    d.short = (d.short or 0) + max(0, L.n - (L.strip and L.strip.count or 0))
   end
   local seen = {}
   for _, L in ipairs(plan) do
@@ -2388,7 +2389,10 @@ local function attempt(st, site, P)
     if line then
       d.lines[L.key] = line; line.lead = L.lead
       if line.tap then d.taps[L.item] = {lane = L.lane, ents = line.tap, item = L.item, smelter = true} end
-    elseif L.merge then L.dead = true; d.dropped = (d.dropped or "") .. L.key .. " "
+    elseif L.merge then
+      -- A dropped connection also loses the drills that fit on its strip.
+      d.short = d.short + min(L.n, L.strip.count)
+      L.dead = true; d.dropped = (d.dropped or "") .. L.key .. " "
     else return nil, "line " .. L.key end
   end
 

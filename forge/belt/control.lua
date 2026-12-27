@@ -2475,7 +2475,7 @@ local function start()
   for _, p in pairs(game.players) do if p.character then p.character.allow_dispatching_robots = false end end
   if st.cfg.speed then game.speed = st.cfg.speed end
   if script.test_arg and st.cfg.scout == "terrain" then
-    E.log(Scout.terrain(s))
+    E.log(Scout.terrain(s, st.cfg.min_ore))
     st.dead = true
     script.finish_test(true)
     return

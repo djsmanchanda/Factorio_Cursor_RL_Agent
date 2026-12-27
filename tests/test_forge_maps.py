@@ -86,3 +86,20 @@ def test_seed_plan_distances_and_progress(monkeypatch):
     assert scout.progress([dict(event="trip", step="lands", tick=t) for t in (10, 20)], 15) == {"landing": 10}
     assert scout.planet_cost({"gleba": {"plots": 300, "stone": 40}}) < scout.planet_cost(
         {"gleba": {"plots": 12, "stone": 512}})
+
+
+def test_seed_ore_capacity(monkeypatch):
+    from tests.support.forge_ops import ROOT, run_lua
+    run_lua("forge_scout.lua")
+    monkeypatch.syspath_prepend(str(ROOT / "forge"))
+    import seed_selection as scout
+
+    patches = {ore: dict(sites=n, amount=n*5000) for ore, n in
+               [("iron", 80), ("copper", 48), ("coal", 16), ("stone", 20)]}
+    baseline = scout.patch_cost(patches)
+    for ore, patch in patches.items():
+        for key in ("sites", "amount"):
+            assert scout.patch_cost({**patches, ore: {**patch, key: 2}}) > baseline
+    row = dict(scout.materials([]), worlds={}, trees=0)
+    assert scout.plan_cost(dict(row, belts=10, items=10, belt_tiles=10)) < scout.plan_cost(
+        dict(row, missing_drills=1))
