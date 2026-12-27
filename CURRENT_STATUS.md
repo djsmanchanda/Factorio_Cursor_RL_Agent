@@ -492,3 +492,5 @@ All 145 fast tests passed. Use a new belt mod freeze for continued saves and new
 2026-12-27 05:18 IST — Forge weights forest on the fixed spine and row sites, and charges for trunk footprints along surface belts, pipes and underground ends. Fast 150/150, four-tree route passed check_plan. Full plain-3820122461 drawing grove27-draw1 queued. Fresh plans only.
 
 2026-12-27 05:32 IST — Mirrored assembly banks reuse centre supplies and the third belt between pairs. Six-bank dedicated-input fixture used 384 vs 576 row belts and 46 vs 54 tiles of depth, passed check_plan and fast 150/150. Fresh plans only. Full seed comparison repeat27-draw1 queued.
+
+2026-12-27 05:37 IST — Forge compares furnace exits and moves the tap with the output on eligible lines. Offline plain-3820122461 steel replay saved 77 belts, preserved all destinations and passed check_plan. Fast 150/150. Fresh plans only, exit27-draw1 queued.

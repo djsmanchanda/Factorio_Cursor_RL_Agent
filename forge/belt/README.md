@@ -165,7 +165,10 @@ Everything is drawn before the first item is placed, on one occupancy grid ([des
    stays separate until the bus merge. Different input sources, excess load or obstructed connections retain
    independent rows.
 4. Every ore line gets a straight strip of drills with a clear way out of the patch, a furnace column, and a run to its lane.
-   Furnace columns grow from the ore end, so each chunk of four works as soon as it stands.
+   Furnace columns grow from the ore end. Where coal injection and the first mall do not fix the head,
+   compare routes from both ends, including underground spans and tree costs. A forward exit moves the
+   splitter and chest to the far end and lays the output belt with the first chunk. A return exit grows
+   both belts with each chunk.
 5. Water and crude pipes go in before the long belts. Runs are searched twice: once quickly, then for the fewest bends in the
    corridor that was found. Belt and pipe searches charge two extra steps per surface tile touching a trunk,
    including both underground ends. Buried tiles stay free of clearing costs. Forests remain legal when unavoidable.

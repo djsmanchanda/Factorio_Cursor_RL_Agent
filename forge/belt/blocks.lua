@@ -31,16 +31,16 @@ function B.smelter_belts(F, rows)
   end
   return e
 end
--- Single column that grows from its ore end: plates run back beside the ore, so every chunk works as soon as it stands.
+-- A column grows from the ore end. Return plates in stages, or lay the whole forward belt at once.
 -- Head rows b = -5 .. -1; ore enters at (4, -6), plates leave at (5, -6). `tap` adds the mall's splitter branch and chest.
 B.SMELT_HEAD = 6
 -- `coal`: the ore comes in two tiles further left and turns into the column from there. Alone it keeps both lanes; once coal enters the same turn from the
 -- other side, each of the two gets a lane of its own, and the arms of the furnaces take what they need from either.
-function B.smelter_head(F, tap, item, bar, coal)
+function B.smelter_head(F, tap, item, bar, coal, through)
   local e = {}
   if coal then for a = 2, 3 do e[#e + 1] = F:ent("transport-belt", a, -5, E) end end
   for b = -5, -1 do
-    e[#e + 1] = F:ent("transport-belt", 4, b, S)
+    if not through then e[#e + 1] = F:ent("transport-belt", 4, b, S) end
     if not (tap and b == -2) then e[#e + 1] = F:ent("transport-belt", 5, b, N) end
   end
   local t
@@ -56,9 +56,15 @@ function B.fire_head(F)
   return {F:ent("splitter", 0, -4, E, 1, 2), F:ent("transport-belt", 1, -4, E), F:ent("transport-belt", 2, -4, N), F:ent("transport-belt", 1, -3, S),
     F:ent("transport-belt", 1, -2, W), F:ent("transport-belt", 0, -2, W)}
 end
-function B.smelter_pair(F, k)
+local function furnace_belts(F, e, start, length, through)
+  for b = start, start + length - 1 do
+    e[#e + 1] = F:ent("transport-belt", 4, b, S)
+    if not through then e[#e + 1] = F:ent("transport-belt", 5, b, N) end
+  end
+end
+function B.smelter_pair(F, k, through)
   local e = {}
-  for b = 6 * k, 6 * k + 5 do e[#e + 1] = F:ent("transport-belt", 4, b, S); e[#e + 1] = F:ent("transport-belt", 5, b, N) end
+  furnace_belts(F, e, 6 * k, 6, through)
   return e
 end
 -- A place for a furnace: three tiles for an electric one; a stone or steel one takes the two by two tiles from (sa, sb) beside the same inserters.
@@ -68,9 +74,9 @@ local function furnace(F, a, b, sa, sb)
 end
 -- Steel: ore furnace, inserter, steel furnace in line along the same two belts. A chunk is 8 rows and gives 0.25 steel a second.
 -- (`coal`: the second furnace of a pair never sees the ore belt; an arm that takes nothing but coal feeds its fire)
-function B.steel_chunk(F, k, coal)
+function B.steel_chunk(F, k, coal, through)
   local b, e = 8 * k, {}
-  for q = b, b + 7 do e[#e + 1] = F:ent("transport-belt", 4, q, S); e[#e + 1] = F:ent("transport-belt", 5, q, N) end
+  furnace_belts(F, e, b, 8, through)
   for _, a in ipairs{0, 7} do
     local s = a == 0 and 1 or a
     e[#e + 1] = furnace(F, a, b, s, b + 1); e[#e + 1] = F:ent("inserter", a + 1, b + 3, N); e[#e + 1] = furnace(F, a, b + 4, s, b + 4)

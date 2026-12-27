@@ -1085,6 +1085,61 @@ local function run_belt(st, name, sx, sy, sd, gx, gy, gd, probe)
   return e
 end
 
+-- Count the whole journey including underground spans. The route lists run
+-- backwards from the inlet and water ends with its offshore pump.
+local function travel(run)
+  local n = 0
+  for i = 2, #run do
+    local a, b = run[i - 1], run[i]
+    n = n + abs(a.x - b.x) + abs(a.y - b.y)
+  end
+  return n
+end
+
+-- Compare exits after routing the ore. Trial underground spans and surface
+-- claims must both disappear before trying the other end of the same site.
+local function smelter_exit(st, name, F, last, hx, hy, gd)
+  local near_x, near_y = F:tile(5, -B.SMELT_HEAD)
+  local far_x, far_y = F:tile(5, last)
+  local mark = #st.journal
+  local function route(through)
+    if through then
+      E.set(st, "occ", k2(near_x, near_y), "block")
+      E.set(st, "occ", k2(far_x, far_y), nil)
+      return run_belt(st, name, far_x, far_y, heading(F.rot), hx, hy, gd, true)
+    end
+    return run_belt(st, name, near_x, near_y, heading((F.rot + 2) % 4), hx, hy, gd, true)
+  end
+  local function cost(run)
+    if not run then return huge end
+    local n, trunks = travel(run), T.trunks()
+    for _, e in ipairs(run) do
+      if e.io == "input" then n = n + (e.n == "fast-underground-belt" and 12 or 6) end
+      if trunks[k2(floor(e.x), floor(e.y))] then n = n + R.TREE_COST end
+    end
+    return n
+  end
+  local near = route(false)
+  local limit = cost(near)
+  if abs(far_x - hx) + abs(far_y - hy) >= limit then return near, false end
+  E.rollback(st, mark)
+  local far = route(true)
+  if cost(far) < limit then return far, true end
+  E.rollback(st, mark)
+  if near then return route(false), false end
+end
+
+-- Move the five head tiles to the far end. Lay the entire output with
+-- the first chunk, so even a partial column can deliver.
+local function through_column(F, last, L, bar)
+  local offset = 1 - B.SMELT_HEAD
+  local body = frame(F, 0, offset)
+  local tail = frame(F, 0, last + offset, 0, false, true)
+  local head, tap = B.smelter_head(tail, L.tap, L.item, bar, false, true)
+  for q = 0, last - 1 do head[#head + 1] = body:ent("transport-belt", 5, q, 8) end
+  return body, head, tap
+end
+
 -- strip -> (smelter -> (second smelter)) -> bus lane, all drawn and joined.
 local function draw_line(st, b, L, avoid)
   local hx, hy
@@ -1095,7 +1150,7 @@ local function draw_line(st, b, L, avoid)
   local sx, sy, sd = s.exit[1], s.exit[2], s.dir
   if L.rows then
     local rows, pair = L.rows, L.pair
-    -- ore goes in and plates come out at the same end, so the column can grow away from it
+    -- Reserve both possible exits inside the same rectangle.
     local b0, last = -B.SMELT_HEAD, (pair and 8 or 3) * rows
     local F, rot = find_block(st, 10, last - b0 + 1, 0, b0, (sx + hx) / 2, (sy + hy) / 2, 110, function(F)
       local ix, iy = F:tile(4, b0)
@@ -1129,7 +1184,20 @@ local function draw_line(st, b, L, avoid)
     line.runs[1] = e
     for _, k in ipairs(keep) do E.set(st, "occ", k, nil) end
     sx, sy = F:tile(5, b0)
-    line.head, line.tap = B.smelter_head(F, L.tap, L.item, L.item == "iron-plate" and 12 or L.item == "steel-plate" and line.coal and 3 or 6, line.coal)
+    local bar = L.item == "iron-plate" and 12 or L.item == "steel-plate" and line.coal and 3 or 6
+    -- Coal injection and the first mall's wired docks are anchored to the head.
+    if not line.coal and (not L.tap or b.pre ~= "") then
+      line.trunk, line.smelt.through = smelter_exit(st, L.key .. " out", F, last, hx, hy, L.goal and L.goal[3] or b.head)
+      if not line.trunk then return nil end
+      if line.smelt.through then
+        line.smelt.F, line.head, line.tap = through_column(F, last, L, bar)
+        E.log{event = "through_smelter", what = L.key, tiles = last, out = #line.trunk}
+      else
+        line.head, line.tap = B.smelter_head(F, L.tap, L.item, bar)
+      end
+      return line
+    end
+    line.head, line.tap = B.smelter_head(F, L.tap, L.item, bar, line.coal)
     sd = (heading(rot) + 1) % 4 + 1
     if line.coal then way(3, 6) end
   end
@@ -1820,17 +1888,6 @@ local function inlets(st, o, name, gx, gy, want, leave)
   why = crude(st, o, gx, gy, want, leave)
   return why or not wet() and name .. " water" or nil
 end
--- Count the whole journey including underground spans. The route lists run
--- backwards from the inlet and water ends with its offshore pump.
-local function travel(run)
-  local n = 0
-  for i = 2, #run do
-    local a, b = run[i - 1], run[i]
-    n = n + abs(a.x - b.x) + abs(a.y - b.y)
-  end
-  return n
-end
-
 local function steam_routes(st, block, sites, modules)
   local s, best, winner = block.strip
   -- Trial claims include underground spans. Pump spacing and the strip gate

@@ -70,3 +70,44 @@ local function site(reach)
 end
 assert(closest(site(6)) == 3 and closest(site(0)) == 0)
 T.trees = trees
+
+-- A forward output still serves the first pair before the next pair exists.
+local B = require("blocks")
+local draw_line = get(get(get(get(D.plan, "settle"), "attempt"), "ore_line"), "draw_line")
+local choose = get(draw_line, "smelter_exit")
+local column = get(draw_line, "through_column")
+local function key(F, a, b)
+  local x, y = F:tile(a, b)
+  return x * 4096 + y
+end
+for rot = 0, 3 do
+  local F = frame(nil, 0, 0, rot)
+  for _, length in ipairs{12, 16} do
+    local body, head, tap = column(F, length, {tap=true, item="test"}, 6)
+    local track = {}
+    for _,e in ipairs(head) do
+      assert(e.d == F:dir(8))
+      if e.n == "splitter" then assert(e.d == tap[1].d)
+      else track[math.floor(e.x)*4096 + math.floor(e.y)] = true end
+    end
+    for q=0,length-1 do assert(track[key(body,5,q)]) end
+    assert(tap[4].tap == "test" and tap[4].bar == 6)
+    for i=0,1 do
+      local chunk = length == 16 and B.steel_chunk(body,i,false,true) or B.smelter_pair(body,i,true)
+      for _,e in ipairs(chunk) do
+        if e.n == "transport-belt" then assert(not track[math.floor(e.x)*4096+math.floor(e.y)] and e.d == F:dir(8)) end
+      end
+    end
+    for case,target in ipairs{length+10, -16, length+10} do
+      local grid = {cfg={},occ={},fl={},ugb={},journal={}}
+      E.claim_rect(grid,F:rect(0,-6,10,length+7))
+      grid.occ[key(F,5,-6)] = nil
+      if case == 3 then grid.occ[key(F,5,length+1)] = true end
+      local x,y = F:tile(5,target)
+      local run, through = choose(grid,"test",F,length,x,y,F:dir(target>0 and 8 or 0)/4+1)
+      assert(run and through == (case == 1))
+      if case ~= 3 then assert(travel(run) == 10) end
+      assert(not next(grid.ugb), "discarded span survived")
+    end
+  end
+end

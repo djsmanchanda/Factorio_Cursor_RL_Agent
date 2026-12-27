@@ -423,7 +423,7 @@ local function add_line(st, key, drills, furnaces)
   if not L.drawn then
     L.drawn = {mod = #L.strip.run, chunk = 0, chunk2 = 0, drills = 0}
     for _, r in ipairs(L.runs) do E.emit(st, key .. "-belt", r, {nowire = true, size = 40}) end
-    if st.hand and L.item == "steel-plate" then for _, e in ipairs(L.head or {}) do if e.n == "splitter" then st.steel_fork = e end end end
+    if st.hand and L.item == "steel-plate" then for _, e in ipairs(L.head or {}) do if e.n == "splitter" then st.steel_fork = e; st.steel_side = L.smelt.through and "left" or "right" end end end
     -- The loop of the mall has first pick of the iron (its belt is full and stands still most of the time, and then all goes on to the bus). With half of it the
     -- machines that make gears for the mall stood still two thirds of the time.
     if st.D.mall and st.D.mall.ring and L.item == "iron-plate" then for _, e in ipairs(L.head or {}) do if e.n == "splitter" then e.prio = "right" end end end
@@ -448,9 +448,9 @@ local function add_line(st, key, drills, furnaces)
     -- a chunk is four furnaces with the drills that feed them: it can be paid for on its own
     st.nchunk = (st.nchunk or 0) + 1; st.chunk = st.nchunk
     while d.mod >= 1 and d.drills < drills and d.drills < ceil((d.chunk + 1) * (steel and 1.25 or 2.5) / (0.5 * (1 + E.force().mining_drill_productivity_bonus)) * (L.item == "stone-brick" and 1 or 1) - 0.01) do mine() end
-    if steel then E.emit(st, key .. "-smelt", B.steel_chunk(L.smelt.F, d.chunk, L.coal), {size = 60})
+    if steel then E.emit(st, key .. "-smelt", B.steel_chunk(L.smelt.F, d.chunk, L.coal, L.smelt.through), {size = 60})
     else
-      E.emit(st, key .. "-belt", B.smelter_pair(L.smelt.F, d.chunk), {nowire = true})
+      E.emit(st, key .. "-belt", B.smelter_pair(L.smelt.F, d.chunk, L.smelt.through), {nowire = true})
       E.emit(st, key .. "-smelt", B.smelter_chunk(L.smelt.F, d.chunk), {size = 40})
     end
     d.chunk = d.chunk + 1
@@ -1622,7 +1622,8 @@ local function hold_back(st)
   -- who build have first pick, and what they leave goes on to the bus. (From the first blue pack on they had it: nine in ten machines for blue science stood without engines
   -- then, and engines without steel, on the way to those very robots.)
   local f = st.steel_fork
-  if f and st.crew_up and f.e and f.e.valid and f.e.splitter_output_priority ~= "right" then f.e.splitter_output_priority = "right" end
+  local side = st.steel_side or "right"
+  if f and st.crew_up and f.e and f.e.valid and f.e.splitter_output_priority ~= side then f.e.splitter_output_priority = side end
   local t = st.designs[1].taps["advanced-circuit"]
   local arm, box = t and t.drawn and t.ents[3].e, t and t.ents[4].e
   if not (arm and arm.valid and box and box.valid) then return end
