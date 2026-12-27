@@ -1,7 +1,7 @@
 -- Path: forge/belt/exports.lua | Purpose: Collect off-world supplies before the Aquilo refit monopolises the hauler.
 local M = {}
 local fiber, turret = "carbon-fiber", "rocket-turret"
--- One pickup per stop. The Fulgora items stay aboard for the landing kit.
+-- One pickup per stop. Armory requests can draw landing supplies down to Nauvis.
 local goods = {
   gleba = {{fiber, 80}},
   fulgora = {{"superconductor", 60}, {"holmium-plate", 100}},
@@ -78,7 +78,7 @@ local function installed(st)
   return count
 end
 local function required(st,n,amount,holds)
-  if n ~= fiber then return amount end
+  if n ~= fiber then return math.max(0, amount - home(st,n)) end
   return math.max(0,amount - 20 * (home(st,turret) + holds(st,turret) + installed(st)) - home(st,fiber))
 end
 
@@ -89,7 +89,7 @@ function M.gap(st,holds)
   for _,world in ipairs{"gleba","fulgora"} do for _,t in ipairs(st.trips) do if t.world == world then
     for _,v in ipairs(goods[world]) do
       local n = v[1]
-      local gap = required(st,n,v[2],holds) - (n == fiber and 0 or holds(st,n) + home(st,n))
+      local gap = required(st,n,v[2],holds) - (n == fiber and 0 or holds(st,n))
       if gap > 0 and gives(t,n) then return world,n,gap end
     end
   end end end

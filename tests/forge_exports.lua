@@ -40,6 +40,17 @@ onboard[sc]=60
 assert(M.pick(st,f,holds,60).name==plate)
 onboard[plate]=100
 assert(not M.pick(st,f,holds,60) and not M.gap(st,holds))
+-- Armory requests can unload the landing supplies before the next haul.
+do
+  ground[sc],ground[plate],onboard[sc],onboard[plate]=48,100,7,0
+  local world,part,short=M.gap(st,holds)
+  local pickup=M.pick(st,f,holds,60)
+  assert(world=='fulgora' and part==sc and short==5)
+  assert(pickup.name==sc and pickup.target==12 and pickup.amount==short, 'request only the missing amount above existing cargo')
+  onboard[sc]=12
+  assert(not M.gap(st,holds) and not M.pick(st,f,holds,60), 'materials at home and aboard jointly cover the landing kit')
+  ground[sc],ground[plate],onboard[sc],onboard[plate]=nil,nil,60,100
+end
 ground[fiber]=59
 assert(M.gap(st,holds)=='gleba')
 -- A parallel hull has spent the fiber before the hauler reaches the refit gate.

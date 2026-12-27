@@ -558,3 +558,8 @@ The regression failed before the fix. All 204 fast tests passed afterward. Verif
 In rec28-w1cfg-r4 the colony still wanted 81 accumulators from 2,196,000 through 2,328,000 while already ordering tier-two upgrades.
 Opening imports now keeps the local bank feed running and defers those upgrades until construction finishes.
 The regression failed before the fix. All 204 fast tests passed afterward, including the Fulgora supply plan check. Test timing in new freezes.
+
+## 2026-12-28 04:33 IST — Forge landing cargo already at home
+In rec28-haul-packs the hauler brought 68 superconductors at 3,070,500 and ordered them again at 3,190,320 after unloading.
+Hauler pickups now share the refit check's count of Fulgora supplies at home and aboard. The liner retains its separate armory target.
+The split-inventory test failed before the fix and all 204 fast tests passed afterward. Measure the next pickup in a new replay.
