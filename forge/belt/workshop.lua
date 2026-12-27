@@ -18,7 +18,7 @@ M.DEEP = 25   -- rows with the corner for rocket fuel
 
 -- `deep`: with a tank of light oil and two machines for rocket fuel in six more rows below.
 -- Local tiles. Bottom left the refinery, above it lubricant and the assembler; sulfur, acid and batteries follow to the right.
-function M.plan(F, deep)
+function M.plan(F, deep, vent)
   local o = {pipes = {}, works = {}, fill = {}, ug = {}}
   local function pipe(n, x, y, d) o.pipes[#o.pipes + 1] = F:ent(n, x, y, d) end
   local function put(n, x, y, d, w, h, extra) local e = F:ent(n, x, y, d, w, h, extra); o.works[#o.works + 1] = e; return e end
@@ -62,6 +62,14 @@ function M.plan(F, deep)
   tunnel(3, 15, 3, 18)
   for _, q in ipairs{{-2, 2, W}, {2, 2, W}, {10, 6, W}, {14, 6, EA}, {14, 2, EA}, {10, 2, EA}} do put("inserter", q[1], q[2], q[3], 1, 1, {fixed = true}) end
   for _, p in ipairs{{1, 4}, {5, 8}, {-2, 12}, {8, 13}, {10, 4}, {14, 3}} do put("medium-electric-pole", p[1], p[2]) end
+  -- Gas that nobody takes any more stops the refinery, and with it the light oil for the first rockets and the lubricant for their engines: with sulfur, batteries and plastic lying full not one can
+  -- of fuel was made for two hundred thousand ticks before the freighter left. From the free side of the tank it goes under the water to a plant that makes solid fuel of it, two chests full.
+  if vent then
+    tunnel(8, 12, 15, 12)
+    put("chemical-plant", 16, 10, W, 3, 3, {recipe = "solid-fuel-from-petroleum-gas"})
+    for _, y in ipairs{10, 11} do put("inserter", 19, y, W, 1, 1, {fixed = true}); put("passive-provider-chest", 20, y, nil, 1, 1) end
+    put("medium-electric-pole", 19, 12)
+  end
   local function chest(x, y, items)
     local e = put("requester-chest", x, y, nil, 1, 1, {role = "hamper"})
     for n, q in pairs(items) do o.fill[#o.fill + 1] = {ent = e, x = e.x, y = e.y, item = n, keep = q} end
@@ -383,7 +391,7 @@ function M.open(st, promote)
     end)
     if not F and not deep then break end
     if not F then deep, shut = false, {} else
-    local o = M.plan(F, deep)
+    local o = M.plan(F, deep, st.cfg.gas_vent ~= false)
     -- what the plan leaves free is open to the two pipes that come in
     local x0, y0, w0, h0 = F:rect(M.X, M.Y, M.W, deep and M.DEEP or M.H)
     for x = x0, x0 + w0 - 1 do for y = y0, y0 + h0 - 1 do E.set(st, "occ", k2(x, y), nil) end end
