@@ -531,3 +531,13 @@ in configuration, pickups and Fulgora planning. On rich-4 the baseline discovere
 4,104,600 without discovery. Progress stalled at 99.684% while 212 electromagnetic packs waited on Fulgora at 3,999,600.
 Separately, rich305 made 3,229 electromagnetic packs with the ten-drill rule versus 1,670 by 4.6M. The earlier tick-zero rich-4
 game reached 3,747 units by 4.7M. Its repeat with the fix (`zero27-lab2-rich-4`) is running. Freeze the new mod for future games.
+
+## 2026-12-28 04:15 IST — Forge speed work: what each gate on the way to Aquilo cost
+Branch `feat/forge-speed-wins-1227`. No game has reached the Edge. With `19dc391c`, rich-4 found Aquilo at 3,729k and 3,687k ticks
+(two configurations run by the recovery thread) against 3,898k in w12 and 3,736k in Wave 1, although Vulcanus, Fulgora and Gleba were
+reached later than in Wave 1. Fulgora set the pace: its wide scrap line now also stands without an ancient attractor, with a speed module
+in each plant that held it up (bench 383 packs in 100k ticks, 235 before the modules). The opening is still slower than Wave 1.
+Fixed and seen in a game: iron ore for the silo's concrete (plain-3820122461 ordered its first platform at 923k, not 1,441k), spare gas
+that stopped the workshop's refinery, the limit on far building sites that slowed rich-4. Fixed, not yet seen in a full game: silo in the
+first landing kit, water of the workshop on plain-3923243918, supplies for the ship to Aquilo, biolab capture. All 205 fast tests pass.
+Games run on Miniship only. Nothing is pushed. Freeze a new mod copy for the next games.
