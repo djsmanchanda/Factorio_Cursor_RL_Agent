@@ -79,7 +79,9 @@ local function reserve_ice(a, r, net)
   local available = net.get_item_count("ice")
   local hold = fuel < 16 or available < 25 or (a.conserve == true and (fuel < 32 or available < 100))
   if hold == (a.conserve == true) then return end
-  for _, job in ipairs{{r.scienceIce, 12}, {r.floorIce, 50}} do
+  local jobs = {{r.scienceIce, 12}, {r.floorIce, 50}}
+  if live(r.scienceIce2) then jobs[#jobs + 1] = {r.scienceIce2, 12} end
+  for _, job in ipairs(jobs) do
     local sec = job[1].get_requester_point().sections[1]
     if hold then
       if sec and sec.filters_count > 0 then sec.clear_slot(1) end
@@ -98,9 +100,12 @@ function M.tend(col)
   local base = live(r["cryogenic-science-pack"]) and live(shop) and shop.products_finished >= 3 and net
   local research = E.force().recipes
   -- The original three machines always get first call on the landing kit.
+  -- Once base science stands, also craft any deferred science2/lithium2 expansion cryos alongside the armory's gun plant.
   local extra = base and research[M.CHIP].enabled
+  local scale_n = base and (col.scale_cryo or 0) or 0
+  local cryo_goal = 3 + (extra and 1 or 0) + scale_n
   local imports = {}
-  if live(shop) then feed(col, CRYO, "workshop", (extra and 4 or 3) - shop.products_finished, extra and imports, 1) end
+  if live(shop) then feed(col, CRYO, "workshop", cryo_goal - shop.products_finished, (extra or scale_n > 0) and imports, 1) end
   if not base then
     a.ready, a.home, a.imports, a.launch = false, nil, nil, nil
     return
@@ -141,10 +146,10 @@ function M.tend(col)
     local gap = q - net.get_item_count(n)
     imports[n] = gap > 0 and gap or nil
   end
-  if extra then
+  if extra or scale_n > 0 then
     for n, q in pairs(imports) do
       if n == "refined-concrete" or n == "processing-unit" then
-        if live(chip) then a.home[n] = min(40, q) end
+        if live(chip) or scale_n > 0 then a.home[n] = min(40, q) end
       elseif nauvis_has(n) then
         local cap_n = n == M.EMP and 1 or 200
         a.home[n] = min(cap_n, q)
@@ -153,7 +158,7 @@ function M.tend(col)
   end
   local rockets, parts = launch(col, net)
   local available = net.get_item_count(M.GUN)
-  if available >= M.COUNT and not rockets then
+  if (available >= M.COUNT or made >= target) and not rockets then
     for n, q in pairs(parts) do a.home[n] = max(a.home[n] or 0, min(100, q)) end
   end
   local step

@@ -84,9 +84,10 @@ local function after(ticks) return {type = "time", ticks = ticks, compare_type =
 -- (at home it stays a minute at least: with nothing to load it left in the moment it came, and carried the same packs to and fro for two million ticks)
 function L.schedule(world, X)
   local all = {type = "all_requests_satisfied", compare_type = "and"}
+  local gleba = world == "gleba"
   return {
-    {station = home(), wait_conditions = {{type = "time", ticks = 3600, compare_type = "and"}, all, has(Ship.AMMO, X.OUT), has("carbon", 40), has("iron-ore", 40), has("ice", 20), after(60000), has(Ship.AMMO, X.FULL), has("carbon", 40), has("iron-ore", 40), has("ice", 20)}},
-    {station = world, wait_conditions = {{type = "time", ticks = 7200, compare_type = "and"}, all, has(Ship.AMMO, X.BACK), after(60000), has(Ship.AMMO, 350), after(120000)}},
+    {station = home(), wait_conditions = {{type = "time", ticks = 3600, compare_type = "and"}, all, has(Ship.AMMO, X.OUT), has("carbon", 40), has("iron-ore", 40), has("ice", 20), after(gleba and 18000 or 60000), has(Ship.AMMO, X.FULL), has("carbon", 40), has("iron-ore", 40), has("ice", 20)}},
+    {station = world, wait_conditions = {{type = "time", ticks = gleba and 3600 or 7200, compare_type = "and"}, all, has(Ship.AMMO, X.BACK), after(gleba and 24000 or 60000), has(Ship.AMMO, 350), after(gleba and 48000 or 120000)}},
   }
 end
 -- What the colony lacks, the lightest orders first, as far as the hold goes; what the hauler is bringing is not ordered twice.

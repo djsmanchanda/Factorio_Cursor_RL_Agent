@@ -33,8 +33,11 @@ F.BANK = 110   -- accumulators that come with the kit; the colony makes the rest
 local STRIP = {["transport-belt"] = 100, ["underground-belt"] = 12, ["fast-underground-belt"] = 4,
   ["medium-electric-pole"] = 10, ["big-electric-pole"] = 2, ["electric-mining-drill"] = 12,
   ["stone-brick"] = 8, ["copper-cable"] = 24}
+local STRIP_RED = {["fast-transport-belt"] = 100, ["fast-underground-belt"] = 16,
+  ["medium-electric-pole"] = 10, ["big-electric-pole"] = 2, ["electric-mining-drill"] = 16,
+  ["stone-brick"] = 8, ["copper-cable"] = 24}
 function F.reserve(col)
-  return col.silo and col.silo.valid and not col.no_strip and STRIP or {}
+  return col.silo and col.silo.valid and not col.no_strip and (col.red_belt and STRIP_RED or STRIP) or {}
 end
 local function key(x, y) return x * 4096 + y end
 local function dist(a, b) return (a.x - b.x)^2 + (a.y - b.y)^2 end
@@ -42,7 +45,8 @@ local function heading(d) return d / 4 + 1 end
 
 -- A single belt passes all the consumers. Nothing is sorted into a branch that has to keep moving.
 -- The second row eats the gears, cables and surplus circuits and side-loads the other lane.
-function F.line(G, n, sinks, exports, offset, tail)
+function F.line(G, n, sinks, exports, offset, tail, belt_name)
+  local bname = belt_name or BELT
   tail = tail or F.TAIL
   if not offset then sinks = sinks + tail - 1 end
   local all, groups, fluids = {}, {}, {}
@@ -53,7 +57,7 @@ function F.line(G, n, sinks, exports, offset, tail)
     all[#all + 1] = e
     return e
   end
-  local function belt(x, y, d) put("belt", BELT, x, y, d) end
+  local function belt(x, y, d) put("belt", bname, x, y, d) end
   local function arm(x, y, d, filter, kind)
     return put(kind or "arms", ARM, x, y, d, 1, 1, {filter = filter})
   end
@@ -77,7 +81,15 @@ function F.line(G, n, sinks, exports, offset, tail)
       arm(x - 1, 2, EAST); belt(x - 2, 2, S); belt(x - 2, 3, S); belt(x - 2, 4, S)
       arm(x - 1, 4, W)
     end
-    for x = 0, last do belt(x, 0, EAST) end
+    -- On a 12-recycler red line, divert the first 6 recyclers' outputs onto the opposite lane so the mixed belt carries up to 30/s instead of saturating one 15/s lane.
+    local balance = not offset and n >= 12 and bname == "fast-transport-belt"
+    for x = 0, last do
+      if balance and x == 12 then
+        belt(12, 0, S); belt(12, 1, EAST); belt(13, 1, EAST); belt(14, 1, N)
+      else
+        belt(x, 0, EAST)
+      end
+    end
     return all, groups, fluids, last + 2
   end
   for i = 0, n - 1 do
@@ -155,11 +167,11 @@ function F.line(G, n, sinks, exports, offset, tail)
   arm(conductor - 1, -5, W)
   if exports then release.role = "plate_feed" end
   arm(capacitor, -1, S, "electronic-circuit"); arm(capacitor + 2, -1, S, "battery")
-  machine("assembling-machine-2", "accumulator", cells, -4, N)
+  machine(EMP, "accumulator", cells, -5, N)
   arm(cells, -1, S, "iron-plate"); arm(cells + 2, -1, S, "battery")
   arm(cells - 1, -3, EAST, "accumulator")
-  arm(cells + 3, -3, W, {}).role = "bank_export"
-  put("stores", BOX, cells + 4, -3, nil, 1, 1, {role = "bank_store", bar = 2})
+  arm(cells + 4, -3, W, {}).role = "bank_export"
+  put("stores", BOX, cells + 5, -3, nil, 1, 1, {role = "bank_store", bar = 2})
 
   local crack, fuel, salt = ice + 1, ice + 7, ice + 13
   machine("chemical-plant", "heavy-oil-cracking", crack, 2, EAST)
@@ -174,7 +186,7 @@ function F.line(G, n, sinks, exports, offset, tail)
   port("heavy", salt - 1, 4, W, true); port("solution", salt + 4, 3, EAST, true)
   port("electrolyte", salt + 2, 6, S)
 
-  return finish(cells + 2 + 4 * (tail - 1))
+  return finish(cells + 3 + 4 * (tail - 1))
 end
 
 -- Reserve every mouth before routing. Each new branch starts at the machine (an underground
@@ -283,8 +295,25 @@ local function wire(col, e)
   return true
 end
 local function bank(col, count)
+  -- For large banks (>264), pre-reserve lightning rods on a 16-tile lattice so dense accumulators cannot block rod placement later.
+  if count > 264 then
+    col.rods = col.rods or {}
+    for dx = -40, 40, 16 do for dy = -40, 40, 16 do
+      local p = E.spot(col, col.base.x + dx, col.base.y + dy, ROD, 4)
+      if p then
+        E.claim(col, {p})
+        if wire(col, p) then
+          col.rods[#col.rods + 1] = p
+          local u = E.add(col, {kind = "rod", ents = {p}})
+          local id = table.remove(col.queue)
+          table.insert(col.queue, 1 + #col.rods, id)
+        end
+      end
+    end end
+  end
   local list = {}
-  for r = 0, 46, 2 do for dx = -r, r, 2 do for dy = -r, r, 2 do
+  local max_r = count > 264 and 54 or 46
+  for r = 0, max_r, 2 do for dx = -r, r, 2 do for dy = -r, r, 2 do
     if max(abs(dx), abs(dy)) == r then
       local e = E.spot(col, col.base.x + dx, col.base.y + dy, "accumulator", 0)
       if e then
@@ -339,7 +368,8 @@ local function protect(col, first)
 end
 -- A long, narrow scrap seam can feed a drill standing beside it. Rank short double rows by
 -- *distinct* reserves in their overlapping mining areas, then try the belt before committing.
-local function mine(col, gx, gy, gd, target, refill, tag)
+local function mine(col, gx, gy, gd, target, refill, tag, belt_name)
+  local bname = belt_name or BELT
   -- A starting mine has to pay for a colony. Once the base is there, a smaller leftover seam can feed it.
   local seam, per_drill, fewest = refill and 10000 or 80000, refill and 1000 or 3000, refill and 2 or 5
   local candidates = {}
@@ -378,11 +408,17 @@ local function mine(col, gx, gy, gd, target, refill, tag)
     local G, row = c.G, {}
     for _, d in ipairs(c.keep) do row[#row + 1] = G:ent("electric-mining-drill", d[1], d[2], d[1] < 0 and EAST or W, 3, 3) end
     for m = 0, c.length - 2 do row[#row + 1] = G:ent("medium-electric-pole", 1, 4 * m + 3) end
-    for y = 0, 4 * c.length - 2 do row[#row + 1] = G:ent(BELT, 0, y, S) end
+    for y = 0, 4 * c.length - 2 do row[#row + 1] = G:ent(bname, 0, y, S) end
     col.journal = {}
     E.claim(col, row)
     local belt = R.belt(col, c.x, c.y, heading(G:dir(S)), gx, gy, gd)
     if belt then
+      if bname == "fast-transport-belt" then
+        for _, e in ipairs(belt) do
+          if e.n == BELT then e.n = "fast-transport-belt"
+          elseif e.n == "underground-belt" then e.n = "fast-underground-belt" end
+        end
+      end
       col.journal = nil
       E.emit(col, "scrap-belt", belt, {nowire = true, tag = tag})
       E.emit(col, "scrap-mine", row, {tag = tag})
@@ -423,11 +459,12 @@ local function auxiliary(col, gx, gy, groups, fluids, n)
   return true
 end
 
-local function draw(col, site, n, sinks, scale, tail)
+local function draw(col, site, n, sinks, scale, tail, belt_name)
   local G, s = site.G, E.surface()
-  local all, groups, fluids, width = F.line(G, n, sinks, Exports.on(col.cfg), nil, tail)
+  local red = belt_name == "fast-transport-belt"
+  local all, groups, fluids, width = F.line(G, n, sinks, Exports.on(col.cfg), nil, tail, belt_name)
   local cx, cy = G:at(width / 2, 0)
-  col.hub, col.vault, col.sinks, col.tail = {x = cx, y = cy}, site.vault, sinks + tail - 1, tail
+  col.hub, col.vault, col.sinks, col.tail, col.red_belt = {x = cx, y = cy}, site.vault, sinks + tail - 1, tail, red or nil
   -- Ancient attractors aren't simple rocks and protect the initial drop before the first craft.
   local ancient = s.find_entities_filtered{name = "fulgoran-ruin-attractor", position = col.hub, radius = 110}
 
@@ -460,8 +497,9 @@ local function draw(col, site, n, sinks, scale, tail)
 
   C.robots(col, 30, 15)
   col.occ[key(gx, gy)] = nil
-  col.drills = mine(col, gx, gy, heading(G:dir(EAST)), n * 2)
+  col.drills = mine(col, gx, gy, heading(G:dir(EAST)), n * 2, false, nil, belt_name)
   if not col.drills then return false, "no local strip" end
+  if red and col.drills < 12 then return false, "few red drills" end
   if scale then
     local ok, why = auxiliary(col, gx, gy, groups, fluids, floor(n / 2))
     if not ok then return false, why end
@@ -500,8 +538,9 @@ local function draw(col, site, n, sinks, scale, tail)
     if e.n:find("%-chest$") and e.n ~= "steel-chest" then E.cover(col, e.x, e.y, 23) end
     if (e.process or e.n == ARM or e.n == "recycler") and not wire(col, e) then return false, "power" end
   end end
-  -- Allow another 4 MW for the second mine, seven recyclers, arms and solution plant.
-  if not bank(col, ceil((scale and 12 or 8) * 110 / 5)) then return false, "bank" end
+  -- Allow 16 MW for a 12-recycler red line, 12 MW for auxiliary scale, or 8 MW for the standard 6-recycler line.
+  local bank_mw = red and 16 or scale and 12 or 8
+  if not bank(col, ceil(bank_mw * 110 / 5)) then return false, "bank" end
   -- A rod cannot wait on robots to clear its own site.
   for _, e in pairs(clear) do E.claim_rect(col, floor(e.position.x) - 2, floor(e.position.y) - 2, 5, 5) end
   if not protect(col) or col.fail then return false, "grid" end
@@ -518,6 +557,22 @@ end
 function F.design(col)
   local vaults = E.surface().find_entities_filtered{name = VAULT, area = {{-T.R, -T.R}, {T.R, T.R}}}
   if #vaults == 0 then return false, "no vault" end
+  -- Try a 12-recycler red-belt line (30 scrap/s -> ~20 EM SPM) first when logistics-2 is unlocked and enabled; fall back cleanly to 6-recycler yellow.
+  local force = E.force and E.force()
+  local can_red = col.cfg.fulgora_red ~= false and force and force.recipes and not K.locked("fast-transport-belt")
+  if can_red then
+    local n12 = ceil(30 * prototypes.recipe["scrap-recycling"].energy / prototypes.entity.recycler.get_crafting_speed())
+    local sinks12, tail12 = 3, F.LONG
+    local _, _, _, width12 = F.line(frame(nil, 0, 0), n12, sinks12, false, nil, tail12, "fast-transport-belt")
+    local opts12 = sites(width12, vaults)
+    for try = 1, min(#opts12, 16) do
+      local candidate = {}
+      for k, v in pairs(col) do candidate[k] = type(v) == "table" and k ~= "cfg" and {} or v end
+      local ok, why = draw(candidate, opts12[try], n12, sinks12, false, tail12, "fast-transport-belt")
+      E.log{event = "fulgora", try = try, tail = tail12, red = true, why = why, drills = candidate.drills, at = candidate.hub, rods = candidate.rods and #candidate.rods}
+      if ok then for k, v in pairs(candidate) do col[k] = v end; return true end
+    end
+  end
   -- A yellow input belt at 15 scrap/s. A recycler does 0.5 / 0.2 rolls/s.
   local n = ceil(15 * prototypes.recipe["scrap-recycling"].energy / prototypes.entity.recycler.get_crafting_speed())
   local sinks = ceil(n / 2)
@@ -561,14 +616,15 @@ local function refill(col, strip)
   T.survey(E.surface())
   local first = #col.units + 1
   -- Head-on into the dry row first: a side load fills one lane, 7.5 of the belt's 15 a second.
+  local bname = col.red_belt and "fast-transport-belt" or BELT
   for _, way in ipairs{{"scrap-mine", {0}}, {"scrap-belt", {4, 12}}} do
   for _, u in ipairs(col.units) do if u.kind == way[1] and u.tag == tag then
-    for _, e in ipairs(u.ents) do if e.n == BELT and e.e and e.e.valid then
+    for _, e in ipairs(u.ents) do if (e.n == BELT or e.n == "fast-transport-belt") and e.e and e.e.valid then
       for _, turn in ipairs(way[2]) do
         local d = heading((e.d + turn) % 16)
         local x, y = floor(e.x) - R.DX[d], floor(e.y) - R.DY[d]
         if not col.occ[key(x,y)] and E.buildable(x,y,1,1) then
-          local count = mine(col, x, y, d, strip.drills, true, tag)
+          local count = mine(col, x, y, d, strip.drills, true, tag, bname)
           if count then
             local shield = protect(col, first)
             -- A side join caps a yellow belt to one lane (7.5/s); upgrade the receiving scrap belt to red (15/s per lane) when unlocked.
@@ -702,6 +758,9 @@ local function breed(col)
       local inv = box.get_inventory(defines.inventory.chest)
       if inv then for _, stack in ipairs(dump) do inv.insert(stack) end end
     end
+    for _, e in ipairs(col.process or {}) do
+      if e.process == "superconductor" and m.supports_direction and e.d ~= nil then m.direction = e.d; break end
+    end
     arm.set_filter(1, nil); col.bred, ask = true, {}
   end
   E.ask(box, ask)
@@ -736,9 +795,14 @@ function F.tend(col)
   end
   for _, e in ipairs(col.process) do
     local x = e.e
-    if x and x.valid and E.force().recipes[e.process].enabled and not x.get_recipe() and not (col.breeder and not col.bred and e.process == "superconductor") then
-      x.set_recipe(e.process)
-      if x.supports_direction then x.direction = e.d end
+    if x and x.valid and E.force().recipes[e.process].enabled then
+      if not x.get_recipe() and not (col.breeder and not col.bred and e.process == "superconductor") then
+        x.set_recipe(e.process)
+      end
+      local cur = x.get_recipe()
+      if x.supports_direction and cur and cur.name == e.process and e.d ~= nil and x.direction ~= e.d then
+        x.direction = e.d
+      end
     end
   end
   -- Stop reserving plates when the last plant is paid for. Surplus stays on the science belt.

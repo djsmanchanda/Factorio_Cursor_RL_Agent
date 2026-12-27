@@ -32,7 +32,7 @@ local function part(g, list)
     return e
   end
 end
-function A.cell(g, list, ports, armory)
+function A.cell(g, list, ports, armory, scale2)
   local put = part(g, list)
   local function mouth(name, x, y, d)
     local a, b = g:tile(x, y)
@@ -61,7 +61,23 @@ function A.cell(g, list, ports, armory)
   local fluoro, furnace, science = 6, 14, 20
   local cool = furnace
   machine("chemical-plant", 0, 2, N, "lithium")
-  mouth("brine", 0, 1, N)
+  if scale2 then
+    -- Brine tee feeding both the starter chemical lithium plant and the deferred cryogenic lithium plant at (-8,0).
+    mouth("brine", -2, -2, N)
+    pipe(0, 1); pipe(0, 0); pipe(0, -1)
+    for x = -4, -1 do pipe(x, -1) end
+    local l2 = put(CRYO, -8, 0, S, {process = "lithium", role = "lithium2", scale2 = true})
+    put(REQ, -10, 3, nil, {ask = {["holmium-plate"] = 10}}); arm(-9, 3, W, "holmium-plate")
+    arm(-5, 5, N, "lithium")
+    put("transport-belt", -5, 6, EAST)
+    put("underground-belt", -4, 6, EAST, {io = "input"})
+    put("underground-belt", 0, 6, EAST, {io = "output"})
+    put("electric-furnace", -5, 8, N, {role = "lithiumFurnace2"})
+    arm(-5, 7, N, "lithium"); arm(-2, 9, W, PLATE)
+    put(BOX, -1, 9, nil, {bar = 3})
+  else
+    mouth("brine", 0, 1, N)
+  end
   put(REQ, -2, 3, nil, {ask = {["holmium-plate"] = 10}}); arm(-1, 3, W, "holmium-plate")
   arm(1, 5, N, "lithium")
   for x = 1, furnace do
@@ -106,11 +122,22 @@ function A.cell(g, list, ports, armory)
     span(cool, 15, EAST, b + 3 - cool)
   end
   span(b + 3, 15, N, 18); span(b + 3, -3, W, 3); span(b, -3, S, 2)
+  if scale2 then
+    -- Second cryogenic science plant at (30,0), branching off the cold line at (27,-3) and hot return at (24,8).
+    span(27, -3, EAST, 7); span(34, -3, S, 2)
+    put(CRYO, 30, 0, S, {process = PACK, role = "science2", scale2 = true})
+    arm(30, -1, N, "ice"); put(REQ, 30, -2, nil, {ask = {ice = 12}, role = "scienceIce2"})
+    arm(29, 3, W, PLATE); put(REQ, 28, 3, nil, {ask = {[PLATE] = 8}, role = "sciencePlate2"})
+    arm(32, 5, N, PACK); put(BOX, 32, 6, nil, {role = "packs2"})
+    for y = 5, 8 do pipe(34, y) end
+    put("pipe-to-ground", 33, 8, EAST); put("pipe-to-ground", 25, 8, W)
+  end
   machine("chemical-plant", 4, -7, N, "ammoniacal-solution-separation")
   mouth("sea", 4, -8, N)
   arm(7, -6, W, "ice"); put(BOX, 8, -6, nil, {bar = 8})
   put("storage-tank", -1, -9, N, {role = "gasTank"})
   pipe(1, -6); span(1, -6, S, 3)
+  if scale2 then span(1, -3, W, 9); span(-8, -3, S, 2) end
   pipe(2, -3); pipe(3, -3); pipe(4, -3); pipe(4, -4)
   span(2, -3, S, 4); span(4, -3, EAST, 2); span(6, -3, S, 2)
   machine("assembling-machine-2", 14, -4, W, ICE)
@@ -388,13 +415,19 @@ local function draw(col, center, wet)
   if not g then return false, "no power site" end
   station(g, power)
   E.claim(col, power)
-  local row = block(col, 30, 25, -2, -9, center, center.margin)
+  local scale2 = col.cfg.aquilo_scale2 ~= false
+  local row = scale2 and block(col, 46, 25, -10, -9, center, center.margin) or nil
+  if not row then
+    scale2 = false
+    row = block(col, 30, 25, -2, -9, center, center.margin)
+  end
   if not row then return false, "no works site" end
+  col.scale2 = scale2 or nil
   if col.cfg.aquilo_armory then
     col.armory = {waiting = {}}
     silo[3].role = "launchFeed"
   end
-  A.cell(row, works, ports, col.armory)
+  A.cell(row, works, ports, col.armory, scale2)
   -- Fuel is primed by hand. Later deliveries reach the cores by ordinary arms.
   local add = part(g, works)
   add(ARM, -3, -1, N, {filter = ROD}); add(REQ, -3, -2, nil, {ask = {[ROD] = 5}})
@@ -527,14 +560,17 @@ local function draw(col, center, wet)
   table.sort(poles, near); table.sort(pipes, near)
   batch("grid", poles, 2)
   batch("heat", pipes, 12)
-  local machines, plants = {}, {}
+  local machines, plants, scale_plants = {}, {}, {}
   col.process = {}
+  col.furnace_ents = {}
   for _, e in ipairs(works) do
     if e.role == "gasTank" then col.gas_tank_ent = {n = e.n, x = e.x, y = e.y, d = e.d} end
-    if e.role == "lithiumFurnace" then col.furnace_ent = e end
+    if e.role == "lithiumFurnace" then col.furnace_ent = e; col.furnace_ents[#col.furnace_ents + 1] = e end
+    if e.role == "lithiumFurnace2" then col.furnace_ents[#col.furnace_ents + 1] = e end
     if e.process then col.process[#col.process + 1] = e end
     if e.process == Armory.CHIP or e.process == Armory.GUN then
       E.add(col, {kind = "armory", ents = {e}})
+    elseif e.scale2 then scale_plants[#scale_plants + 1] = e
     elseif e.n == CRYO then plants[#plants + 1] = e else machines[#machines + 1] = e end
   end
   table.sort(machines, near)
@@ -542,6 +578,12 @@ local function draw(col, center, wet)
   for k, al in ipairs(annexes) do E.add(col, {kind = "annex", ents = al}) end
   E.add(col, {kind = "kit", ents = {}, extra = {["refined-concrete"] = 120, superconductor = 60, ["processing-unit"] = 60}})
   batch("cryo", plants, 1)
+  col.scale_waiting = {}
+  for _, e in ipairs(scale_plants) do
+    local u = E.add(col, {kind = "cryo2", ents = {e}})
+    col.scale_waiting[#col.scale_waiting + 1] = table.remove(col.queue)
+  end
+  col.scale_cryo = #col.scale_waiting > 0 and #col.scale_waiting or nil
   E.add(col, {kind = "silo", ents = silo})
   for _, u in ipairs(col.units) do
     u.early = u.kind == "pad" or u.kind == "power" or u.kind == "start" or u.kind == "solar"
@@ -651,21 +693,25 @@ function A.tend(col)
     gas.order_deconstruction(f)
     E.log{event = "polar_vent", ammonia = gas.get_fluid_count("ammonia"), ice = col.stock_seen.ice or 0}
   end
-  -- Speed-module the cryogenic science chain once power annex 1 has steam (5.6 -> ~20 Cryo SPM).
+  -- Speed-module the cryogenic science chain once power annex 1 has steam (5.6 -> 20..40 Cryo SPM).
+  -- Re-check when science2/lithium2 come online so deferred expansion plants also receive speed modules.
   if not K.locked("speed-module") and col.silo and col.silo.valid then
     local mod = not K.locked("speed-module-2") and "speed-module-2" or "speed-module"
     local a1 = col.role.steam_a1_1
     local power_ok = (col.annex_count or 0) == 0 or (a1 and a1.valid and (a1.get_fluid_count("steam") > 0 or a1.energy > 0))
-    if power_ok and col.cryo_mod ~= mod then
+    if power_ok then
       local sci, lith, furn = col.role[PACK], col.role.lithium, col.role.lithiumFurnace
       if sci and sci.valid and lith and lith.valid and furn and furn.valid then
         local list = {}
         for _, e in ipairs(col.process or {}) do
-          if (e.process == PACK or e.process == "lithium") and e.e and e.e.valid then list[#list + 1] = e end
+          if (e.process == PACK or e.process == "lithium" or e.process == "fluoroketone-cooling") and e.e and e.e.valid then list[#list + 1] = e end
         end
-        if col.furnace_ent and col.furnace_ent.e and col.furnace_ent.e.valid then list[#list + 1] = col.furnace_ent end
-        if #list > 0 then
-          col.cryo_mod = mod
+        for _, fe in ipairs(col.furnace_ents or (col.furnace_ent and {col.furnace_ent} or {})) do
+          if fe.e and fe.e.valid then list[#list + 1] = fe end
+        end
+        local key_m = mod .. ":" .. #list
+        if #list > 0 and col.cryo_mod ~= key_m then
+          col.cryo_mod = key_m
           E.modules(col, "cryo-speed", list, mod)
         end
       end
@@ -679,6 +725,15 @@ function A.tend(col)
           break
         end
       end
+    end
+  end
+  -- Release deferred science2/lithium2 units once the base 3 cryos stand and a new cryogenic plant is in network stock.
+  if col.scale_waiting and #col.scale_waiting > 0 and col.silo and col.silo.valid then
+    local net = col.silo.surface.find_logistic_network_by_position(col.silo.position, "player")
+    local shop = col.role[CRYO]
+    if net and shop and shop.valid and shop.products_finished >= 3 and net.get_item_count(CRYO) > 0 then
+      local id = table.remove(col.scale_waiting, 1)
+      col.queue[#col.queue + 1] = id
     end
   end
   if col.armory then
