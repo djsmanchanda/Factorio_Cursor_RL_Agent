@@ -509,3 +509,7 @@ no pack by 5.4M. No game from tick zero. Lifecycle: mod update, standing colonie
 ## 2026-12-27 06:21 IST — Interplanetary supply trials integrated
 
 [Staged kits and rotating freight](forge/belt/INTERPLANETARY.md) retain the current Gleba harvest rule. Ranked farms remain opt-in because five earlier paired colonies all made their first packs later. Industrial exports, breeding, the second scrap line, biolabs and the Aquilo armory also require explicit settings. A supplied Aquilo trial loaded four railguns. No full victory was verified. Offline integration checks and the Fulgora supply plan passed. Freeze a new belt mod before colony surveys.
+
+## 2026-12-27 06:21 IST — Per-game CPU controls integrated
+
+[Forge Operations](forge/OPERATIONS.md#slow-selected-games-while-they-keep-running) can throttle selected games and let slots drain on exit. A prior Miniship trial finished 360,000 ticks with the same PID across two limits and restoration. The combined offline checks cover Starship's thermal cap, long-game reservations and restoring individual games. Start a newly frozen worker after games drain to enable these controls. No live settings changed.
