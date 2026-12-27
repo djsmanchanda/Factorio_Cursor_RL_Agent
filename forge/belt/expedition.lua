@@ -1440,6 +1440,12 @@ local function line(st)
       -- (a colony with a freighter of its own needs the hauler only to fetch the engineer)
       local function due(q) return q.step == "run" and game.tick >= (q.retry or 0) and not Liner.serves(st, q) and worth(st, q) end
       for i, q in ipairs(st.trips) do if i ~= s.last and due(q) then s.route = i end end
+      -- First of all the colony where the engineer has work left and lacks something for it: all that comes after waits for him. (Three plates short on Gleba, he watched the
+      -- hauler go to Vulcanus and back twice.)
+      if st.cfg.crew_first ~= false then for i, q in ipairs(st.trips) do
+        local h = q.step == "run" and q.col and q.col.hand
+        if h and not h.away and h.c.valid and not q.col.idle and next(q.col.want or {}) and due(q) then s.route = i end
+      end end
       if Exports.enabled(st) and not s.polar then
         for i, q in ipairs(st.trips) do
           if q.step == "run" and not Liner.serves(st, q) and Exports.pick(st, q, holds, game.tick) then
