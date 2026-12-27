@@ -362,6 +362,13 @@ together within a quarter of an hour. A second platform is only begun when none 
 ## Other planets
 
 `planets = {"vulcanus", "gleba"}`: once white science lands, the labs learn thrusters and the way to the next planet.
+The order of the list is the order of the landings and of the discoveries. For Aquilo use `{"vulcanus","fulgora","gleba","aquilo"}`:
+electromagnetic packs are made slowest, and with Fulgora second they begin about 370,000 ticks sooner.
+
+Switches of the journeys, all on by default: `silo_kit=false` sends Gleba's silo after the landing, `crew_first=false` lets the hauler
+alternate between colonies while the engineer waits, `export_first=true` keeps the engineer until a second rocket can be built,
+`utility_far=false` spends utility packs on anything before Aquilo is found, `pace=false` leaves the structure and utility rows to the
+general search for bottlenecks and `modules_wait=false` allows second-tier modules before the last inner landing.
 
 **The freighter** ([ship.lua](ship.lua)) is a second platform that makes its own fuel from asteroids. The first one is as small as it can be, because every tile costs twenty
 plates of steel and a fiftieth of a rocket: 314 tiles instead of 488.

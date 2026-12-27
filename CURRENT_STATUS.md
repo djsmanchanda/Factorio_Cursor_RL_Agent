@@ -513,3 +513,11 @@ no pack by 5.4M. No game from tick zero. Lifecycle: mod update, standing colonie
 ## 2026-12-27 06:21 IST — Per-game CPU controls integrated
 
 [Forge Operations](forge/OPERATIONS.md#slow-selected-games-while-they-keep-running) can throttle selected games and let slots drain on exit. A prior Miniship trial finished 360,000 ticks with the same PID across two limits and restoration. The combined offline checks cover Starship's thermal cap, long-game reservations and restoring individual games. Start a newly frozen worker after games drain to enable these controls. No live settings changed.
+
+## 2026-12-27 12:10 IST — Forge journeys and the way to Aquilo
+Branch `claude/forge-loop-merge-1227`. The engineer leaves with a colony's first rocket, Gleba's silo flies with the kit, the hauler
+serves him first, utility packs are kept for Aquilo and Fulgora can be settled second. Replays from before the first landing, one run an
+arm, old build in its order against this one with Fulgora second: Aquilo found at 4,006k against 4,352k on rich-4. By 4.6M of the 6,000
+research units on the way there: playground 4,853 against 4,214, rich305 3,053 against 306, rich-1 3,106 against 3,171. On rich305 the
+longer Fulgora line used up its scrap (1,670 packs against 2,957), so it is now drawn only beside ten drills. That rule and a game from tick
+zero are still being measured. Lifecycle: new games only. A colony that stands keeps its drawing.
