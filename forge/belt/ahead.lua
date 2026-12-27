@@ -80,7 +80,7 @@ end
 -- (lines that share a lane: when one of them cannot get rid of what it makes, nobody misses what the others give away)
 local function spare(d, line)
   for _, L in pairs(d.lines) do if L.lane == line.lane and L.trunk_drawn and stands(L) then return true end end
-  return false
+  return line.drawn and not line.trunk_drawn or false
 end
 local function away(st, e) local m = st.designs[1].mall; return max(math.abs(e.x - m.x - 21), math.abs(e.y - m.y - 13)) end
 -- Chests at the taps of plates, with the line each of them stands at.
@@ -89,7 +89,7 @@ local function boxes(st)
   local out = {n = st.built.tap}
   for _, item in ipairs(A.KEEP) do for k, d in ipairs(st.designs) do
     local line
-    for _, L in pairs(d.lines) do if L.item == item and L.tap and L.trunk_drawn then line = L end end
+    for _, L in pairs(d.lines) do if L.item == item and L.tap and (L.trunk_drawn or L.drawn) then line = L end end
     if line and d.taps[item] and d.taps[item].drawn then for _, u in ipairs(st.units) do
       if u.kind == "tap" and u.tag == item and u.done and not u.swap and ((u.stage or 0) > #st.cfg.order) == (k == 2) then
         for _, e in ipairs(u.ents) do if e.bar then out[#out + 1] = {e = e, item = item, d = d, line = line, bar = e.bar, far = away(st, e) > A.NEAR} end end

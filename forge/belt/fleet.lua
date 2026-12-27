@@ -266,6 +266,9 @@ function M.robots(st, net, promote)
       end
     end
   end
+  -- Reserve 200 electric engines for the first rocket silo once LDS is unlocked so robot expansion never delays silo placement.
+  local saving_silo = st.hand and not (st.silo and st.silo.valid) and not K.locked("low-density-structure")
+  if saving_silo and (st.stock_seen["electric-engine-unit"] or 0) < 225 then return end
   -- A new game takes the first early construction robots as fast as their parts come, in larger batches once basic coverage stands.
   if st.hand and not st.hand.away and f.want["construction-robot"] < (st.cfg.scratch.robots.early or 0) and have["construction-robot"] >= f.want["construction-robot"] - 2 and
     (st.tapped["flying-robot-frame"] or (st.stock_seen["electric-engine-unit"] or 0) >= 5 and (st.stock_seen.battery or 0) >= 10) then

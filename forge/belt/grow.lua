@@ -53,10 +53,20 @@ local function learn(st)
   end
   for i = (st.learnt or 0) + 1, #st.units do
     local u = st.units[i]
-    if u.done then take(u)
+    if u.done then if not (st.pack_learnt and st.pack_learnt[i]) then take(u) end
     elseif (u.stage or 0) >= E.LATER or SIDE[u.kind] then late[#late + 1] = i
-    else return end
+    else break end
     st.learnt = i
+  end
+  -- Also register completed early science/intermediate rows ahead of st.learnt so PACK_PACE can speed-module them while building.
+  local EARLY = {green = true, blue = true, red = true, engine = true, advanced = true}
+  st.pack_learnt = st.pack_learnt or {}
+  for i = (st.learnt or 0) + 1, #st.units do
+    local u = st.units[i]
+    if u.done and EARLY[u.kind] and not st.pack_learnt[i] then
+      st.pack_learnt[i] = true
+      take(u)
+    end
   end
 end
 
@@ -320,7 +330,32 @@ end
 -- without structures, with the labs at a tenth of what they can do. These two areas are looked at by themselves, a step at a time.
 -- So is rocket fuel, from the day the silo stands: its row makes two cans for every three of the other parts of a rocket. With none in the chests and four hundred units lying ready
 -- the hauler waited seventy thousand ticks for a hundred cans, and the engineer on Vulcanus two hundred thousand for his ride.
+local PACK_PACE = {"green/logistic-science-pack", "blue/chemical-science-pack", "red/automation-science-pack", "engine/engine-unit", "advanced/advanced-circuit"}
 local PACE = {"c-rocketfuel/rocket-fuel", "c-structure/low-density-structure", "c-utility/utility-science-pack"}
+local function shop_engine_mods(st)
+  if st.shop_engine_mod or not (st.hand and st.crew_up) or K.locked("speed-module") then return end
+  local s, list = E.surface(), {}
+  for _, u in ipairs(st.units) do
+    if u.done and u.kind == "shop" and not u.remove then
+      for _, e in pairs(u.ents) do
+        if e.recipe == "electric-engine-unit" then
+          local m = (e.e and e.e.valid) and e.e or s.find_entity(e.n, {e.x, e.y})
+          if m and m.valid and m.get_module_inventory then
+            local inv = m.get_module_inventory()
+            if inv and #inv > 0 and inv.get_item_count("speed-module") < #inv then
+              list[#list + 1] = {n = e.n, x = e.x, y = e.y, e = m}
+            end
+          end
+        end
+      end
+    end
+  end
+  if #list > 0 then
+    st.shop_engine_mod = true
+    E.modules(st, "up-speed", list, "speed-module")
+    E.log{event = "grow", area = "shop-engine", step = "speed-module", units = #list}
+  end
+end
 local function silo_mods(st)
   if not st.hand or not st.crew_up or not (st.silo and st.silo.valid) or K.locked("speed-module") then return end
   local tier = not K.locked("speed-module-2") and settled(st) and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= 40 and 2 or 1
@@ -342,8 +377,25 @@ local function silo_mods(st)
 end
 local function pace(st, open_line, power_up)
   if st.cfg.pace == false or not (st.hand and st.crew_up) or K.locked("speed-module") then return end
+  shop_engine_mods(st)
   silo_mods(st)
   if game.tick - (st.pace_t or -1e9) < 7200 or (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
+  -- Unfreeze early science pack rows (step 0 speed modules only) while the factory is still building.
+  for _, key in ipairs(PACK_PACE) do
+    local a = st.areas[key]
+    if a and a.step == 0 and #a.work > 0 and a.busy >= 0.9 and not a.full then
+      st.pace_t = game.tick
+      local n = #st.units
+      local what = improve(st, a, open_line)
+      if what then
+        E.log{event = "grow", area = a.key, busy = floor(a.busy * 100) / 100, step = what, pace = true, units = #st.units - n}
+        a.busy = 0.5 * a.busy
+        power_up(st)
+        return
+      end
+      a.full = true
+    end
+  end
   for _, key in ipairs(PACE) do
     local a = st.areas[key]
     local time = st.miles.utility or key == PACE[1] and st.silo and st.silo.valid

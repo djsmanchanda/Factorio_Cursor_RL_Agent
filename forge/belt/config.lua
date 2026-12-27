@@ -32,18 +32,16 @@ M.defaults = {
     ring = true,                           -- a belt loop past every machine of the mall brings what most parts are made of (ring.lua); false: all of it is carried
     haul = 250,                            -- the same for places far away: more than a part for every tile of the way, up to this many
     packs = 40,                            -- science packs in the works at once for the first labs
-    boilers = 2, labs = 8, camp = 60, robots = {first = 20, early = 150}, fly = {"construction-robotics", "logistic-robotics"},
+    boilers = 2, labs = 8, camp = 60, robots = {first = 20, early = 80}, fly = {"construction-robotics", "logistic-robotics"},
     lift = {"research-speed-3"},  -- fallback when blue science runs and nothing on the main path can start
     first = {"electric-mining-drill", "automation", "logistics"},  -- in this order, before the cheapest one
     -- what the labs study first, with all it takes: whatever can start comes in this order. Lab speed fills the wait for the first blue pack
     path = {"automation-2", "fast-inserter", "oil-processing", "electric-energy-distribution-1", "plastics", "sulfur-processing", "chemical-science-pack",
       -- (electric furnaces before robots: two hundred fires take more of the engineer's time than the first twenty robots give back)
-      "advanced-material-processing-2", "construction-robotics",
-      -- (walking is three quarters of the engineer's day, and the exoskeleton makes it a third faster: get it right after bots instead of waiting behind the silo)
-      "battery-equipment", "exoskeleton-equipment",
+      "advanced-material-processing-2", "construction-robotics", "speed-module",
       "research-speed-1", "research-speed-2", "rocket-silo",
-      -- (ten red packs, and the freighter does not leave without turrets. Behind the white and military packs they came up to a hundred and seventy thousand ticks after its hub)
-      "gun-turret", "inserter-capacity-bonus-2", "solar-energy", "speed-module", "worker-robots-speed-1", "worker-robots-speed-2",
+      -- (ten red packs, and the freighter does not leave without turrets. Exoskeleton rides right behind the silo in the post-silo research gap)
+      "gun-turret", "battery-equipment", "exoskeleton-equipment", "inserter-capacity-bonus-2", "solar-energy", "worker-robots-speed-1", "worker-robots-speed-2",
       -- (the freighter takes accumulators: red and green packs only, and they are there before its parts are ordered)
       "electric-energy-accumulators",
       -- (the slowest pack first: what waits for it gets all of it, and the time in between is for the white ones)
@@ -59,9 +57,9 @@ M.defaults = {
     -- a new game plays on by itself: second bus as soon as the first one stands, robots, rocket and white science
     -- (belts lie about by the thousand before science asks for its next supply line: five hundred of them are no reason to do without it. Of the five steel lines
     -- that purple science would like only two are drawn: it comes last, and the others would take the ground and the ore of the second bus)
-    set = {rate = 0.65, joint = true, longest_run = 600, steel_lines = 2, parts = {belt = 3, kit = 1}, parts_rate = {belt = 1.8}, feed = true, duty = 0.5, power_margin = 1.6, depots = false, campus = true, campus_from = "research", space = true, silo_rate = 0.5, silos = 2, fulgora_scale = true, export_kit = true,
+    set = {rate = 0.65, joint = true, longest_run = 600, steel_lines = 2, parts = {belt = 3, kit = 1}, parts_rate = {belt = 1.8}, feed = true, duty = 0.5, power_margin = 1.6, depots = false, campus = true, campus_from = "research", space = true, silo_rate = 0.5, silos = 1, fulgora_scale = true, export_kit = true,
       campus_rate = {["military-science-pack"] = 0.5, ["utility-science-pack"] = 0.45}, bots = {strain = 0.45, step = 25, most = 600},
-      climb = {per = 1 / 60, most = 3}, solar = {away = 200, share = 0.5, most = 60},
+      climb = {per = 1 / 60, most = 3}, solar = {away = 200, share = 0.5, most = 40},
       planets = {"vulcanus", "gleba"}, platforms = 4,
       goals = {"physical-projectile-damage-5", "electric-energy-distribution-2", "electric-energy-accumulators", "weapon-shooting-speed-2", "repair-pack", "planet-discovery-vulcanus", "logistic-system", "planet-discovery-gleba", "physical-projectile-damage-6", "tree-seeding", "asteroid-reprocessing",
         "carbon-fiber", "physical-projectile-damage-7", "mining-productivity-3"},
@@ -82,7 +80,7 @@ M.defaults = {
   -- up. Machines wait for deliveries most of the time, so power is planned for a smaller share of what they could draw.
   slow = {rate = 0.65, open_mall = 8, parts_rate = {belt = 1.5, inserter = 0.75}, boot = {1, 1, 1}, duty = 0.35, power_margin = 2.0},
   ahead = 1,                               -- steps of the order robots may build beyond the first piece that waits for the labs
-  lab_speed = 1.4,                         -- lab rows are drawn for at least this bonus: it comes with the first extras
+  lab_speed = 0.7,                         -- lab rows sized for early research speed (36 labs = 2x18) so rocket-silo study is not lab-limited
   rate = 0.7,                              -- packs of each colour per second the factory is drawn for
   shares = {1, 0.75, 0.55, 0.4, 0.25},     -- ground that does not carry the full factory gets this share of it, the largest that fits
   wide = 576,                              -- half size of the square searched for ore when the usual 384 tiles do not hold enough

@@ -679,7 +679,7 @@ function H.plan(st)
   h.ahead = ahead
   if not st.outpost then for _, p in pairs(st.pairs) do local j = p.lacks and silo_job(p); if j then for n in pairs(j.i) do if p.lacks[n] then h.hot[n] = 2 end end end end end
   -- (a rocket that stands half built holds up everybody who wants to leave)
-  for _, b in ipairs(st.benches or {}) do if b.silo then for _, f in ipairs(b.fill) do local x = f.lack and alive(f); if x and x.get_item_count(f.item) < 10 then h.hot[f.item] = 2 end end end end
+  for _, b in ipairs(st.benches or {}) do if b.silo then for _, f in ipairs(b.fill) do local x = f.lack and alive(f); if x and x.get_item_count(f.item) < f.keep / 4 then h.hot[f.item] = 2 end end end end
   for _, b in ipairs(st.benches or {}) do if not b.silo and H.wanted(st, b) then for _, f in ipairs(b.fill) do if f.lack then h.hot[f.item] = h.hot[f.item] or 1 end end end end
   -- (and a full load for the workshop is worth a walk to the far end of the bus: seven hundred bars of plastic lay ready there for eighty thousand ticks, and there was always something
   -- to do nearer by. Never for a handful, or the road would take the whole day.)
@@ -1623,10 +1623,21 @@ local function craft(st, h)
     end
     return false
   end
+  -- Until the first iron line runs, prevent later gear/sub-jobs from robbing plates needed by jobs[1] (e.g. burner drill).
+  local lead = not st.outpost and not (st.tapped and st.tapped["iron-plate"]) and jobs[1] and rec[jobs[1].item]
+  local function robs(r)
+    if not (r and lead and lead.i and r.i) then return false end
+    for n, a in pairs(lead.i) do
+      if r.i[n] and (cinv[n] or 0) - r.i[n] < a then return true end
+    end
+    return false
+  end
   for i = 1, #jobs do
     local j = jobs[i]
-    local made = start_craft(j.item, j.n, 6)
-    if made then j.n = j.n - made; return true end
+    if i == 1 or not robs(rec[j.item]) then
+      local made = start_craft(j.item, j.n, 6)
+      if made then j.n = j.n - made; return true end
+    end
   end
   -- Zero-idle pocket factory: once the mall ring is up and nothing in h.jobs is craftable, use spare raw/intermediate items in pockets
   -- to craft missing active-build, lookahead, or mall-waiting items in parallel with walking/building without starving bootstrap science.

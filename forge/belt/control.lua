@@ -826,6 +826,7 @@ local function open_campus(st)
   end
   if st.hand then
     step(); tap("steel-plate"); power_up(st)
+    step(); tap("rocket-fuel"); tap("low-density-structure"); power_up(st)
     -- (the workshop makes enough engines for a silo and fifty robots: the line for them, and the one for frames, can come after it)
     local shop = st.shop and st.shop.x
     step(); tap("processing-unit"); if not shop then tap("electric-engine-unit") end; power_up(st)
@@ -834,7 +835,7 @@ local function open_campus(st)
     -- weapon upgrades fall into that gap. Built after the silo they came a hundred to three hundred thousand ticks later, and the finished freighter waited for them)
     for _, x in ipairs(d.exports) do if x.item == "military-science-pack" then export(x) end end
     if d.silo then S.open(st, own, nil, step, shop); Workshop.hopper(st, d.silo); power_up(st) end
-    step(); for _, item in ipairs{"rocket-fuel", "low-density-structure", not shop and "flying-robot-frame" or nil} do tap(item) end; power_up(st)
+    step(); if not shop then tap("flying-robot-frame") end; power_up(st)
     step(); if d.silo then S.open(st, own, 0.6); power_up(st) end
     step(); for _, item in ipairs(items) do tap(item) end; if d.silo and shop then S.chests(st, own) end; power_up(st)
   else
@@ -865,7 +866,7 @@ local function on_boots(st)
     local w, h = E.size(e.n, e.d)
     for x = floor(e.x - w / 2 + 0.01), ceil(e.x + w / 2 - 0.01) - 1 do for y = floor(e.y - h / 2 + 0.01), ceil(e.y + h / 2 - 0.01) - 1 do spot[x * 4096 + y] = st.retire[b.item] end end
   end end end
-  for _, u in ipairs(st.units) do if u.kind ~= "boot" and u.kind ~= "cell" and not u.remove then for _, e in ipairs(u.ents) do
+  for _, u in ipairs(st.units) do if u.kind ~= "boot" and u.kind ~= "cell" and u.kind ~= "smithy" and not u.remove then for _, e in ipairs(u.ents) do
     local w, h = E.size(e.n, e.d)
     for x = floor(e.x - w / 2 + 0.01), ceil(e.x + w / 2 - 0.01) - 1 do for y = floor(e.y - h / 2 + 0.01), ceil(e.y + h / 2 - 0.01) - 1 do
       local id = spot[x * 4096 + y]
@@ -2057,7 +2058,7 @@ local function plan(st)
   local pressed = st.hand and st.wanting and game.tick - st.wanting < 1200
   -- (the same from the day the labs know the silo until the first platform is ordered: its thousand plates of steel and the twelve hundred for the first pack went into furnaces and
   -- solar fields as well. Held back until the platform works it gained nothing more)
-  local eager = pressed or st.hand and st.orbit and st.orbit.step == "cargo" and not st.orbits and not K.locked("rocket-silo")
+  local eager = pressed or st.hand and st.orbit and st.orbit.step == "cargo" and not st.orbits and not K.locked("rocket-fuel")
   local function yields(u)
     -- (never what makes electricity while blocks are held back for want of it: the rocket waited for a load, that for new lines, those for power, and four poles for the boilers
     -- waited for the rocket. A third of one game went by like that)

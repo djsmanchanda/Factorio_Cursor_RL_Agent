@@ -100,14 +100,14 @@ function M.plan(F, deep)
   end)
   -- Fuel for the first rockets, solid fuel straight from hand to hand. (The rows for it run fifteen to two hundred thousand ticks after the silo stands. The chests are
   -- barred at a hundred and sixty each, or all light oil would end up in them.)
-  if deep then more("rocket-fuel", 0.08, 320, function()
+  if deep then more("rocket-fuel", 0.08, 900, function()
     for x = 8, 17 do pipe("pipe", x, 20) end
     put("chemical-plant", 8, 21, N, 3, 3, {recipe = "solid-fuel-from-light-oil"}); put("inserter", 11, 22, W, 1, 1, {fixed = true})
     put("assembling-machine-2", 12, 21, N, 3, 3, {recipe = "rocket-fuel", fixed = true})
-    put("inserter", 15, 22, W, 1, 1, {fixed = true}); put("passive-provider-chest", 16, 22, nil, 1, 1, {bar = 9})
+    put("inserter", 15, 22, W, 1, 1, {fixed = true}); put("passive-provider-chest", 16, 22, nil, 1, 1, {bar = 25})
     put("chemical-plant", 12, 17, SO, 3, 3, {recipe = "solid-fuel-from-light-oil"}); put("inserter", 15, 18, W, 1, 1, {fixed = true})
     put("assembling-machine-2", 16, 17, SO, 3, 3, {recipe = "rocket-fuel", fixed = true})
-    put("inserter", 19, 18, W, 1, 1, {fixed = true}); put("passive-provider-chest", 20, 18, nil, 1, 1, {bar = 9})
+    put("inserter", 19, 18, W, 1, 1, {fixed = true}); put("passive-provider-chest", 20, 18, nil, 1, 1, {bar = 25})
     for _, q in ipairs{{4, 18}, {11, 21}, {15, 21}, {19, 20}} do put("medium-electric-pole", q[1], q[2]) end
   end) end
   o.crude, o.water = {3, 19}, {10, 16}
@@ -218,8 +218,10 @@ local function open(st, promote, mark, item, w, h, draw, rate, cap)
   promote(st, ids)
 end
 local function frames(st, promote)
-  open(st, promote, "frames", "low-density-structure", M.FW, M.FH, M.frames, 0.11, 300)
+  open(st, promote, "frames", "low-density-structure", M.FW, M.FH, M.frames, 0.11, 1500)
+  open(st, promote, "frames2", "low-density-structure", M.FW, M.FH, M.frames, 0.11, 1500)
   open(st, promote, "tiles", "space-platform-foundation", M.TW, M.TH, M.tiles, 0.15, 300)
+  open(st, promote, "tiles2", "space-platform-foundation", M.TW, M.TH, M.tiles, 0.15, 300)
 end
 -- A chest beside the silo, filled by hand and later by robots with what lies in other chests. (Every tap takes half of what comes by until its own chest is full: rockets took twenty-nine thousand
 -- ticks each instead of nine, with three hundred and fifty blue chips and a hundred structures in those chests.) The robots' own two chests stand left and right of it.
@@ -227,7 +229,7 @@ function M.hopper(st, silo)
   local c = silo.F:ent("requester-chest", 2, 7, nil, 1, 1, {role = "hamper"})
   E.emit(st, silo.key, {silo.F:ent("fast-inserter", 3, 7, W, 1, 1, {fixed = true}), c}, {nowire = true})
   local fill = {}
-  for i, n in ipairs{"low-density-structure", "processing-unit", "rocket-fuel"} do fill[i] = {ent = c, x = c.x, y = c.y, item = n, keep = 100} end
+  for i, n in ipairs{"low-density-structure", "processing-unit", "rocket-fuel"} do fill[i] = {ent = c, x = c.x, y = c.y, item = n, keep = 200} end
   st.benches = st.benches or {}
   -- (no `cap`: the mall makes nothing for it)
   st.benches[#st.benches + 1] = {give = {["rocket-part"] = 0}, silo = true, fill = fill}
