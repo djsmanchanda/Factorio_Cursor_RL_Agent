@@ -74,6 +74,25 @@ local function fetch(st, h, A, kit)
   end
   return true
 end
+-- Whoever is handed a launcher or its rocket gets it into the belt, not into the bag, and only the bag is looked through. (Eight rockets went that way one after the other, each of them "nowhere to
+-- be found", and the first nest was never shot at.) Everything the errand counts on goes back into the bag first.
+function C.unbelt(h)
+  local main = h.c.get_main_inventory()
+  if not main then return 0 end
+  local n = 0
+  for _, kind in ipairs{"character_guns", "character_ammo"} do
+    local inv = h.c.get_inventory(defines.inventory[kind])
+    for i = 1, inv and #inv or 0 do
+      local q = inv[i]
+      if q.valid_for_read and (q.name == GUN or q.name == ROCKET) then
+        local k = main.insert{name = q.name, count = q.count}
+        n = n + k
+        if k >= q.count then q.clear() elseif k > 0 then q.count = q.count - k end
+      end
+    end
+  end
+  return n
+end
 -- Walk there honestly. `squeeze` would put a lost engineer down at the goal: that counts as no way.
 local function reach(st, h, A, j, x, y, r)
   if dist(h.c.position, x, y) <= r then if h.goal then A.halt(h); h.goal = nil end; return true end
@@ -134,6 +153,7 @@ function STEP.find(st, h, A, j)
   return true
 end
 function STEP.kit(st, h, A, j)
+  C.unbelt(h)
   local ok, lack = fetch(st, h, A, {[GUN] = 1, [ROCKET] = 1, [FLUX] = 40})
   if ok then say(j, "walk"); return true end
   j.lack = lack
@@ -144,6 +164,7 @@ function STEP.walk(st, h, A, j)
   local there = reach(st, h, A, j, j.at[1], j.at[2], 2.5)
   if there == nil then return drop(st, h, A, j, "no way there") end
   if there then
+    C.unbelt(h)
     if dist(h.c.position, j.x, j.y) > 35.5 or not arm(h, A, j) then return drop(st, h, A, j, "cannot aim") end
     say(j, "shoot")
   end

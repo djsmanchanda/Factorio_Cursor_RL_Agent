@@ -100,6 +100,11 @@ local function run(opt)
   guns[1].set_stack{name = "submachine-gun", count = 1}; ammo[1].set_stack{name = "firearm-magazine", count = 10}
   local c = {valid = true, position = {x = 0, y = 0}, health = 250, selected_gun_index = 1, selected = nil, shooting_state = {state = 0}}
   c.get_inventory = function(k) return k == "guns" and guns or ammo end
+  c.get_main_inventory = function() return {insert = function(q) bag[q.name] = (bag[q.name] or 0) + q.count; return q.count end, get_item_count = function(n) return bag[n] or 0 end} end
+  if opt.belt then   -- the game puts both where they are worn
+    bag["rocket-launcher"], bag["capture-robot-rocket"] = nil, nil
+    guns[2].set_stack{name = "rocket-launcher", count = 1}; ammo[2].set_stack{name = "capture-robot-rocket", count = 3}
+  end
   c.insert = function(q) bag[q.name] = (bag[q.name] or 0) + q.count; return q.count end
   c.update_selected_entity = function() end
   local wild = {valid = true, name = "biter-spawner", position = {x = 650, y = 0}}
@@ -147,6 +152,8 @@ j, seen, bag, guns, ammo, c, h = run{lost = true}
 assert(not h.captured and j.fails >= 1 and (j.shots or 0) == 0 and bag["capture-robot-rocket"] == 1, "nobody is put down beside a nest he cannot walk to")
 j, seen, bag, guns, ammo, c, h = run{miss = true}
 assert(not h.captured and j.shots == 1 and j.fails == 1 and c.shooting_state.state == 0, "one paid shot, then a new search")
+j, seen, bag, guns, ammo, c, h = run{belt = true}
+assert(h.captured and j.shots == 1 and bag["capture-robot-rocket"] == 2, "a launcher on the belt is as good as one in the bag, and the other rockets are kept")
 j, seen, bag, guns, ammo, c, h = run{worm = true}
 assert(not h.captured and j.step == "find" and (j.shots or 0) == 0, "not within reach of a worm")
 

@@ -333,7 +333,12 @@ local function progress(st, b, needs, left, pressed)
     Capture.start(st)
     -- (what is there counts, on the shelf or in the bag, not what was once finished: the one rocket on the books was nowhere to be found, and for a million ticks nobody made another)
     local c = st.hand and st.hand.c
-    local bag = live(c) and c.get_main_inventory and c.get_main_inventory() and c.get_main_inventory().get_item_count(ROCKET) or 0
+    local bag = 0
+    if live(c) and c.get_inventory then
+      Capture.unbelt(st.hand)
+      local main = c.get_main_inventory()
+      bag = main and main.get_item_count(ROCKET) or 0
+    end
     if b.rockets + bag == 0 and (st.capture.step == "find" or st.capture.step == "kit") then
       if b.bioflux < 20 then return "import bioflux" end
       order(ROCKET, 1)
