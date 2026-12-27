@@ -746,6 +746,8 @@ end
 
 ---------------------------------------------------------------- the packs at home
 -- Whatever the hub brings goes down to the pad near the labs.
+-- (a whole rocket of each: with four hundred the rest stayed in the hold of the ship, and Gleba's packs rotted there on the way to the next planet)
+X.PAD_PACKS = 1000
 local function import(st)
   if not (st.pad and st.pad.valid) or st.pad_outer then return end
   -- and from there to the labs, on lanes that were kept free
@@ -759,7 +761,7 @@ local function import(st)
   end
   local point = st.pad.get_requester_point()
   local sec = point.sections[1] or point.add_section()
-  for i, n in ipairs(X.PACKS) do sec.set_slot(1 + i, {value = {type = "item", name = n, quality = "normal"}, min = 400, import_from = storage.world or "nauvis"}) end
+  for i, n in ipairs(X.PACKS) do sec.set_slot(1 + i, {value = {type = "item", name = n, quality = "normal"}, min = X.PAD_PACKS, import_from = storage.world or "nauvis"}) end
   st.pad_outer = true
 end
 local LATE_PACKS = {["electromagnetic-science-pack"] = 100, ["cryogenic-science-pack"] = 100}
@@ -862,6 +864,8 @@ local function orders(st, s, list, from, least, ahead)
   s.slots = rows(sec, list, from, least, ahead, st)
 end
 
+-- Is this cargo of a waiting rocket something the ship ordered and still lacks, and all of that?
+function X.ours(asked, held, count) local left = (asked or 0) - (held or 0); return left > 0 and count >= left end
 X.orders, X.holds, X.where, X.fly = orders, holds, where, fly   -- (for the liner and the last journey)
 
 ---------------------------------------------------------------- one planet after the other
@@ -1377,7 +1381,7 @@ local PACK_LOAD = 1000
 local function on_pad(st, pack) return st.pad and st.pad.valid and st.pad.get_inventory(defines.inventory.cargo_landing_pad_main).get_item_count(pack) or 0 end
 local function demand(st, pack)
   if not (st.pad and st.pad.valid) then return PACK_LOAD end
-  local cap_n = pack == "cryogenic-science-pack" and PACK_LOAD or 400
+  local cap_n = (pack == "cryogenic-science-pack" or pack == "agricultural-science-pack") and PACK_LOAD or 400
   -- (belts and labs have had all they take when the pad keeps its four hundred: sixteen hundred more of Vulcanus were fetched while two hundred lay on Fulgora that the last
   -- of a study waited for)
   if not st.cfg.export_kit then return on_pad(st, pack) < cap_n and PACK_LOAD or 0 end
@@ -1788,7 +1792,8 @@ local function line(st)
         elseif game.tick - s.left_t > 6000 and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready then
           -- Off it goes with all of what was ordered. (The silo tops a rocket up to its full weight: it held everything, and waited for ever for three hundred circuits nobody wanted.)
           local all = true
-          for _, i in pairs(st.silo.get_inventory(defines.inventory.rocket_silo_rocket).get_contents()) do all = all and i.count >= (s.all[i.name] or 0) - (held[i.name] or 0) end
+          -- (only what this ship ordered: a load for the white platform passed as "all of it", and the hauler took thirty such rockets, 546 panels, in five hundred thousand ticks)
+          for _, i in pairs(st.silo.get_inventory(defines.inventory.rocket_silo_rocket).get_contents()) do all = all and X.ours(s.all[i.name], held[i.name], i.count) end
           if all and st.silo.launch_rocket({type = defines.cargo_destination.station, station = h_ent}) then s.shot, s.left_t = game.tick, game.tick end
         end
         return

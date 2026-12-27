@@ -177,7 +177,14 @@ end
 -- what is left, or one rocket's worth of it, is enough. Rockets go up by weight, with a mix in them: the room that is left in the last one goes to more
 -- of the same for the next size (`memo.more`), which then needs fewer rockets of its own.
 local LIFT = 1e6
-function S.request(p, want, memo)
+-- Written only when it is another list, or when nothing has come of it for a while: a silo that is being loaded begins anew when its request is written again.
+-- `stock`: what lies at home. Only what is there tops a rocket up, or a full one waits for crushers nobody has made yet.
+function S.request(p, want, memo, stock)
+  local key = {}
+  for n, q in pairs(want) do key[#key + 1] = n .. q end
+  table.sort(key); key = table.concat(key, " ")
+  if key == memo.ask and game.tick - (memo.ask_t or 0) < 6000 then return end
+  memo.ask, memo.ask_t = key, game.tick
   local point = p.hub.get_requester_point()
   local sec = memo.section and point.get_section(memo.section)
   if not sec then sec = point.add_section(); memo.section = sec.index end
@@ -190,7 +197,7 @@ function S.request(p, want, memo)
   for _, n in ipairs(names) do
     i = i + 1
     local load = math.max(1, math.floor(LIFT / prototypes.item[n].weight))
-    local more = math.min(memo.more and memo.more[n] or 0, math.floor(room / prototypes.item[n].weight))
+    local more = math.min(memo.more and memo.more[n] or 0, math.floor(room / prototypes.item[n].weight), stock and math.max(0, (stock[n] or 0) - want[n]) or math.huge)
     room = room - more * prototypes.item[n].weight
     sec.set_slot(i, {value = {type = "item", name = n, quality = "normal"}, min = want[n] + more, minimum_delivery_count = math.min(want[n], load), import_from = p.space_location})
   end
@@ -451,6 +458,12 @@ function S.grow(st, want)
     if t.step ~= "run" and t.step ~= "dead" and not (t.step == "find" and not E.force().technologies["planet-discovery-" .. t.world].researched) then return end
     if t.step == "run" and not (t.col and t.col.silo and t.col.silo.valid) then return end
   end
+  -- White packs are not what the labs wait for while most of them stand without a pack from another planet, and every rocket for a larger platform is one the ships wait for.
+  -- (one grew for 670,000 ticks while the parts of Gleba's rocket lay beside the same silo)
+  if st.cfg.planets then
+    if small and labs and (labs.miss[S.PACK] or 0) <= 0.15 then return end
+    for n in pairs(st.outer_in or {}) do if ((st.bare or {})[n] or 0) >= 0.3 then return end end
+  end
   -- What it takes must come together within a quarter of an hour, or everything else would go without steel for longer.
   local seen = st.stock_seen or {}
   local steel = 20 * math.max(0, bill[TILE] - (seen[TILE] or 0))
@@ -569,7 +582,7 @@ function S.tick(st, promote)
     local open = S.tend(o.p, o.ents)
     -- what the platform still misses stays reserved on the ground; what is nowhere is made again
     local want = S.missing(o.p)
-    if game.tick % 600 < st.cfg.plan_every then S.request(o.p, want, o) end
+    if game.tick % 600 < st.cfg.plan_every then S.request(o.p, want, o, st.stock_seen) end
     st.reserved, st.orbit_lack, o.want = {}, nil, want
     local line = in_line(st, want)
     for n, all in pairs(want) do

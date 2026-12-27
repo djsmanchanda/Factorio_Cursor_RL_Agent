@@ -127,16 +127,18 @@ local function order(st, view, memo, list, from, least, X)
 end
 -- A full Nauvis pad can leave several different sciences aboard between stops.
 -- Keep a single shared allowance for them and never displace the next supply load.
+-- Each kind may fill a rocket. (With one allowance for all, 750 metallurgic packs that home had no use for left room for 250 of the kind the labs stood without.)
 local function science(st, view, t, X)
   if view.ship.multi and not (t.col.silo and t.col.silo.valid) then return 0 end
   local pack = C.PLANET[t.world].PACK
-  local room = PACKS
+  local room = 2 * PACKS
   for _, q in ipairs(st.trips) do
     if q.col then room = room - X.holds(view, C.PLANET[q.world].PACK) end
   end
+  room = min(room, PACKS - X.holds(view, pack))
   if (view.ship.multi or st.cfg and st.cfg.export_kit) and st.pad and st.pad.valid then
     local pad = st.pad.get_inventory(defines.inventory.cargo_landing_pad_main)
-    room = min(room, 400 - pad.get_item_count(pack) - X.holds(view, pack))
+    room = min(room, PACKS - pad.get_item_count(pack) - X.holds(view, pack))
   end
   return min(room, (t.col.stock_seen or {})[pack] or 0)
 end
@@ -155,22 +157,53 @@ end
 local function flux_pick(st, view, t, X)
   return Biolabs.liner_pick(st, t, function(n) return X.holds(view, n) end)
 end
+-- Can the colony send its packs up with what it has and what is aboard? (Twice in a row the ship reached Gleba without processing units: its silo had one part of fifty, and nine hundred
+-- packs rotted on the ground while it hung there and flew home empty.)
+local function lifts(view, t, X)
+  local silo = t.col.silo
+  if not (silo and silo.valid) then return true end
+  if silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready then return true end
+  local P = C.PLANET[t.world]
+  local lack = ceil((50 - (silo.rocket_parts or 0)) / (1 + (silo.productivity_bonus or 0)))
+  for n, q in pairs(P.stock and P.stock(t.col) or P.STOCK or {}) do
+    if q - min(q, (t.col.want or {})[n] or 0) + X.holds(view, n) < lack then return false end
+  end
+  return true
+end
+-- What makes a call worth the flight: packs home has room for, exports, or parts for the colony. Parts of its rocket count only if home has room for what that rocket would bring.
+-- (Vulcanus always lacks a little fuel. Every other flight went there, seventeen in a row on one map, and came back with the packs it had left with.)
+local function due(st, view, t, X)
+  if science(st, view, t, X) >= FEW or armory_pick(st, view, t, X) then return true end
+  local P = C.PLANET[t.world]
+  local parts = P.stock and P.stock(t.col) or P.STOCK or {}
+  for n in pairs(t.col.want or {}) do if not parts[n] then return true end end
+  if not next(t.col.want or {}) then return false end
+  local pad = st.pad and st.pad.valid and st.pad.get_inventory(defines.inventory.cargo_landing_pad_main).get_item_count(P.PACK) or 0
+  return PACKS - pad - X.holds(view, P.PACK) >= FEW
+end
+local URGED = 3
 local function next_stop(st, o, view, X)
-  -- (first where the pack lies that the labs are out of, as often as not)
-  if not o.urged then for i, t in ipairs(st.trips) do
-    if available(st, i) and (o.retry ~= i or game.tick >= o.retry_t) and X.starved(st, C.PLANET[t.world].PACK) and science(st, view, t, X) >= SMALL then
-      o.urged = true
-      E.log{event = "liner", step = "urged", to = t.world, packs = (t.col.stock_seen or {})[C.PLANET[t.world].PACK]}
-      return i
+  local function open(i) return available(st, i) and (o.retry ~= i or game.tick >= o.retry_t) end
+  -- First where the pack comes from that the labs stand without, three times out of four: a flight takes sixty thousand ticks and the labs are through with a load in thirty. Of two such
+  -- colonies the one it did not just come from. (Every second flight only: a pack was on average half rotten when it reached a lab.)
+  if (o.urged or 0) < URGED then
+    local pick
+    for i, t in ipairs(st.trips) do
+      local pack = C.PLANET[t.world] and C.PLANET[t.world].PACK
+      if pack and open(i) and X.starved(st, pack) and (science(st, view, t, X) >= SMALL or t.world == "gleba" and t.first and t.col.silo and t.col.silo.valid)
+        and (not pick or pick == o.last) then pick = i end
     end
-  end end
+    if pick then
+      o.urged = (o.urged or 0) + 1
+      local t = st.trips[pick]
+      E.log{event = "liner", step = "urged", to = t.world, packs = (t.col.stock_seen or {})[C.PLANET[t.world].PACK]}
+      return pick
+    end
+  end
   o.urged = nil
   for k = 1, #st.trips do
     local i = ((o.last or 0) + k - 1) % #st.trips + 1
-    local t = st.trips[i]
-    if available(st, i) and (o.retry ~= i or game.tick >= o.retry_t) then
-      if next(t.col.want) or science(st, view, t, X) >= FEW or armory_pick(st, view, t, X) then return i end
-    end
+    if open(i) and due(st, view, st.trips[i], X) then return i end
   end
   return 0
 end
@@ -276,6 +309,8 @@ local function serve(st, o, X)
   order(st, view, o.out, busy(st) and {} or list, home(), nil, X)
   -- (a hold that is all but full asks for no more: less than a rocket's smallest load never comes, and it waited its whole time for that)
   local held, there = X.holds(view, pack), pickup and 0 or science(st, view, t, X)
+  -- (Gleba makes five hundred packs in the time of a flight there and back: an emptied chest is no reason to stay at home while the labs stand)
+  if here == home() and not pickup and t.world == "gleba" and t.first and X.starved(st, pack) then there = max(there, FEW) end
   local few = X.starved(st, pack) and SMALL or FEW
   local exp = not pickup and (there < few or o.multi) and armory_pick(st, view, t, X) or nil
   if exp and (there < few or (exp.name == "electromagnetic-plant")) then
@@ -287,8 +322,11 @@ local function serve(st, o, X)
     order(st, view, o.back, back, t.world, flux and min(few, flux.amount) or few, X)
   end
   if here == home() and o.multi then
-    local useful = there >= few or exp ~= nil
-    for n in pairs(o.list) do if t.col.want[n] and X.holds(view, n) > 0 then useful = true end end
+    -- (packs are of no use to a colony whose silo cannot lift them yet; after ten minutes whatever came up has to do)
+    local useful = (there >= few or exp ~= nil) and (lifts(view, t, X) or game.tick - (o.came or 0) > 36000)
+    if lifts(view, t, X) or game.tick - (o.came or 0) > 36000 then
+      for n in pairs(o.list) do if t.col.want[n] and X.holds(view, n) > 0 then useful = true end end
+    end
     if o.p.paused ~= (not useful) then o.p.paused = not useful end
   end
 end

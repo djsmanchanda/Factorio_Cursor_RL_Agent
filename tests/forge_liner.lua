@@ -156,14 +156,22 @@ assert(L.serves(st, f) and asked.fulgora[F] == 600)
 roundtrip(f)
 assert(L.serves(st, v), "two other busy colonies cannot starve Vulcanus")
 
--- The labs are out of one pack: its colony goes before the next in turn, with a small load too, and not twice running.
+-- The labs are out of one pack: its colony goes before the next in turn, with a small load too, three times out of four.
 do
   local keep = {o.last, o.route, f.col.stock_seen[F], g.col.stock_seen[G]}
   lacking[F], f.col.stock_seen[F] = true, 60
   o.last, o.route, o.urged = 3, 0, nil
   visit("nauvis"); assert(L.serves(st, f) and asked.fulgora[F] == 60, "sixty that are missing before six hundred that are not")
+  for _ = 1, 2 do o.last, o.route = 3, 0; visit("nauvis"); assert(L.serves(st, f), "again while the labs still stand") end
   o.last, o.route = 3, 0
   visit("nauvis"); assert(not L.serves(st, f), "then the others have their turn")
+  -- two that are missing take turns
+  lacking[G] = true
+  o.last, o.route, o.urged = 3, 0, nil
+  visit("nauvis"); assert(L.serves(st, g))
+  o.last, o.route = 2, 0
+  visit("nauvis"); assert(L.serves(st, f), "not the one it came from")
+  lacking[G] = nil
   lacking[F], f.col.stock_seen[F] = nil, keep[3]
   o.last, o.route, o.urged, o.list = 3, 1, nil, nil
   visit("nauvis")
@@ -202,14 +210,14 @@ v.col.want, f.col.want = {}, {}
 st.trips[4].step = "run"
 roundtrip(f)
 assert(o.p.paused and not L.serves(st, f) and not L.serves(st, st.trips[4]) and not st.standing_more, "idle instead of flying to Aquilo")
-liner[P], g.col.stock_seen[G] = 900, 500
+liner[P], g.col.stock_seen[G] = 2000, 500
 visit("nauvis")
 assert(o.p.paused, "science remaining from other routes counts against the hold")
 liner[P] = 0
-st.cfg, st.pad = {export_kit = true}, store{[G] = 400}
+st.cfg, st.pad = {export_kit = true}, store{[G] = 1000}
 visit("nauvis")
 assert(o.p.paused, "the pad already has enough")
-st.pad = store{[G] = 100}
+st.pad = store{[G] = 700}
 visit("nauvis")
 assert(L.serves(st, g) and asked.gleba[G] == 300 and not o.p.paused, "fresh science restarts the line")
 st.silo.use_transitional_requests = false
@@ -219,4 +227,29 @@ st.silo.use_transitional_requests = true
 st.ship = nil
 visit("nauvis")
 assert(asked.nauvis.pipe and L.serves(st, g), "keep running while the hauler is unavailable")
+
+-- Fuel for a rocket that home has no use for is no reason to fly.
+local PL = package.loaded.colony.PLANET
+PL.vulcanus.STOCK = {fuel = 100}
+st.pad = store{[P] = 1000}
+v.col.want, v.col.stock_seen, g.col.stock_seen, f.col.stock_seen = {fuel = 60}, {[P] = 900}, {}, {}
+o.last, o.route, o.urged = 3, 0, nil
+visit("nauvis")
+assert(not L.serves(st, v) and o.p.paused, "the pad is full of its packs")
+st.pad = store{}
+visit("nauvis")
+assert(L.serves(st, v) and asked.nauvis.fuel == 60)
+-- Packs wait for the parts of the rocket that is to lift them, but not for ever.
+v.col.silo.rocket_parts, v.col.silo.rocket_silo_status = 1, 0
+visit("nauvis"); assert(o.p.paused, "forty lie there, forty-nine are missing")
+liner.fuel = 20
+visit("nauvis"); assert(not o.p.paused, "enough with what is aboard")
+liner.fuel = nil
+visit("nauvis", 36001); assert(not o.p.paused, "whatever there is after ten minutes")
+-- Gleba lays while the ship flies: an empty chest does not keep it at home when the labs stand.
+lacking[G], g.first, v.col.want = true, 1, {}
+v.col.stock_seen = {}
+o.last, o.route, o.urged = 2, 0, nil
+visit("nauvis")
+assert(L.serves(st, g) and not o.p.paused and asked.gleba[G] == 200)
 print("ok")
