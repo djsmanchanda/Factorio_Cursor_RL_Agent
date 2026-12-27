@@ -1927,7 +1927,8 @@ function H.tick(st)
       if now >= h.cool and now >= (h._wscan or 0) then if not work_here(st, h, true) then h._wscan = now + 4 end end
     elseif now - h.dig.since > 60 * (x.prototype.mineable_properties.mining_time or 1) / 0.5 then
       -- something else covers it: the same time, without the cursor
-      if x.type == "resource" then h.sites[h.dig.item] = nil else h.mined = h.mined or {}; h.mined[x.name] = true; h._tv = (h._tv or 0) + 1; c.mine_entity(x, true) end
+      -- (ore that cannot be picked is left for good: the nearest tile was the same one again every time, and an engineer stood before it for two hundred thousand ticks)
+      if x.type == "resource" then spare_it(h, x.position.x, x.position.y); h.sites[h.dig.item] = nil else h.mined = h.mined or {}; h.mined[x.name] = true; h._tv = (h._tv or 0) + 1; c.mine_entity(x, true) end
       h.dig, h.dig_e = nil, nil
       c.mining_state = {mining = false}
     end
