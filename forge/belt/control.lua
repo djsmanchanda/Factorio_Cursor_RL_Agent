@@ -1256,9 +1256,26 @@ local function study(st)
     st.base[name] = st.base[name] or stats.get_input_count(name)
     return stats.get_input_count(name) > st.base[name]
   end
+  -- Utility packs come slowest of all, and the way to Aquilo takes five thousand of them. Until it is found nothing else gets any, but for what the first ships need.
+  -- (Damage-7, faster robots, health and lasers took seventeen hundred before: half a million ticks of what the factory makes.)
+  local far = st.cfg.utility_far ~= false and st.hand and f.technologies["planet-discovery-aquilo"]
+  if far then
+    local bound = false
+    for _, w in ipairs(st.cfg.planets or {}) do bound = bound or w == "aquilo" end
+    far = bound and not far.researched
+  end
+  local function spared(t)
+    if not far or t.name == "logistic-system" or t.name == "physical-projectile-damage-6" then return false end
+    local takes = false
+    for _, g in pairs(t.research_unit_ingredients) do takes = takes or g.name == "utility-science-pack" end
+    if not takes then return false end
+    if not st._far_road then st._far_road = {}; for _, w in ipairs(K.road({}, {"planet-discovery-aquilo"})) do st._far_road[w] = true end end
+    return not st._far_road[t.name]
+  end
   local function open(n, packs)
     if not Biolabs.allowed(st, n) then return false end
     local t = f.technologies[n]
+    if t and spared(t) then return false end
     if not t or not t.enabled or t.researched or t.prototype.research_trigger or Config.past_goal(t, goals) or (st.stalled[n] or 0) > game.tick or parched(t) then return false end
     for _, p in pairs(t.prerequisites) do if not p.researched then return false end end
     -- a goal waits until every pack it needs has been made
