@@ -200,6 +200,14 @@ function G.tend(col)
   G.lays(col)
   Fiber.tend(col)
   Breeder.tend(col)
+  if not col.egg_mod and col.silo and col.silo.valid and not K.locked("speed-module")
+    and col.role.rich and col.role.rich.valid and col.role.egg1 and col.role.egg1.valid and col.role.egg2 and col.role.egg2.valid then
+    col.egg_mod = true
+    E.modules(col, "egg-speed", {
+      {n = col.role.egg1.name, x = col.role.egg1.position.x, y = col.role.egg1.position.y, e = col.role.egg1},
+      {n = col.role.egg2.name, x = col.role.egg2.position.x, y = col.role.egg2.position.y, e = col.role.egg2},
+    }, "speed-module")
+  end
   if game.tick % 3600 < col.cfg.plan_every then drain_branches(col) end
   for _, l in ipairs{col.queue, col.active} do for _, id in ipairs(l) do local u = col.units[id]; if u.kind == "light" or u.kind == "feed" or u.kind == "chamber" and not u.late then col.cold_t = nil; return end end end
   local out = {}

@@ -84,6 +84,7 @@ for _, name in ipairs{"plate_feed", "plate_store", "conductor_export", "conducto
 end
 r.aux_charge = {valid = true, energy = 2e6}
 r[F.PACK] = {valid = true, products_finished = 0}
+col.bred = true
 local function sample(n, plates, conductors)
   game.tick = game.tick + 300
   r[F.PACK].products_finished = n
@@ -123,7 +124,7 @@ for rot = 0, 3 do
   local G = frame(nil, 0, 0, rot)
   local base = F.line(G, 6, 3)
   local all = F.line(G, 6, 3, true)
-  assert(#all == #base + 2)
+  assert(#all == #base)
   local arm, box, machine, direct
   for _, e in ipairs(all) do
     if e.role == "conductor_export" then arm = e end

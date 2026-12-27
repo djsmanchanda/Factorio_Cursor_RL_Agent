@@ -1739,7 +1739,13 @@ local function line(st)
       end
     end
     local fit = X.fit(st, (crowded or waited > 108000) and X.FULL or (waited > 72000 or done) and X.FIRST or X.OUT, nil, waited < 36000 and not done)
-    local late = done or waited > (not s.rush and 150000 or most and 36000 or 72000)
+    local silo_busy = AUTO and s.hauler and not s.rush and not done and waited < 210000
+    if silo_busy then
+      local need_silo = false
+      for n, q in pairs(X.silo_open(t)) do if (held[n] or 0) < min(q, s.load[n] or 0) then need_silo = true; break end end
+      silo_busy = need_silo
+    end
+    local late = done or not silo_busy and waited > (not s.rush and 150000 or most and 36000 or 72000)
     if missing or not s.crammed and not (late and fit) and (broken or not full or not fit) then
       if s.asked then
         -- An order says how few are enough, counted when it was written, and the silo waits at the first one it cannot fill. When nothing has come for a
@@ -1822,7 +1828,33 @@ local function line(st)
   elseif t and at == t.world then
     local pack = C.PLANET[t.world].PACK
     -- whatever lies ready goes up in one rocket
-    if s.up then if not lift(st, t) then return end
+    if s.post_lift then
+      local fit, flee = homeward(st)
+      local got_now = holds(st, pack)
+      local sum = got_now
+      if col_ready(t) then sum = sum + t.col.silo.rocket_parts + t.col.silo.get_inventory(defines.inventory.rocket_silo_rocket).get_item_count(pack) end
+      if sum ~= s.post_lift.seen then s.post_lift.seen, s.post_lift.seen_t = sum, game.tick end
+      local done_lift = flee or got_now > s.post_lift.base or game.tick - s.post_lift.t > 24000 or game.tick - s.post_lift.seen_t > 6000
+      if not done_lift then return end
+      if got_now > 0 then t.first = t.first or game.tick end
+      E.log{event = "ship", step = "brings", from = t.world, pack = pack, n = got_now}
+      s.post_lift, s.there = nil, nil
+      orders(st, s, {}, at)
+      fly(st, storage.world or "nauvis")
+      return
+    elseif s.up then
+      if not lift(st, t) then return end
+      local fit, flee = homeward(st)
+      local avail = min(demand(st, pack), t.col.stock_seen[pack] or 0)
+      local spare_rocket = col_ready(t) and (t.col.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready
+        or not next(Handoff.ride_gap(t.col, C.PLANET[t.world])))
+      if not t.first and not flee and fit and spare_rocket and avail >= 200
+        and hub(st).get_inventory(HUB).count_empty_stacks() >= 5 then
+        local base = holds(st, pack)
+        s.post_lift = {t = game.tick, base = base, seen = base, seen_t = game.tick}
+        orders(st, s, {[pack] = base + avail}, at, min(avail, 200))
+        return
+      end
     elseif not s.there then
       -- (it does not wait for packs that are not there: every thousand ticks over another planet cost its guns five magazines)
       local n = min(demand(st, pack), t.col.stock_seen[pack] or 0)
@@ -1877,6 +1909,14 @@ local function line(st)
           return
         end
         E.log{event = "trip", world = t.world, step = "resupply pickup", parts = t.col.silo.rocket_parts}
+      elseif not s.pick and not flee and stay < 18000 and t.col.hand and not t.col.hand.away and col_ready(t)
+        and #(t.col.queue or {}) <= 1 and not next(Handoff.ride_gap(t.col, C.PLANET[t.world])) then
+        -- Final supply visit just finished installing/funding the silo while the next planet is already discovered: hold briefly for pickup instead of a full empty round trip.
+        local next_ready = false
+        for _, q in ipairs(st.trips) do
+          if q.step == "find" then next_ready = E.force().technologies[TECH[q.world]].researched; break end
+        end
+        if next_ready then return end
       end
       E.log{event = "ship", step = "brings", from = t.world, pack = pack, n = got}
       s.there = nil
@@ -1940,12 +1980,14 @@ local function transfer(st)
   if not owner or not h.away then return false end
   local q = st.trips[owner]
   local c = q.col
-  if not rescue and not c.repaired and not (target and E.force().technologies[TECH[target.world]].researched) then return false end
+  local early_home = target and target.world == "aquilo" and q.first and st.cfg.handoff ~= false
+    and (not Exports.on(st.cfg) or (c.fiber and (c.fiber.done or c.fiber.blocked or (c.role and c.role.fiber and c.role.fiber.valid))))
+  if not rescue and not c.repaired and not early_home and not (target and E.force().technologies[TECH[target.world]].researched) then return false end
   local ready = false
   if st.cfg.handoff ~= false then ready, c.handoff = Handoff.ready(c, C.PLANET[q.world], game.tick) end
   if not ready and not (c.idle and q.first and c.silo and c.silo.valid) then return false end
   if c.repaired and not ready then return false end
-  if at_home(st) and not s.to and s.route ~= owner then s.route = nil end
+  if at_home(st) and not s.to and (s.route ~= owner or ready) then s.route = nil end
   s.pick = owner
   -- This includes the scheduled liner's orders, even if it got here first.
   c.silo.use_transitional_requests = false
@@ -2035,15 +2077,21 @@ function X.tick(st)
   S.spare(st.ship.ents, "iron-plate", kept)
   st.ship.kept = kept
   gather(st)
-  if st.cfg.export_kit and st.transfer and st.transfer.early then
-    -- While the pilot is coming back, stage the next bootstrap at home.
-    -- These are ordinary mall reservations. No cargo goes to the wrong pad.
+  if st.cfg.export_kit and (st.transfer and st.transfer.early or st.hand and st.hand.away and not (at_home(st) and st.ship.route)) then
+    -- While the pilot is away or returning, pre-stage the next planet's bootstrap at home.
+    -- These are ordinary mall reservations; merge without displacing active hauler cargo.
     for _, t in ipairs(st.trips) do
       if t.step == "find" then
-        st.standing = {{"barrel", 4}, {"iron-stick", 64}}
+        local merged = {}
+        st.standing = st.standing or {{"barrel", 4}, {"iron-stick", 64}}
+        for _, q in ipairs(st.standing) do merged[q[1]] = max(merged[q[1]] or 0, q[2]) end
         for _, item in ipairs(C.PLANET[t.world].OPEN) do
-          if not K.locked(item[1]) then st.standing[#st.standing + 1] = item end
+          if not K.locked(item[1]) then merged[item[1]] = max(merged[item[1]] or 0, item[2]) end
         end
+        local list = {}
+        for n, q in pairs(merged) do list[#list + 1] = {n, q} end
+        table.sort(list, function(a, b) return a[1] < b[1] end)
+        st.standing = list
         break
       end
     end

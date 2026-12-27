@@ -9,6 +9,7 @@ local D = require("design")
 local R = require("router")
 local C = require("colony")
 local K = require("tech")
+local Exports = require("exports")
 local frame = require("frame")
 local floor, abs, max, min, ceil = math.floor, math.abs, math.max, math.min, math.ceil
 local N, EA, SO, W = 0, 4, 8, 12
@@ -52,8 +53,8 @@ local function h(F, d) return floor(F:dir(d) / 4) + 1 end
 -- Local tiles; the copper foundry stands on -2 .. 2 both ways. Copper and iron foundries below, science and tungsten plate above them, carbide to
 -- the left. Pipes: lava along y = 3, acid along y = -9. Belts: stone down x = 4, calcite up x = 5, ore along y = -11, coal along y = -4.
 V.W, V.H, V.X, V.Y = 28, 19, -15, -13
-local function works(F)
-  local o = {pipes = {}, belts = {}, small = {}, late = {}, F = {}}
+local function works(F, export)
+  local o = {pipes = {}, belts = {}, small = {}, late = {}, export = {}, F = {}}
   local function put(l, n, x, y, d, w, q, extra) l[#l + 1] = F:ent(n, x, y, d, w, q, extra) end
   local P, L, S = o.pipes, o.belts, o.small
   for x = -1, 2 do put(P, "pipe", x, 3) end
@@ -82,8 +83,14 @@ local function works(F)
   put(S, "chemical-plant", -10, -8, N, 3, 3, {recipe = "carbon"})
   o.F.copper = F:ent("foundry", -2, -2, N, 5, 5, {recipe = "molten-copper-from-lava"})
   o.F.iron = F:ent("foundry", 7, -2, N, 5, 5, {recipe = "molten-iron-from-lava"})
-  o.F.science = F:ent("foundry", -2, -9, N, 5, 5, {recipe = V.PACK})
+  o.F.science = F:ent("foundry", -2, -9, N, 5, 5, {recipe = V.PACK, role = V.PACK})
   o.F.plate = F:ent("foundry", 7, -9, N, 5, 5, {recipe = "big-mining-drill", role = "plate", takes = true})
+  if export then
+    put(o.export, "inserter", -5, -5, N, 1, 1, {role = "carbide_export", filter = {}})
+    put(o.export, "passive-provider-chest", -5, -4, nil, 1, 1, {role = "carbide_store", bar = 7})
+    put(o.export, "inserter", 6, -6, EA, 1, 1, {role = "plate_export", filter = {}})
+    put(o.export, "passive-provider-chest", 5, -6, nil, 1, 1, {role = "plate_store", bar = 4})
+  end
   return o
 end
 -- Barrels are emptied into the machine that makes foundries.
@@ -215,11 +222,12 @@ function V.design(col)
   local F = D.find_block(col, V.W, V.H, V.X, V.Y, best.x, best.y, 24, function(F) local a, b = F:at(0, 0); return abs(a - best.x) + abs(b - best.y) end, nil, 5)
   if not F then return false, "no room for the works" end
   if not C.base(col, best.x, best.y, 70) then return false, "no landing site" end
-  local o = works(F)
+  local armory = col.cfg and Exports.on(col.cfg) and (col.cfg.edge or col.cfg.aquilo_armory)
+  local o = works(F, armory)
   -- the ground of the block opens for what comes in; its pieces are claimed as they are emitted
   local x0, y0, w0, h0 = F:rect(V.X, V.Y, V.W, V.H)
   for a = x0, x0 + w0 - 1 do for b = y0, y0 + h0 - 1 do col.occ[k2(a, b)] = nil end end
-  for _, l in ipairs{o.pipes, o.belts, o.small, o.late, {o.F.copper, o.F.iron, o.F.science, o.F.plate}} do E.claim(col, l) end
+  for _, l in ipairs{o.pipes, o.belts, o.small, o.late, o.export, {o.F.copper, o.F.iron, o.F.science, o.F.plate}} do E.claim(col, l) end
   local function tile(a, b) return F:tile(a, b) end
   -- a few tiles before every way in and out stay closed until it is that one's turn, so that no other run walls it in
   local WAY = {acid = {-11, -9, -1, 0}, lava = {-2, 3, -1, 0}, calcite = {5, 5, 0, 1}, stone = {4, 5, 0, 1}, coal = {-15, -4, -1, 0}, tungsten = {-13, -11, -1, 0}}
@@ -300,12 +308,74 @@ function V.design(col)
   end
   local turn = E.add(col, {kind = "recipe", ents = {}, act = {role = "plate", recipe = "tungsten-plate"}, deps = dug})
   E.add(col, {kind = "works", ents = o.late, frame = "p0", deps = {[turn.id] = true}})
-  stand(o.F.copper, {[turn.id] = true}); stand(o.F.science, {[turn.id] = true})   -- the drills come before these: from then on ore and carbide come by themselves
-  -- one machine makes the carbide for all packs, three a pack: with two speed modules it feeds two fifths more of them
-  if not K.locked("speed-module") then E.modules(col, "speed", {o.carbide}, "speed-module") end
+  stand(o.F.copper, {[turn.id] = true})
+  local sci_u = stand(o.F.science, {[turn.id] = true})   -- the drills come before these: from then on ore and carbide come by themselves
+  if #o.export > 0 then E.add(col, {kind = "export", ents = o.export, frame = "p0", deps = {[sci_u.id] = true}}) end
+  col.carbide_ent = o.carbide
+  col.tungsten_drills = mine
   C.silo(col)
   C.fields(col, 1)
   return true
+end
+-- Speed modules go into carbide and tungsten drills only after those entities actually exist (fixing the silent pre-build module completion bug).
+local function modules(col)
+  if K.locked("speed-module") then return end
+  local carbide = col.role and col.role.carbide
+  if not col.carbide_mod and carbide and carbide.valid and col.carbide_ent then
+    col.carbide_mod = true
+    E.modules(col, "speed", {col.carbide_ent}, "speed-module")
+  end
+  if not col.drill_mod and col.silo and col.silo.valid and col.tungsten_drills then
+    local list, all = {}, true
+    for _, e in ipairs(col.tungsten_drills) do
+      all = all and e.e and e.e.valid
+      list[#list + 1] = e
+    end
+    if all and #list > 0 then
+      col.drill_mod = true
+      E.modules(col, "drill-speed", list, "speed-module")
+    end
+  end
+end
+-- Meter tungsten-carbide (280) and tungsten-plate (120) exports for Aquilo's railgun armory without starving early metallurgic science.
+local function exports(col)
+  local r = col.role
+  if not (r and r.carbide_export and r.carbide_export.valid and r.carbide_store and r.carbide_store.valid
+      and r.plate_export and r.plate_export.valid and r.plate_store and r.plate_store.valid) then return end
+  local packs = r[V.PACK]
+  local done = packs and packs.valid and (packs.products_finished or 0) or 0
+  if done < 200 then return end
+  col.export_stock = col.export_stock or {}
+  local function meter(arm, box, item, cap, divisor)
+    local step = floor((done - 200) / divisor)
+    local q = col.export_stock[item] or {held = 0, step = 0}
+    col.export_stock[item] = q
+    local earned = max(0, step - q.step)
+    q.step = step
+    local stock = box.get_item_count(item)
+    local collected = max(0, q.held - stock)
+    local remaining = max(0, cap - (col.exported and col.exported[item] or 0))
+    local target = min(remaining, step, (q.target or 0) - collected + earned)
+    q.held = min(stock, target, q.target or 0)
+    local red = defines.wire_connector_id.circuit_red
+    local a, b = arm.get_wire_connector(red, true), box.get_wire_connector(red, true)
+    if not a.is_connected_to(b) then a.connect_to(b) end
+    local c = arm.get_control_behavior()
+    if not c or q.target ~= target then
+      c = arm.get_or_create_control_behavior()
+      arm.inserter_stack_size_override = 1
+      c.circuit_enable_disable = true
+      c.circuit_condition = {first_signal = {type = "item", name = item}, comparator = "<", constant = target}
+      arm.set_filter(1, item)
+      q.target = target
+    end
+  end
+  meter(r.carbide_export, r.carbide_store, "tungsten-carbide", 280, 5)
+  meter(r.plate_export, r.plate_store, "tungsten-plate", 120, 12)
+end
+function V.tend(col)
+  modules(col)
+  exports(col)
 end
 C.PLANET.vulcanus = V
 return V

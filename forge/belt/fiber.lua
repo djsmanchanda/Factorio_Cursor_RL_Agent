@@ -5,8 +5,13 @@ local Exports = require("exports")
 local frame = require("frame")
 local M = {}
 local FIBER, TARGET = "carbon-fiber", 80
--- One carbon and ten mash per craft. A biochamber's built-in 50% productivity gives 81 fiber in 54 crafts.
-local CARBON = math.ceil(TARGET / 1.5)
+-- Full Aquilo railgun armory needs 80 fiber for Nauvis rocket turrets + 347 for Aquilo quantum processors & railguns.
+local function target(col)
+  return col.cfg and (col.cfg.edge or col.cfg.aquilo_armory) and 430 or TARGET
+end
+local function carbon_for(col)
+  return math.ceil(target(col) / 1.5)
+end
 local N, EA, SO, W = 0, 4, 8, 12
 local function live(x) return x and x.valid end
 local function enabled(col)
@@ -26,9 +31,9 @@ function M.reserve(col, F)
     F:ent("inserter", 11, -1, N, 1, 1, {filter = "spoilage"}),
     F:ent("inserter", 12, -1, SO, 1, 1, {role = "fiber_fuel", filter = {}}),
     F:ent("inserter", 13, -4, EA, 1, 1, {filter = "carbon"}),
-    F:ent("requester-chest", 14, -4, nil, 1, 1, {role = "fiber_carbon", ask = {carbon = CARBON}}),
+    F:ent("requester-chest", 14, -4, nil, 1, 1, {role = "fiber_carbon", ask = {carbon = carbon_for(col)}}),
     F:ent("inserter", 13, -3, W, 1, 1, {filter = FIBER}),
-    F:ent("passive-provider-chest", 14, -3, nil, 1, 1, {role = "fiber_out", bar = 2}),
+    F:ent("passive-provider-chest", 14, -3, nil, 1, 1, {role = "fiber_out", bar = target(col) > 100 and 6 or 2}),
   }
   if not E.free(col, parts) then return end
   E.claim(col, parts)
@@ -97,7 +102,7 @@ local function supply(col, chamber, made)
   if shop.drop and game.tick - shop.drop < 3600 then return end
   -- Recount after delivery so a lost load can be replaced. The requester and
   -- chamber are outside the available stock measured by the logistic network.
-  local need = CARBON - math.ceil(made / 1.5) - (chamber.crafting_progress > 0 and 1 or 0)
+  local need = carbon_for(col) - math.ceil(made / 1.5) - (chamber.crafting_progress > 0 and 1 or 0)
     - (col.stock_seen.carbon or 0) - col.role.fiber_carbon.get_item_count("carbon") - chamber.get_item_count("carbon")
   if need > 0 and not drop(col, st.ship, need) then drop(col, st.liner, need) end
 end
@@ -106,7 +111,7 @@ local function feed(col, m)
   local r = col.role
   if not (live(m) and live(r.fiber_out) and live(r.fiber_mash) and live(r.fiber_fuel)) then return end
   local made = E.force().get_item_production_statistics(E.surface()).get_input_count(FIBER)
-  if made >= TARGET then
+  if made >= target(col) then
     col.fiber.done = game.tick
     E.log{event = "fiber", step = "made", world = col.world, count = made}
     return

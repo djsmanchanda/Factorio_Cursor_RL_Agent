@@ -16,7 +16,7 @@ local ROD, VAULT = "lightning-rod", "fulgoran-ruin-vault"
 local F = {PACK = PACK, LOAD = 400, FLOW = {PLATE, "superconductor", "supercapacitor"}, DIG = {}, GATHER = {}, DUG = {[EMP] = true}, STOCK = {}, SPARE = {}}
 F.WATCH = {"scrap", "holmium-ore", PLATE, EMP, "superconductor", "supercapacitor", PACK, "rocket-fuel", "rocket-part", "accumulator"}
 F.OPEN = {{"cargo-landing-pad", 1}, {"roboport", 1}, {"storage-chest", 2}, {"medium-electric-pole", 2},
-  {"copper-cable", 24}, {STEEL, 16}, {"stone-brick", 8}, {"construction-robot", 30}, {"logistic-robot", 15}}
+  {"copper-cable", 24}, {STEEL, 16}, {"stone-brick", 8}, {"construction-robot", 30}, {"logistic-robot", 15}, {"accumulator", 110}}
 -- Only the imported share. The recycler and rod are hand crafts. The four plants are assembled in the local mall.
 F.MADE = {
   [ROD] = {["copper-cable"] = 12, [STEEL] = 8, ["stone-brick"] = 4},
@@ -27,6 +27,7 @@ F.MADE = {
 -- belt for 85 of 100 ticks. Three make 156 to 168 packs in a hundred thousand ticks instead of 83 to 95, two make 132 to 135.
 -- With seven the recyclers at the head of the belt wait for a tenth of the time and not for a quarter, and five colonies made 6 to 16 per cent more in two and a half million ticks.)
 F.TAIL, F.LONG, F.WHOLE = 3, 7, 10
+F.BANK = 110   -- accumulators that come with the kit; the colony makes the rest
 -- Bring finished parts on a regular supply flight, after the landing kit. Once the engineer
 -- leaves, even a short replacement strip needs real belts instead of their plates and gears.
 local STRIP = {["transport-belt"] = 100, ["underground-belt"] = 12, ["fast-underground-belt"] = 4,
@@ -119,6 +120,10 @@ function F.line(G, n, sinks, exports, offset, tail)
   port("water", ice - 1, -4, W)
   machine("chemical-plant", "holmium-solution", solution, -4, EAST)
   arm(solution, -1, S, "holmium-ore"); arm(solution + 2, -1, S, "stone")
+  arm(solution + 5, 1, N, "holmium-ore")
+  put("stores", BOX, solution + 5, 2, nil, 1, 1, {bar = 2})
+  put("stores", "requester-chest", solution + 1, -6, nil, 1, 1, {ask = {["holmium-ore"] = 10}})
+  arm(solution + 1, -5, N, "holmium-ore")
   port("water", solution + 3, -4, EAST); port("solution", solution - 1, -4, W)
   machine("assembling-machine-2", PLATE, plate, -4, W)
   port("solution", plate - 1, -3, W)
@@ -144,16 +149,17 @@ function F.line(G, n, sinks, exports, offset, tail)
     end
   end
   arm(conductor, -1, S, "copper-plate"); arm(conductor + 2, -1, S, "plastic-bar")
-  if exports then
-    release.role = "plate_feed"
-    -- An empty whitelist keeps the new arm parked until science has actually run.
-    arm(conductor - 1, -3, EAST, {}).role = "conductor_export"
-    put("stores", BOX, conductor - 2, -3, nil, 1, 1, {role = "conductor_store", bar = 2})
-  end
+  arm(conductor - 1, -3, EAST, {}).role = "conductor_export"
+  put("stores", BOX, conductor - 2, -3, nil, 1, 1, {role = "conductor_store", bar = exports and 7 or 3})
+  put("stores", "requester-chest", conductor - 2, -5, nil, 1, 1, {role = "breeder_kit"})
+  arm(conductor - 1, -5, W)
+  if exports then release.role = "plate_feed" end
   arm(capacitor, -1, S, "electronic-circuit"); arm(capacitor + 2, -1, S, "battery")
   machine("assembling-machine-2", "accumulator", cells, -4, N)
   arm(cells, -1, S, "iron-plate"); arm(cells + 2, -1, S, "battery")
   arm(cells - 1, -3, EAST, "accumulator")
+  arm(cells + 3, -3, W, {}).role = "bank_export"
+  put("stores", BOX, cells + 4, -3, nil, 1, 1, {role = "bank_store", bar = 2})
 
   local crack, fuel, salt = ice + 1, ice + 7, ice + 13
   machine("chemical-plant", "heavy-oil-cracking", crack, 2, EAST)
@@ -173,6 +179,9 @@ end
 
 -- Reserve every mouth before routing. Each new branch starts at the machine (an underground
 -- pipe can start right there) and finishes on a surface pipe of this fluid's tree.
+local function hold(col, fluids)
+  for _, ports in pairs(fluids) do for _, p in ipairs(ports) do col.occ[key(p[1], p[2])] = "mouth" end end
+end
 local function plumb(col, fluids)
   local out, late = {}, {}
   for _, ports in pairs(fluids) do for _, p in ipairs(ports) do
@@ -283,8 +292,13 @@ local function bank(col, count)
         if not wire(col, e) then return false end
         list[#list + 1] = e
         if #list == count then
-          if col.aux then e.role = "aux_charge" end
-          E.emit(col, "bank", list, {nowire = true, size = 12})
+          if col.aux then list[min(count, F.BANK)].role = "aux_charge" end
+          local first, rest = {}, {}
+          for i, a in ipairs(list) do table.insert(i <= F.BANK and first or rest, a) end
+          E.emit(col, "bank", first, {nowire = true, size = 12})
+          local from = #col.units + 1
+          E.emit(col, "bank", rest, {nowire = true, size = 12})
+          for i = from, #col.units do col.units[i].here = true end
           return true
         end
       end
@@ -397,6 +411,7 @@ local function auxiliary(col, gx, gy, groups, fluids, n)
   if not G then return false, "auxiliary site" end
   local all, parts, ports = F.line(G, n, sinks, false, col.sinks)
   E.claim(col, all)
+  hold(col, ports)
   local x, y = G:tile(-1, -6)
   local drills = mine(col, x, y, heading(G:dir(EAST)), n * 2, false, "aux")
   if not drills then return false, "auxiliary mine" end
@@ -417,6 +432,7 @@ local function draw(col, site, n, sinks, scale, tail)
   local ancient = s.find_entities_filtered{name = "fulgoran-ruin-attractor", position = col.hub, radius = 110}
 
   E.claim(col, all)
+  hold(col, fluids)
   local gx, gy = G:tile(-1, -6)
   col.occ[key(gx, gy)] = "gate"
   local clear = {}
@@ -451,7 +467,7 @@ local function draw(col, site, n, sinks, scale, tail)
     if not ok then return false, why end
     -- Both mines must leave every fluid port free.
     for _, ports in pairs(fluids) do for _, p in ipairs(ports) do
-      if col.occ[key(p[1], p[2])] then return false, "blocked port" end
+      if col.occ[key(p[1], p[2])] ~= "mouth" then return false, "blocked port" end
     end end
   end
   local ok, why = plumb(col, fluids)
@@ -462,7 +478,8 @@ local function draw(col, site, n, sinks, scale, tail)
   if not Y then return false, "workshop" end
   local shop = {Y:ent("assembling-machine-2", 2, 0, N, 3, 3, {process = EMP, role = EMP}),
     Y:ent("requester-chest", 0, 1, nil, 1, 1, {role = "kit"}), Y:ent(ARM, 1, 1, W), Y:ent(ARM, 5, 1, W), Y:ent(BOX, 6, 1)}
-  E.add(col, {kind = "shop", ents = shop, extra = {["refined-concrete"] = 50 * #groups.plants}})
+  E.add(col, {kind = "shop", ents = shop, extra = {["refined-concrete"] = 50 * (1 + ceil((#groups.plants - 1) / 1.5))}})
+  col.breeder = true
   for _, kind in ipairs{"belt", "arms", "stores", "works", "scrap", "recover", "drain"} do E.emit(col, kind, groups[kind], {nowire = true}) end
   col.plants = #groups.plants
   local ready = {}
@@ -510,7 +527,7 @@ function F.design(col)
     local _, _, _, width = F.line(frame(nil, 0, 0), n, sinks, false, nil, tail)
     local options = sites(width, vaults)
     -- A failed expansion is discarded in full. Retry the original survey from its first site.
-    local trials = col.cfg.fulgora_scale and min(#options, 4) or 0
+    local trials = col.cfg.fulgora_scale and min(#options, 12) or 0
     for try = 1, trials + min(#options, 40) do
       local scale = try <= trials
       local i = scale and try or try - trials
@@ -543,22 +560,33 @@ local function refill(col, strip)
   if seen == 0 or live > strip.drills / 2 then return end
   T.survey(E.surface())
   local first = #col.units + 1
-  for _, u in ipairs(col.units) do if u.kind == "scrap-belt" and u.tag == tag then
+  -- Head-on into the dry row first: a side load fills one lane, 7.5 of the belt's 15 a second.
+  for _, way in ipairs{{"scrap-mine", {0}}, {"scrap-belt", {4, 12}}} do
+  for _, u in ipairs(col.units) do if u.kind == way[1] and u.tag == tag then
     for _, e in ipairs(u.ents) do if e.n == BELT and e.e and e.e.valid then
-      for _, turn in ipairs{4, 12} do
+      for _, turn in ipairs(way[2]) do
         local d = heading((e.d + turn) % 16)
         local x, y = floor(e.x) - R.DX[d], floor(e.y) - R.DY[d]
         if not col.occ[key(x,y)] and E.buildable(x,y,1,1) then
           local count = mine(col, x, y, d, strip.drills, true, tag)
           if count then
             local shield = protect(col, first)
-            E.log{event = "scrap_refill", line = tag, drills = count, protected = shield, at = {x,y}, units = #col.units - first + 1}
+            -- A side join caps a yellow belt to one lane (7.5/s); upgrade the receiving scrap belt to red (15/s per lane) when unlocked.
+            if turn ~= 0 and not K.locked("fast-transport-belt") then
+              local fast = {}
+              for _, bu in ipairs(col.units) do if bu.kind == "scrap-belt" and bu.tag == tag and bu.done then
+                for _, be in ipairs(bu.ents) do if be.n == BELT or be.n == "underground-belt" then fast[#fast + 1] = be end end
+              end end
+              if #fast > 0 then E.upgrade(col, "up-scrap-belt", fast, {[BELT] = "fast-transport-belt", ["underground-belt"] = "fast-underground-belt"}) end
+            end
+            E.log{event = "scrap_refill", line = tag, drills = count, protected = shield, at = {x,y}, units = #col.units - first + 1, join = turn == 0 and "head" or "side"}
             return
           end
         end
       end
     end end
   end end
+  end
   -- (what still digs is no last batch: another look when it is gone, or in ten minutes)
   if live > 0 then strip.scrap_check = game.tick + 36000; return end
   strip.no_strip = true
@@ -572,10 +600,21 @@ F.YIELD = {["holmium-solution"] = true, [PLATE] = true, [PACK] = true}
 -- Every pack takes an accumulator, and one machine makes them all: a hundred in a hundred thousand ticks on every map, with half as much scrap again too, while
 -- what comes after it stood full for more than half of the time. It gets speed modules.
 F.HASTE = {accumulator = true}
+-- The second part of the bank is made here. If it has not come after forty minutes, home sends it.
+local function banked(col)
+  local open = false
+  for _, u in ipairs(col.units or {}) do if u.here and not u.done then
+    open = true
+    if col.landed and game.tick - col.landed > 144000 then u.here = nil end
+  end end
+  local arm = col.role and col.role.bank_export
+  if arm and arm.valid then arm.set_filter(1, open and "accumulator" or nil) end
+  return not open
+end
 local function modules(col)
   if not (col.silo and col.silo.valid and col.silo.rocket_parts > 0) then return end
   local packs = col.role and col.role[PACK]
-  local mature = packs and packs.valid and (packs.products_finished or 0) >= 20
+  local mature = packs and packs.valid and (packs.products_finished or 0) >= 20 and banked(col)
   for mark, q in pairs{yield = {F.YIELD, "productivity-module", "productivity-module-2"}, haste = {F.HASTE, "speed-module", "speed-module-2"}} do
     local tier = mature and not K.locked(q[3]) and 2 or not K.locked(q[2]) and 1 or 0
     local want = tier > 0 and q[tier + 1] or nil
@@ -600,10 +639,14 @@ end
 -- a failed pickup can earn replacements at the same gradual rate.
 local function exports(col)
   local r = col.role
+  if col.breeder and not col.bred then return end   -- the arm still carries plants
   if not (r.plate_feed and r.plate_feed.valid and r.plate_store and r.plate_store.valid
       and r.conductor_export and r.conductor_export.valid and r.conductor_store and r.conductor_store.valid) then return end
   local packs = r[PACK]
-  local step = Exports.on(col.cfg) and packs and packs.valid and floor(packs.products_finished / 6) or 0
+  local armory = col.cfg and (col.cfg.edge or col.cfg.aquilo_armory)
+  local done_packs = packs and packs.valid and packs.products_finished or 0
+  local rate = armory and done_packs >= 200 and 2 or 6
+  local step = Exports.on(col.cfg) and floor(done_packs / rate) or 0
   local earned = max(0, step - (col.export_step or 0))
   col.export_step = step
   col.export_stock = col.export_stock or {}
@@ -628,11 +671,36 @@ local function exports(col)
       q.target = target
     end
   end
-  limit(r.plate_feed, r.plate_store, PLATE, ">", 100)
-  limit(r.conductor_export, r.conductor_store, "superconductor", "<", 60)
+  limit(r.plate_feed, r.plate_store, PLATE, ">", armory and 1200 or 100)
+  limit(r.conductor_export, r.conductor_store, "superconductor", "<", armory and 560 or 60)
+end
+
+-- The first plant makes the others: half as much again out of every 150 plates.
+local function breed(col)
+  local r = col.role
+  local m, box, arm = r.superconductor, r.breeder_kit, r.conductor_export
+  if col.bred or not (m and m.valid and box and box.valid and arm and arm.valid) then return end
+  if not m.get_recipe() then m.set_recipe(EMP) end
+  if m.get_recipe().name ~= EMP then col.bred = true; return end
+  arm.set_filter(1, EMP)
+  local made = E.force().get_item_production_statistics(E.surface()).get_input_count(EMP) + m.bonus_progress
+  local busy = m.crafting_progress > 0 and 1 or 0
+  local left = max(0, ceil((col.plants - made) / 1.5 - 1e-6) - busy)
+  local ask, held = {}, 0
+  for _, i in ipairs(prototypes.recipe[EMP].ingredients) do
+    local have = m.get_item_count(i.name) + box.get_item_count(i.name)
+    held = held + have
+    if left * i.amount > have then ask[i.name] = left * i.amount - m.get_item_count(i.name) end
+  end
+  if left == 0 and busy == 0 and held == 0 and m.get_output_inventory().is_empty() then
+    m.set_recipe("superconductor"); arm.set_filter(1, nil); col.bred, ask = true, {}
+  end
+  E.ask(box, ask)
 end
 
 function F.tend(col)
+  if col.breeder then breed(col) end
+  banked(col)
   refill(col, col.main_strip or col)
   if col.aux then
     -- The auxiliary depends on the main line for water, batteries and circuits.
@@ -659,7 +727,7 @@ function F.tend(col)
   end
   for _, e in ipairs(col.process) do
     local x = e.e
-    if x and x.valid and E.force().recipes[e.process].enabled and not x.get_recipe() then
+    if x and x.valid and E.force().recipes[e.process].enabled and not x.get_recipe() and not (col.breeder and not col.bred and e.process == "superconductor") then
       x.set_recipe(e.process)
       if x.supports_direction then x.direction = e.d end
     end
@@ -668,7 +736,10 @@ function F.tend(col)
   local shop, kit = col.role[EMP], col.role.kit
   if shop and shop.valid and kit and kit.valid and shop.get_recipe() then
     local busy = shop.crafting_progress > 0 and 1 or 0
-    local left = col.plants - shop.products_finished - busy
+    local packs = col.role[PACK]
+    local extra_emp = col.cfg and (col.cfg.edge or col.cfg.aquilo_armory) and (not col.breeder or col.bred)
+      and packs and packs.valid and (packs.products_finished or 0) >= 20 and not (col.exported and (col.exported[EMP] or 0) >= 1) and 1 or 0
+    local left = (col.breeder and 1 or col.plants) + extra_emp - shop.products_finished - busy
     -- Rods can only be made on Fulgora, and new drills wait for them. Once the engineer has left, the workshop that made the plants makes them. (Two colonies stood still for one and a half
     -- and two million ticks over a single rod, with all that goes into it in the chests.)
     local rods = 0
