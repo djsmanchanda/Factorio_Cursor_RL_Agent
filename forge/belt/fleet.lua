@@ -266,12 +266,13 @@ function M.robots(st, net, promote)
       end
     end
   end
-  -- A new game takes the first fifty as fast as their parts come: twenty hardly make a difference, and the engineer cannot be in two places.
+  -- A new game takes the first early construction robots as fast as their parts come, in larger batches once basic coverage stands.
   if st.hand and not st.hand.away and f.want["construction-robot"] < (st.cfg.scratch.robots.early or 0) and have["construction-robot"] >= f.want["construction-robot"] - 2 and
     (st.tapped["flying-robot-frame"] or (st.stock_seen["electric-engine-unit"] or 0) >= 5 and (st.stock_seen.battery or 0) >= 10) then
     local n, p = "construction-robot", st.ports[1]
-    f.want[n] = f.want[n] + 5
-    promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[n] = 5}, loads = {{n = n, q = 5, x = p.x, y = p.y}}}).id})
+    local batch = min(st.cfg.scratch.robots.early - f.want[n], have[n] < 40 and 10 or 20)
+    f.want[n] = f.want[n] + batch
+    promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[n] = batch}, loads = {{n = n, q = batch, x = p.x, y = p.y}}}).id})
     E.log{event = "robots", name = n, want = f.want[n], waiting = waiting}
     return
   end

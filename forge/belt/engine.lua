@@ -272,8 +272,8 @@ function E.wire(st, x, y, r)
     end
     if not last and not st.pole then
       local far
-      last, far = E.span(st, x, y, r, 128, 2)
-      if not last then last, far = E.span(st, x, y, r, 80, 1) end
+      last, far = E.span(st, x, y, r, 180, 2)
+      if not last then last, far = E.span(st, x, y, r, 108, 1) end
       if last then afresh(far) end
     end
   end

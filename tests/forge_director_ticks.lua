@@ -256,6 +256,7 @@ function cases.speed_study()
   force.current_research = nil
   force.get_item_production_statistics = function() return {get_input_count = function() return 1 end} end
   package.loaded.hand.triggers = noop
+  package.loaded.tech.road = function(_, l) return l end
   setmetatable(force, {__newindex = function(f, k, v)
     if k == "research_queue" then f.current_research = f.technologies[v[1]] else rawset(f, k, v) end
   end})
@@ -263,19 +264,40 @@ function cases.speed_study()
   for i = 1, 10 do labs[i] = {valid = true, get_item_count = function(n) return n == ag and 1 or 1 end} end
   local st = {cfg = {plan_every = 30, planets = {"vulcanus", "gleba", "aquilo"}, goals = {aquilo.name, mp5.name}, extras = {}, quick = {}},
               hand = {}, campus_t = 1, lab_up = true, _labs = labs, studied = {}, outer_in = {[ag] = true},
-              stalled = {[aquilo.name] = 50000}, miles = {space = 1}, base = {}}
+              stalled = {[aquilo.name] = 50000}, miles = {space = 1},
+              base = {["automation-science-pack"] = 0, ["utility-science-pack"] = 0, ["production-science-pack"] = 0}}
   game.tick = 1200
   study(st)
   assert(not st.stalled[aquilo.name], "stalled outer research must clear immediately once packs arrive")
   assert(force.current_research == aquilo, "aquilo must resume instead of falling back to MP5")
-  -- Even if aquilo is stalled, MP5 must be spared before Aquilo discovery
+  -- Even if aquilo is stalled, MP5 and outer/utility/purple fallback side-techs must be spared before Aquilo discovery
+  local em = "electromagnetic-science-pack"
+  package.loaded.expedition.OUTER = {[ag] = true, [em] = true}
+  package.loaded.tech.road = function(_, l) return l end
+  local belt_eq = {name = "toolbelt-equipment", enabled = true, level = 1, prototype = {level = 1}, research_unit_count = 50,
+                   prerequisites = {}, research_unit_ingredients = {{name = em}}}
+  local eff3 = {name = "efficiency-module-3", enabled = true, level = 1, prototype = {level = 1}, research_unit_count = 50,
+                prerequisites = {}, research_unit_ingredients = {{name = "utility-science-pack"}}}
+  local rgb = {name = "steel-axe", enabled = true, level = 1, prototype = {level = 1}, research_unit_count = 200,
+               prerequisites = {}, research_unit_ingredients = {{name = "automation-science-pack"}}}
+  force.technologies[belt_eq.name], force.technologies[eff3.name], force.technologies[rgb.name] = belt_eq, eff3, rgb
+  st.outer_in[em] = true
   force.current_research = nil
   st.stalled[aquilo.name] = 90000
-  labs[1] = {valid = true, get_item_count = function() return 0 end}
   for i = 1, 10 do labs[i] = {valid = true, get_item_count = function(n) return n == ag and 0 or 1 end} end
   game.tick = 2400
   study(st)
-  assert(force.current_research ~= mp5, "MP5 must not burn purple packs while Aquilo is undiscovered")
+  assert(force.current_research == rgb, "fallback must pick RGB filler instead of burning EM/utility/purple packs, got " .. tostring(force.current_research and force.current_research.name))
+  -- Stale dry mark on military-science-pack clears after 18000 ticks when current_research does not consume it.
+  local mil = {name = "physical-projectile-damage-3", enabled = true, level = 3, prototype = {level = 3}, research_unit_count = 200,
+               prerequisites = {}, research_unit_ingredients = {{name = "military-science-pack"}}}
+  force.technologies[mil.name] = mil
+  st.dry = {["military-science-pack"] = true}
+  st.dry_t = {["military-science-pack"] = 2400}
+  for i = 1, 10 do labs[i] = {valid = true, get_item_count = function() return 0 end} end
+  game.tick = 20400
+  study(st)
+  assert(not st.dry["military-science-pack"], "stale military dry flag must clear after 18000 ticks")
 end
 
 assert(cases[arg[1]])()

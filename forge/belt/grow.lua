@@ -314,8 +314,28 @@ end
 -- anything is being built it does not start at all. Two and a half million ticks long every structure machine worked without a pause and one utility machine in four stood
 -- without structures, with the labs at a tenth of what they can do. These two areas are looked at by themselves, a step at a time.
 local PACE = {"c-structure/low-density-structure", "c-utility/utility-science-pack", "c-rocketfuel/rocket-fuel"}
+local function silo_mods(st)
+  if not st.hand or not st.crew_up or not (st.silo and st.silo.valid) or K.locked("speed-module") then return end
+  local tier = not K.locked("speed-module-2") and settled(st) and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= 40 and 2 or 1
+  if (st.silo_mod_tier or 0) >= tier then return end
+  local item, s, list = MODULE[tier], E.surface(), {}
+  for _, silo in ipairs(st.silos or {st.silo}) do
+    if silo and silo.valid and silo.get_module_inventory then
+      local inv = silo.get_module_inventory()
+      if inv and #inv > 0 and inv.get_item_count(item) < #inv and not s.find_entities_filtered{name = "item-request-proxy", position = silo.position, radius = 1, limit = 1}[1] then
+        list[#list + 1] = {n = silo.name, x = silo.position.x, y = silo.position.y, e = silo}
+      end
+    end
+  end
+  st.silo_mod_tier = tier
+  if #list > 0 then
+    E.modules(st, "up-speed", list, item)
+    E.log{event = "grow", area = "silo", step = item, units = #list}
+  end
+end
 local function pace(st, open_line, power_up)
   if st.cfg.pace == false or not (st.hand and st.crew_up and (st.miles.utility or st.silo and st.silo.valid)) or K.locked("speed-module") then return end
+  silo_mods(st)
   if game.tick - (st.pace_t or -1e9) < 7200 or (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
   for _, key in ipairs(PACE) do
     local a = st.areas[key]

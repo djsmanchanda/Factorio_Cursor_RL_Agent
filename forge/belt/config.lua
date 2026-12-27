@@ -32,7 +32,7 @@ M.defaults = {
     ring = true,                           -- a belt loop past every machine of the mall brings what most parts are made of (ring.lua); false: all of it is carried
     haul = 250,                            -- the same for places far away: more than a part for every tile of the way, up to this many
     packs = 40,                            -- science packs in the works at once for the first labs
-    boilers = 2, labs = 8, camp = 60, robots = {first = 20, early = 100}, fly = {"construction-robotics", "logistic-robotics"},
+    boilers = 2, labs = 8, camp = 60, robots = {first = 20, early = 150}, fly = {"construction-robotics", "logistic-robotics"},
     lift = {"research-speed-3"},  -- fallback when blue science runs and nothing on the main path can start
     first = {"electric-mining-drill", "automation", "logistics"},  -- in this order, before the cheapest one
     -- what the labs study first, with all it takes: whatever can start comes in this order. Lab speed fills the wait for the first blue pack
@@ -67,7 +67,7 @@ M.defaults = {
         "carbon-fiber", "physical-projectile-damage-7", "mining-productivity-3"},
       quick = {"advanced-material-processing"},
       extras = {"research-speed-1", "research-speed-2", "construction-robotics", "logistic-robotics", "worker-robots-speed-1", "worker-robots-storage-1", "worker-robots-speed-2", "research-speed-3",
-        "research-speed-4", "mining-productivity-1", "mining-productivity-2", "speed-module", "logistics-2", "automation-3", "worker-robots-storage-2", "research-speed-5", "worker-robots-speed-3", "worker-robots-speed-4", "speed-module-2",
+        "research-speed-4", "mining-productivity-1", "mining-productivity-2", "speed-module", "effect-transmission", "logistics-2", "automation-3", "worker-robots-storage-2", "research-speed-5", "worker-robots-speed-3", "worker-robots-speed-4", "speed-module-2",
         -- (what still helps when all of the above waits for purple packs: pockets, arms, the ship's guns, the next planet)
         "toolbelt", "inserter-capacity-bonus-3", "weapon-shooting-speed-3", "military-3", "planet-discovery-fulgora", "productivity-module-2"}},
   },
@@ -175,7 +175,7 @@ M.defaults = {
   campus_rate = {["military-science-pack"] = 0.25, ["utility-science-pack"] = 0.25},
   campus_mall = {["processing-unit"] = 0.15, ["low-density-structure"] = 0.1, ["electric-engine-unit"] = 0.15, ["steel-plate"] = 2.5, ["rocket-fuel"] = 0.05},
   space = false, silo_rate = 0.3,         -- rocket silo, platform and space science; rocket parts a second the silo is fed for
-  campus_lanes = 19, campus_spine = 150,
+  campus_lanes = 24, campus_spine = 175,
   -- steam modules on surplus solid fuel, so that no refinery ever stops on a full belt. All steam shares the load evenly: with half of
   -- these, a quiet factory burned too little, lubricant ran out and utility science with it
   burn_modules = 8,

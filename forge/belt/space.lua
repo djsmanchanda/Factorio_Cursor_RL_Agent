@@ -343,7 +343,7 @@ function S.open(st, do_, share, step, later)
   if not later then S.chests(st, do_) end
   local s, lab = d.silo, st.designs[1].lab
   if step then step() end
-  for _, l in pairs(s.row.inp) do do_.require(st, l, l.zones.silo * (step and 0.4 or 1)) end
+  for _, l in pairs(s.row.inp) do do_.require(st, l, l.zones.silo * (step and 0.8 or 1)) end
   for _, c in ipairs(s.cuts) do do_.lane_to(st, c[1], c[2]) end
   E.emit(st, s.key .. "-belt", s.runs, {nowire = true}); E.emit(st, s.key .. "-belt", s.belts, {nowire = true, size = 40})
   E.cover(st, s.ents[1].x, s.ents[1].y, 20)
@@ -426,6 +426,8 @@ function S.grow(st, want)
   end
   local n = #(st.orbits or {}) + 1
   if n >= (st.cfg.platforms or 1) or E.line(st) > 20 then return end
+  -- One fully grown platform already produces 150 white SPM; avoid draining steel and rockets into extra platforms during interplanetary play unless labs actually miss white packs.
+  if st.cfg.planets and not (labs and (labs.miss[S.PACK] or 0) > 0.15) then return end
   st.orbits = st.orbits or {}
   st.orbits[n] = o
   E.log{event = "orbit", step = "another", n = n + 1, want = want}

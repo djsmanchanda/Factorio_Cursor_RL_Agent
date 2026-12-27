@@ -1205,21 +1205,35 @@ local function study(st)
   -- until nearly all have one again; what was begun keeps its progress, and the packs pile up on the belts meanwhile. (With one thing at a time to the end the
   -- labs worked at a third for a hundred thousand ticks on end.)
   if type(st.dry) ~= "table" then st.dry = {} end
+  if type(st.dry_t) ~= "table" then st.dry_t = {} end
   local function parched(t) for _, g in pairs(t.research_unit_ingredients) do if st.dry[g.name] then return true end end return false end
   local resume
   if st.hand and st.campus_t and game.tick % 1200 < st.cfg.plan_every then
+    local built_labs = st.built and st.built.lab or 0
     local list = st._labs
-    if not list then
-      list, st._labs_id = {}, {}
+    if not list or (st._labs_n and st._labs_n ~= built_labs) then
+      list, st._labs_id, st._labs_n = {}, {}, built_labs
       for _, l in pairs(E.surface().find_entities_filtered{name = "lab"}) do list[#list + 1] = l; st._labs_id[l.unit_number] = true end
       st._labs = list
     end
     local valid_n = 0
     for i = #list, 1, -1 do if list[i].valid then valid_n = valid_n + 1 else table.remove(list, i) end end
+    local cur_needs = {}
+    if f.current_research then
+      for _, g in pairs(f.current_research.research_unit_ingredients or {}) do cur_needs[g.name] = true end
+    end
+    local waited = w and f.current_research and w[1] == f.current_research.name and (game.tick - w[3]) or 1200
     for n in pairs(SCARCE) do
       local bare = 0
       for i = 1, valid_n do if list[i].get_item_count(n) == 0 then bare = bare + 1 end end
-      st.dry[n] = bare > (st.dry[n] and 0.15 or 0.5) * valid_n or nil
+      if st.dry[n] then
+        -- Labs only insert packs required by current_research; clear stale dry marks after 5 min so full belts can refill labs.
+        if bare <= 0.15 * valid_n or (not cur_needs[n] and game.tick - (st.dry_t[n] or 0) >= 18000) then
+          st.dry[n], st.dry_t[n] = nil, nil
+        end
+      elseif cur_needs[n] and waited >= 1200 and bare > 0.5 * valid_n then
+        st.dry[n], st.dry_t[n] = true, game.tick
+      end
     end
     -- Clear stalled planetary research as soon as a fresh shipment reaches at least half the labs.
     if valid_n > 0 and next(st.stalled) then
@@ -1282,7 +1296,26 @@ local function study(st)
     for _, w in ipairs(st.cfg.planets or {}) do bound = bound or w == "aquilo" end
     far = bound and not far.researched
   end
+  local unfinished_goal = false
+  for i = 1, #goals - 1 do
+    local gt = f.technologies[goals[i]]
+    if gt and not gt.researched and not Config.past_goal(gt, goals) then unfinished_goal = true; break end
+  end
+  local function goal_road()
+    if not st._goal_road or st._goal_road_n ~= #goals then
+      local targets, road = {}, {}
+      for i = 1, #goals - 1 do targets[#targets + 1] = goals[i] end
+      for _, w in ipairs(K.road({}, targets)) do road[w] = true end
+      st._goal_road, st._goal_road_n = road, #goals
+    end
+    return st._goal_road
+  end
   local function spared(t)
+    if unfinished_goal and st.hand then
+      local uses_outer = false
+      for _, g in pairs(t.research_unit_ingredients or {}) do if X.OUTER[g.name] then uses_outer = true; break end end
+      if uses_outer and not goal_road()[t.name] then return true end
+    end
     if not far or t.name == "logistic-system" or t.name == "physical-projectile-damage-6" then return false end
     -- Stop endless mining productivity past level 4 from burning scarce purple packs before Aquilo is discovered.
     if t.name == "mining-productivity-3" and (t.level or 0) >= 5 then return true end
@@ -1384,13 +1417,23 @@ local function study(st)
     -- (the filler stays what it is: anything better is looked for every few seconds. Taken for good because the goal was put off for ten minutes, it ran for a hundred and fifty thousand ticks)
     take(resume, resume == goals[#goals] and #goals or -1)
   end
-  -- Labs never stand still while there is anything they have the packs for: the cheapest first, given up as soon as something on the lists can go on. (With purple
-  -- packs still to come every list had run out, and twenty-six labs did nothing for half an hour while twenty-three technologies were open.)
+  -- Labs never stand still while there is anything they have the packs for: the cheapest first, given up as soon as something on the lists can go on.
+  -- While campaign goals remain unfinished, never let this cheapest-tech fallback burn scarce planetary, utility, or production packs on dead-end side techs.
   if st.hand and st.campus_t and st.lab_up and not f.current_research then
     local pick, price
     for n, t in pairs(f.technologies) do if open(n, true) then
-      local v = t.research_unit_count * (1 - (t.saved_progress or 0)) * #t.research_unit_ingredients
-      if not price or v < price or v == price and n < pick then pick, price = n, v end
+      local burns_scarce = false
+      if unfinished_goal then
+        for _, g in pairs(t.research_unit_ingredients or {}) do
+          if X.OUTER[g.name] or g.name == "utility-science-pack" or g.name == "production-science-pack" then
+            burns_scarce = true; break
+          end
+        end
+      end
+      if not burns_scarce then
+        local v = t.research_unit_count * (1 - (t.saved_progress or 0)) * #t.research_unit_ingredients
+        if not price or v < price or v == price and n < pick then pick, price = n, v end
+      end
     end end
     if pick then take(pick, 0) end
   end
