@@ -223,6 +223,52 @@ elseif case == "pickup" then
   assert(h.doing=="rocket" and h.final.x==300)
   act(300)
   assert(cargo[gear]==598 and pocket[gear]==0 and st.units[1].loads[1].q==0)
+elseif case == "twin" then
+  -- Two silos: a load for each, one walk for both, each into its own rocket, and both leave.
+  defines.cargo_destination = {station = 1}
+  local tube, hoe = "pipe", "inserter"
+  local pocket, one, two, stock, off = {}, {}, {}, {[gear] = 400, [tube] = 60, [hoe] = 90}, {}
+  local inv = inventory(pocket)
+  local c = {valid = true, position = {x = 0, y = 0}, crafting_queue_size = 1, get_main_inventory = function() return inv end, insert = inv.insert, remove_item = inv.remove}
+  local function silo_at(x, cargo, name)
+    local box = inventory(cargo); box.is_empty = function() return next(cargo) == nil end
+    return {valid = true, position = {x = x, y = 0}, rocket_silo_status = 7, rocket_parts = 0, get_inventory = function() return box end,
+      launch_rocket = function() off[name] = (off[name] or 0) + 1; for k in pairs(cargo) do cargo[k] = nil end; return true end}
+  end
+  st.silo = silo_at(300, one, "one")
+  assert(#X.silos(st) == 1 and X.free_silo(st) == 1)
+  st.twin = {e = silo_at(330, two, "two")}
+  local h = {c = c, geared = true, burn = {}, cool = 0, stats = {}, out = {{x = 10, y = 0, ent = {e = {valid = true, type = "container", get_inventory = function() return inventory(stock) end}}}}}
+  st.hand, storage.F, st.crew_up = h, st, true
+  X.freight(st, {[gear] = 100, [tube] = 10}); X.freight(st, {[gear] = 50, [hoe] = 20}); X.freight(st, {[gear] = 30})
+  for i = 1, 2 do local u = st.units[i]; X.berth(st, u, assert(X.free_silo(st))); u.placed = game.tick; st.active[i] = i end
+  st.queue = {3}
+  assert(not X.free_silo(st) and st.units[1].loads[1].x == 300 and st.units[2].loads[1].x == 330, "each load has its silo")
+  local function act(x)
+    c.position.x, h.goal, game.tick = x, nil, game.tick + 7
+    H.tick(st)
+  end
+  H.plan(st)
+  for _ = 1, 8 do act(10) end
+  assert(pocket[gear] == 150 and pocket[tube] == 10 and pocket[hoe] == 20, "one walk collects both loads and nothing of the third")
+  act(12); assert(h.doing == "rocket")
+  for _ = 1, 4 do act(300) end
+  assert(one[gear] == 100 and one[tube] == 10 and not one[hoe] and pocket[gear] == 50, "the first rocket gets its own share")
+  -- The next load opens while he still has one for the other rocket: that one goes in first.
+  X.loaded(st, st.units[1]); table.remove(st.active, 1)
+  assert(X.busy(st) and not X.free_silo(st), "not before the first one has left")
+  local launch, space = upvalue(X.tick, "launch"), 40
+  hub.get_inventory = function() local q = inventory(aboard); q.count_empty_stacks = function() return space end; return q end
+  launch(st); assert(off.one == 1 and not off.two and X.free_silo(st) == 1)
+  X.berth(st, st.units[3], 1); st.units[3].placed = game.tick; st.active[2], st.queue = 3, {}
+  h.pass = nil; H.plan(st); act(301)
+  assert(h.doing == "rocket" and h.final.x == 330, "not back to the mall with a load for a rocket next door")
+  for _ = 1, 4 do act(330) end
+  assert(two[gear] == 50 and two[hoe] == 20 and (pocket[gear] or 0) == 0)
+  game.tick = game.tick + 200; act(330); assert(h.doing == "freight" and h.final.x == 10, "then for the third")
+  -- With little room in the hold the second pod waits until the first has docked.
+  X.loaded(st, st.units[2]); space = 30; launch(st); assert(not off.two)
+  game.tick = game.tick + 2500; launch(st); assert(off.two == 1 and st.launch_two == 0)
 elseif case == "delivery" then
   -- The pack the labs are out of is worth a small load; what the pad is full of is worth none.
   local EM, V = "electromagnetic-science-pack", "metallurgic-science-pack"

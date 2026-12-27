@@ -82,16 +82,34 @@ local function queue_rockets(st, list)
 end
 -- (with `soon`, for the hauler: its plates go with the first rockets. In the last ones they left it with a third of the magazines after forty thousand ticks, and it does not fly without)
 function X.freight(st, items, soon, stock) return queue_rockets(st, pack(items, {["cargo-landing-pad"] = true, ["iron-plate"] = soon and true or nil}, soon, stock)) end
+-- Rockets go up from the first silo and, once it stands, from a second one near it (`twin`, workshop.lua). Every load is for one of them.
+function X.silos(st)
+  local two = st.twin and st.twin.e
+  return {st.silo, st.silo and st.silo.valid and two and two.valid and two or nil}
+end
+local COUNT = {"launch", "launch_two"}   -- loaded and not off yet
 -- The director calls this when a rocket has everything in it.
-function X.loaded(st) st.launch = (st.launch or 0) + 1 end
+function X.loaded(st, u) local k = COUNT[u and u.silo_no or 1]; st[k] = (st[k] or 0) + 1 end
+-- The silo that takes the next load, if there is one: each gets one at a time.
+function X.free_silo(st)
+  local taken = {}
+  for i, k in ipairs(COUNT) do taken[i] = (st[k] or 0) > 0 end
+  for _, id in ipairs(st.active) do local u = st.units[id]; if u.kind == "freight" then taken[u.silo_no or 1] = true end end
+  for i in ipairs(X.silos(st)) do if not taken[i] then return i end end
+end
+function X.berth(st, u, i)
+  local at = X.silos(st)[i].position
+  u.silo_no = i
+  for _, l in ipairs(u.loads) do l.x, l.y, l.two = at.x, at.y, i == 2 or nil end
+end
 local function pending(st)
-  local n = st.launch or 0
+  local n = (st.launch or 0) + (st.launch_two or 0)
   for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do if st.units[id].kind == "freight" then n = n + 1 end end end
   return n
 end
--- One rocket is loaded at a time.
+-- Is any of them being loaded or about to leave?
 function X.busy(st)
-  if (st.launch or 0) > 0 then return true end
+  if (st.launch or 0) + (st.launch_two or 0) > 0 then return true end
   for _, id in ipairs(st.active) do if st.units[id].kind == "freight" then return true end end
   return false
 end
@@ -131,10 +149,10 @@ local function pu_cost(n, d)
   return v
 end
 local function pu_budget(st, want)
-  local s, paid = st.silo, 0
-  if s and s.valid then
-    paid = (s.rocket_parts or 0) + (s.rocket_silo_status == defines.rocket_silo_status.rocket_ready and 50 or 0)
-  end
+  local paid = 0
+  for _, s in pairs(X.silos(st)) do if s.valid then
+    paid = paid + (s.rocket_parts or 0) + (s.rocket_silo_status == defines.rocket_silo_status.rocket_ready and 50 or 0)
+  end end
   local have = (st.stock_seen and st.stock_seen["processing-unit"] or 0) + paid
   local need = 0
   if want and next(want) then
@@ -380,20 +398,30 @@ local function room_for(st, load)
   return need <= spare
 end
 local function launch(st)
-  if (st.launch or 0) == 0 or not hub(st) then return end
-  if st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready then
-    local load = st.silo.get_inventory(defines.inventory.rocket_silo_rocket)
-    if not load.is_empty() then
-      if room_for(st, load.get_contents()) and st.silo.launch_rocket({type = defines.cargo_destination.station, station = hub(st)}) then
-        st.launch, st.launch_bare = st.launch - 1, nil; st.flights = (st.flights or 0) + 1
-        if st.ship then st.ship.sent = game.tick end
-      end
-    else
-      -- (a silo that found an order for what was in it has sent it off by itself: nothing is left to wait for)
-      st.launch_bare = st.launch_bare or game.tick
-      if game.tick - st.launch_bare > 600 then st.launch, st.launch_bare = st.launch - 1, nil end
+  if not hub(st) then return end
+  for i, silo in ipairs(X.silos(st)) do
+    local k = COUNT[i]
+    local bare = k .. "_bare"
+    if (st[k] or 0) > 0 then
+      if silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready then
+        local load = silo.get_inventory(defines.inventory.rocket_silo_rocket)
+        if not load.is_empty() then
+          -- (a pod in the air takes slots that still look free: with little room left the other rocket waits until it has docked)
+          local tight = i == 2 or (st.launch_two or 0) > 0 or st.two_t and game.tick - st.two_t < 2400
+          tight = tight and st.ship.sent and game.tick - st.ship.sent < 2400 and hub(st).get_inventory(HUB).count_empty_stacks() < 2 * SLOTS
+          if not tight and room_for(st, load.get_contents()) and silo.launch_rocket({type = defines.cargo_destination.station, station = hub(st)}) then
+            st[k], st[bare] = st[k] - 1, nil; st.flights = (st.flights or 0) + 1
+            if i == 2 then st.two_t = game.tick end
+            if st.ship then st.ship.sent = game.tick end
+          end
+        else
+          -- (a silo that found an order for what was in it has sent it off by itself: nothing is left to wait for)
+          st[bare] = st[bare] or game.tick
+          if game.tick - st[bare] > 600 then st[k], st[bare] = st[k] - 1, nil end
+        end
+      else st[bare] = nil end
     end
-  else st.launch_bare = nil end
+  end
 end
 
 ---------------------------------------------------------------- mixed loads
@@ -920,17 +948,17 @@ end
 -- Has a rocket stood here half loaded for two minutes and more, with nothing in it but what this ship asked for, while the one after it is finished already? (Four chests, a few pipes and one arm lay
 -- in one for sixty thousand ticks, as three machines the same list asked for had yet to be made. Fuel, steel and chips for the whole silo of a colony lay ready beside it.)
 X.STALL = 7200
-function X.stalled(st, s, held)
-  local silo = st.silo
-  if silo.rocket_silo_status ~= defines.rocket_silo_status.rocket_ready then s.box = nil; return false end
+function X.stalled(st, s, held, silo, k)
+  silo, k = silo or st.silo, k or "box"
+  if silo.rocket_silo_status ~= defines.rocket_silo_status.rocket_ready then s[k] = nil; return false end
   local some = false
   for _, i in pairs(silo.get_inventory(defines.inventory.rocket_silo_rocket).get_contents()) do
-    if (s.all[i.name] or 0) <= (held[i.name] or 0) then s.box = nil; return false end
+    if (s.all[i.name] or 0) <= (held[i.name] or 0) then s[k] = nil; return false end
     some = true
   end
-  if not some then s.box = nil; return false end
-  s.box = s.box or game.tick
-  return game.tick - s.box > X.STALL and (silo.rocket_parts or 0) >= 50 and (st.stock_seen["processing-unit"] or 0) >= 100
+  if not some then s[k] = nil; return false end
+  s[k] = s[k] or game.tick
+  return game.tick - s[k] > X.STALL and (silo.rocket_parts or 0) >= 50 and (st.stock_seen["processing-unit"] or 0) >= 100
 end
 -- Are robots on their way to the silo? Orders written anew send every one of them back to the stores with what it carries.
 function X.fed(silo)
@@ -938,6 +966,11 @@ function X.fed(silo)
   for _, q in pairs(point and point.targeted_items_deliver or {}) do if q.count > 0 then return true end end
   return false
 end
+-- The silo of the two that holds such a rocket.
+function X.half(st, s, held)
+  for i, silo in ipairs(X.silos(st)) do if X.stalled(st, s, held, silo, i == 2 and "box_two" or nil) then return silo end end
+end
+local function any(st, f) for _, silo in ipairs(X.silos(st)) do if f(silo) then return true end end return false end
 -- Is this cargo of a waiting rocket something the ship ordered and still lacks, and all of that?
 function X.ours(asked, held, count) local left = (asked or 0) - (held or 0); return left > 0 and count >= left end
 X.orders, X.holds, X.where, X.fly = orders, holds, where, fly   -- (for the liner and the last journey)
@@ -1146,24 +1179,26 @@ end
 -- A job admitted on partial stock may lose its source. Only close
 -- an unchanged order, and send any cargo through the normal launch path.
 local function check_load(st, t, expired)
-  for i, id in ipairs(st.active) do
-    local u = st.units[id]
+  local taken, i = {}, 1   -- (what lies here once is not promised to both rockets)
+  while st.active[i] do
+    local u, gone = st.units[st.active[i]], false
     if u.kind == "freight" then
       local left, want = 0, {}
+      local silo = u.silo_no == 2 and X.silos(st)[2] or st.silo
       for _, l in ipairs(u.loads) do left, want[l.n] = left + l.q, l.q end
       local free = freight_stock(st, want, u.placed ~= game.tick)
-      for _, l in ipairs(u.loads) do l.commit = min(l.q, free[l.n]) end
+      for _, l in ipairs(u.loads) do l.commit = min(l.q, max(0, free[l.n] - (taken[l.n] or 0))); taken[l.n] = (taken[l.n] or 0) + l.commit end
       if left ~= u.left then u.left, u.changed = left, game.tick end
-      if expired and game.tick - u.changed >= REPACK and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready then
+      if expired and game.tick - u.changed >= REPACK and silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready then
         for _, l in ipairs(u.loads) do l.q, l.commit = 0, 0 end
-        if st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
+        if silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
           table.remove(st.active, i)
-          u.done = game.tick
+          u.done, gone = game.tick, true
         end
         E.log{event = "trip", world = t.world, step = "partial", left = left}
       end
-      return
     end
+    if not gone then i = i + 1 end
   end
 end
 
@@ -1661,7 +1696,7 @@ local function gather(st)
   if at_home and s.route and s.all then
     for n, q in pairs(s.all) do list[n] = q - holds(st, n) end
     local function out(inv) for _, i in pairs(inv.get_contents()) do if list[i.name] then list[i.name] = list[i.name] - i.count end end end
-    out(st.silo.get_inventory(defines.inventory.rocket_silo_rocket))
+    for _, x in ipairs(X.silos(st)) do out(x.get_inventory(defines.inventory.rocket_silo_rocket)) end
     -- (nor is what robots are carrying to the silo just now: a hundred cans came to both, and went back to the stores from here)
     local point = st.silo.get_requester_point and st.silo.get_requester_point()
     for _, q in pairs(point and point.targeted_items_deliver or {}) do if list[q.name] then list[q.name] = list[q.name] - q.count end end
@@ -1901,8 +1936,7 @@ local function line(st)
       local on = 0
       -- (what gathers on the ground for a load that is worth a rocket is on its way too)
       for n, q in pairs(s.all) do on = on + (held[n] or 0) + (PART[n] and (held[n] or 0) < q and min(st.stock_seen[n] or 0, WORTH) or 0) end
-      local pod = st.silo.get_inventory(defines.inventory.rocket_silo_rocket)
-      if on ~= s.on or pod and not pod.is_empty() or st.silo.transitional_request_target then s.on, s.on_t = on, game.tick end
+      if on ~= s.on or any(st, function(x) local pod = x.get_inventory(defines.inventory.rocket_silo_rocket); return pod and not pod.is_empty() or x.transitional_request_target end) then s.on, s.on_t = on, game.tick end
       done = game.tick - s.on_t > 5000
       -- a silo is of no use before its last slab is there, nor before the colony gets its first rocket's fuel and parts
       if done and s.hauler and not s.rush then
@@ -1933,20 +1967,25 @@ local function line(st)
           local d = q - (held[n] or 0)
           if d > 0 then left = left + d; if (st.stock_seen[n] or 0) >= min(d, LIFT / prototypes.item[n].weight) then ready[n] = true end end
         end
+        local half
+        if left == s.left then half = X.half(st, s, held) end
         if left ~= s.left then s.left, s.left_t = left, game.tick
-        elseif X.stalled(st, s, held) then
+        elseif half then
           -- (the next rocket is finished and has no place to stand: what this one holds goes up as it is)
-          if st.silo.launch_rocket({type = defines.cargo_destination.station, station = h_ent}) then s.shot, s.left_t, s.box = game.tick, game.tick, nil; E.log{event = "ship", step = "sends", what = "half"} end
-        elseif game.tick - s.left_t < 12000 and X.fed(st.silo) then return   -- (it is on its way)
+          if half.launch_rocket({type = defines.cargo_destination.station, station = h_ent}) then s.shot, s.left_t, s.box, s.box_two = game.tick, game.tick, nil, nil; E.log{event = "ship", step = "sends", what = "half"} end
+        elseif game.tick - s.left_t < 12000 and any(st, X.fed) then return   -- (it is on its way)
         elseif game.tick - s.left_t > (AUTO and 1800 or 6000) and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready and st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
           s.left_t = game.tick
           orders(st, s, s.all, at, nil, ready)
-        elseif game.tick - s.left_t > 6000 and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready then
+        elseif game.tick - s.left_t > 6000 and any(st, function(x) return x.rocket_silo_status == defines.rocket_silo_status.rocket_ready end) then
           -- Off it goes with all of what was ordered. (The silo tops a rocket up to its full weight: it held everything, and waited for ever for three hundred circuits nobody wanted.)
-          local all = true
+          for _, silo in ipairs(X.silos(st)) do
+          local cargo_in = silo.get_inventory(defines.inventory.rocket_silo_rocket)
+          local all = silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready and (silo == st.silo or not cargo_in.is_empty())
           -- (only what this ship ordered: a load for the white platform passed as "all of it", and the hauler took thirty such rockets, 546 panels, in five hundred thousand ticks)
-          for _, i in pairs(st.silo.get_inventory(defines.inventory.rocket_silo_rocket).get_contents()) do all = all and X.ours(s.all[i.name], held[i.name], i.count) end
-          if all and st.silo.launch_rocket({type = defines.cargo_destination.station, station = h_ent}) then s.shot, s.left_t = game.tick, game.tick end
+          for _, i in pairs(cargo_in.get_contents()) do all = all and X.ours(s.all[i.name], held[i.name], i.count) end
+          if all and silo.launch_rocket({type = defines.cargo_destination.station, station = h_ent}) then s.shot, s.left_t = game.tick, game.tick end
+          end
         end
         return
       end
@@ -2222,7 +2261,7 @@ function X.tick(st)
   launch(st)
   if st.hand and not st.hand.away then
     local free = pending(st) == 0 or st.liner and st.liner.multi and not X.busy(st)
-    st.silo.use_transitional_requests = not not free and not (st.ship and st.ship.mix)
+    for _, x in ipairs(X.silos(st)) do x.use_transitional_requests = not not free and not (st.ship and st.ship.mix) end
   end
   if st.ship and st.ship.p and not st.ship.p.valid then E.log{event = "ship", step = "lost"}; st.ship = nil; return end
   ground(st)
@@ -2321,7 +2360,7 @@ function X.report(st)
   local s = st.ship
   if not s then return nil end
   local rocket = st.silo.valid and st.silo.get_inventory(defines.inventory.rocket_silo_rocket)
-  local o = {step = s.step, sent = st.flights, pending = pending(st), launch = st.launch, silo = st.silo.valid and st.silo.rocket_silo_status, cargo = rocket and rocket.get_contents() or nil, open = {}, line = {route = s.route, to = s.to, home = s.home_t and game.tick - s.home_t, there = s.there and game.tick - s.there, load = s.load}}
+  local o = {step = s.step, sent = st.flights, pending = pending(st), launch = (st.launch or 0) + (st.launch_two or 0), silo = st.silo.valid and st.silo.rocket_silo_status, twin = X.silos(st)[2] and X.silos(st)[2].rocket_silo_status, cargo = rocket and rocket.get_contents() or nil, open = {}, line = {route = s.route, to = s.to, home = s.home_t and game.tick - s.home_t, there = s.there and game.tick - s.there, load = s.load}}
   -- what the next rocket still lacks, and what else is open
   for _, id in ipairs(st.queue) do local u = st.units[id]; if u.kind == "freight" and not o.lacks then
     o.lacks = {}

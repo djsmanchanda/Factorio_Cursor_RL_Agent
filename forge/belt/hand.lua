@@ -489,21 +489,26 @@ function H.plan(st)
     for k, v in pairs(hot_map) do ch[k] = v end
     h._td_need, h._td_free, h._td_hot, h._td_clean = cn, cf, ch, (h._td_dirty or 0)
   end
-  -- Only one manual rocket is active. Its load records are live, so a
-  -- partial delivery immediately releases exactly what went into the silo.
+  -- One manual rocket is active in each silo, and he collects for both on one walk: the mall lies up to three hundred and forty tiles away. (With one the rocket
+  -- stood ready and empty for six tenths of the time.) The load records are live, so a partial delivery immediately releases exactly what went into the silo.
   local freight, laden = nil, true
   if st.silo and not st.outpost then
     for _, q in ipairs(todo) do if q.rocket and not q.gone then
       freight = freight or {}
+      q.mate = freight[q.item]   -- the same thing for the other silo
       freight[q.item] = q
       if q.l.commit then want(q.item, q.l.commit - q.l.q) end
-      if (pocket[q.item] or 0) < q.l.q then laden = false end
     end end
+    for n, q in pairs(freight or {}) do
+      local sum = 0
+      while q do sum = sum + q.l.q; q = q.mate end
+      if (pocket[n] or 0) < sum then laden = false end
+    end
   end
   -- Stop an old errand when the order opens, or a long fetch when
   -- the last stack was picked up along the way.
   if freight and (not h.freight or laden and h.goal and h.doing ~= "rocket" and h.doing ~= "stage"
-      and st.silo.valid and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready)
+      and (H.waits(st.silo) or H.waits(H.silo_of(st, {two = true}))))
       and not h.walk_to and not h.dig then
     halt(h)
     h.goal, h.final, h.asked, h.lost, h.idle = nil, nil, nil, nil, nil
@@ -795,8 +800,9 @@ function H.replaced(st, e, new)
 end
 local function chop(h, x) h.dig = {x = x.position.x, y = x.position.y, n = x.name, t = game.tick, from = {h.c.position.x, h.c.position.y}}; h.dig_e = x end
 local function reserved(h, n)
-  local q = h.freight and h.freight[n]
-  return q and (q.l.commit or q.l.q) or 0
+  local q, sum = h.freight and h.freight[n], 0
+  while q do sum = sum + (q.l.commit or q.l.q); q = q.mate end
+  return sum
 end
 
 local ACT = {}
@@ -904,14 +910,14 @@ end
 -- Robots into a roboport, cargo into a rocket, parts into a machine.
 function ACT.load(st, h, q)
   local l = q.l
-  local x = l.rocket and st.silo or E.surface().find_entity(l.at or "roboport", {q.x, q.y})
+  local x = l.rocket and H.silo_of(st, l) or E.surface().find_entity(l.at or "roboport", {q.x, q.y})
   if l.rocket then x = x and x.valid and x.get_inventory(defines.inventory.rocket_silo_rocket) end
   if not x then q.skip = game.tick + 300; return false end
   if l.inlet == "input" then x = x.get_inventory(defines.inventory.crafter_input)
   elseif l.inlet == "fuel" then x = x.get_fuel_inventory() end
   if not x then q.skip = game.tick + 300; return false end
   local most = l.commit or l.q
-  if not l.rocket then most = min(most, count(h, l.n) - reserved(h, l.n)) end
+  most = min(most, count(h, l.n) - (l.rocket and (q.due or 0) or reserved(h, l.n)))
   local d = put(h, x, q.l.n, most)
   q.l.q = q.l.q - d
   if l.commit then l.commit = l.commit - d end
@@ -970,9 +976,12 @@ local function work_here(st, h, moving, px, py)
     return d
   end
   local function near(q) local dx, dy = q.x - px, q.y - py; return abs(dx) < REACH and abs(dy) < REACH and dx * dx + dy * dy <= REACH2 end
-  if h.freight and st.silo and st.silo.valid and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready then
-    for n, q in pairs(h.freight) do
-      if not q.gone and reserved(h, n) > 0 and (q.skip or 0) <= now and near(q) and qcount(n) > 0 then return ACT.load(st, h, q) end
+  for n, first in pairs(h.freight or {}) do
+    local q = first
+    while q do
+      q.due = H.due(q)
+      if not q.gone and (q.l.commit or q.l.q) > 0 and (q.skip or 0) <= now and near(q) and qcount(n) > q.due and H.waits(H.silo_of(st, q.l)) then return ACT.load(st, h, q) end
+      q = q.mate
     end
   end
   -- the mall: parts in, leftovers out
@@ -1311,6 +1320,20 @@ end
 -- An errand that comes to nothing: arrived, and there is nothing to put down or take. For ten seconds that can be a matter of waiting; then the same place is left alone for a minute.
 -- (The nearest errand always won again: one engineer stood for two hundred thousand ticks before a full chest of the mall with parts for it, and a half loaded rocket waited.)
 -- What the engineer builds and fetches for before all that merely lies nearer: a camp, a rocket's load, and whatever was moved to the front of the queue (`promote`, control.lua).
+-- The silo that a load is for, and whether a rocket stands in it.
+function H.silo_of(st, l)
+  local two = l.two and st.twin and st.twin.e
+  if l.two and not (two and two.valid) then return nil end
+  return two or st.silo
+end
+-- What he carries of a thing for the load that was opened before this one (a list of loads begins with the youngest): that one is made whole first.
+function H.due(q)
+  local sum = 0
+  q = q.mate
+  while q do sum = sum + (q.l.commit or q.l.q); q = q.mate end
+  return sum
+end
+function H.waits(silo) return silo and silo.valid and silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready or false end
 function H.urgent(u) return u.kind == "camp" or u.kind == "freight" or u.kind == "pad" or u.first or nil end
 -- What the rest of the factory runs on: a well that is not joined up, or its pipe.
 function H.vital(u) return u.kind:find("crude$") ~= nil or u.kind:find("jack$") ~= nil end
@@ -1374,15 +1397,29 @@ local function decide(st, h, hx, hy)
   -- Collect one order before comparing ordinary errands. A nearby trickle
   -- should not beat a chest that can finish the load in one stop. If only
   -- part fits or is available, unload it and free the pockets for more.
-  local ready_t = st.silo and st.silo.valid and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready
   if h.freight then
-    local free, carrying, missing, laden = inv.count_empty_stacks(), nil, {}, true
-    for n, q in pairs(h.freight) do if not q.gone and (q.skip or 0) <= now then
-      local mine, claim = count(h, n), reserved(h, n)
-      if mine > 0 and claim > 0 then carrying = q end
-      if mine < q.l.q then laden = false end
-      if mine < claim and (free > 2 or mine % prototypes.item[n].stack_size > 0) then missing[n] = claim - mine end
-    end end
+    local free, carrying, ready_t, missing, laden = inv.count_empty_stacks(), nil, false, {}, true
+    for n, first in pairs(h.freight) do
+      local mine, claim, q, open, sum = count(h, n), reserved(h, n), first, false, 0
+      while q do
+        if not q.gone and (q.skip or 0) <= now then
+          open, sum = true, sum + q.l.q
+          -- (the silo that waits comes before the one that is still at work)
+          if mine > H.due(q) and (q.l.commit or q.l.q) > 0 then
+            local up = H.waits(H.silo_of(st, q.l))
+            if not carrying or up and not ready_t then carrying, ready_t = q, up end
+          end
+        end
+        q = q.mate
+      end
+      if open and mine < sum then laden = false end
+      if open and mine < claim and (free > 2 or mine % prototypes.item[n].stack_size > 0) then missing[n] = claim - mine end
+    end
+    -- (what he has for a rocket near by goes in before he sets out for the next load)
+    if st.twin and carrying and ready_t and next(missing) and dist(carrying.x, carrying.y) < 80 then
+      offer(carrying.x, carrying.y, 1, "rocket")
+      if best then return best end
+    end
     if next(missing) then
       for _, q in ipairs(h.out) do
         local x = (q.look or 0) <= now and alive(q)

@@ -250,6 +250,36 @@ function M.hopper(st, silo)
   st.benches[#st.benches + 1] = {give = {["rocket-part"] = 0}, silo = true, fill = fill}
 end
 
+-- A second silo near the first, for loads that lie ready: robots put it up once the engineer has left for the first planet, and feed it from the chests. (While a kit went up seven to fourteen
+-- hundred structures, four hundred and fifty blue chips and a thousand cans of fuel lay in them, and every rocket took five to six thousand ticks. Behind the first silo on the same belts
+-- it would change the drawing of everything else.)
+function M.twin(F)
+  local e, fill = {F:ent("rocket-silo", 0, 0, N, 9, 9, {recipe = "rocket-part", silo_extra = true})}, {}
+  for i, n in ipairs{"low-density-structure", "processing-unit", "rocket-fuel"} do
+    local y = 3 * i - 2
+    e[#e + 1] = F:ent("fast-inserter", 9, y, EA, 1, 1, {fixed = true})
+    local c = F:ent("requester-chest", 10, y, nil, 1, 1, {role = "hamper"})
+    e[#e + 1] = c
+    fill[i] = {ent = c, x = c.x, y = c.y, item = n, keep = 100}
+  end
+  e[#e + 1] = F:ent("medium-electric-pole", 9, 2); e[#e + 1] = F:ent("medium-electric-pole", 9, 5)
+  return e, fill
+end
+function M.pair(st)
+  if st.twin or st.cfg.twin_silo == false or not (st.hand and st.hand.away and st.crew_up and st.silo and st.silo.valid) or st.silos and st.silos[2] or K.locked("requester-chest") then return end
+  T.survey(E.surface())
+  local mx, my = st.silo.position.x, st.silo.position.y
+  local F = D.find_block(st, 11, 9, 0, 0, mx, my, 90, function(F) local x, y = F:at(4, 4); return abs(x - mx) + abs(y - my) end)
+  E.log{event = "shop", item = "rocket-silo", why = not F and "no ground" or nil}
+  if not F then st.twin = {}; return end
+  local e, fill = M.twin(F)
+  st.twin = e[1]
+  E.cover(st, fill[2].x, fill[2].y, 20)
+  E.emit(st, "twin", e)
+  st.benches = st.benches or {}
+  st.benches[#st.benches + 1] = {give = {["rocket-part"] = 0}, silo = true, fill = fill}
+end
+
 -- Once the labs know requester chests robots fill all of these, and take what comes out: plain chests until then, swapped like those of the mall (tiers.lua). (After the engineer
 -- had left, a rocket took thirty to eighty thousand ticks instead of five, with a hundred and fifty structures and four hundred blue chips in the chests of the taps.)
 function M.robots(x) return x and x.valid and x.name == "requester-chest" and x.logistic_network ~= nil or false end
@@ -389,7 +419,7 @@ function M.open(st, promote)
     end
   end
   if not st.hand or not st.cfg.scratch.workshop or not st.miles.blue or game.tick % 300 >= st.cfg.plan_every then return end
-  widen(st); frames(st, promote); refine(st)
+  widen(st); frames(st, promote); refine(st); M.pair(st)
   if st.shop then return end
   local nets, fields = {}, {}
   for _, o in ipairs(st.D.oils or {}) do if o.drawn then nets[#nets + 1] = o.crude; fields[o.crude] = o; for _, j in ipairs(o.jacks) do nets[#nets + 1] = j.pipes; fields[j.pipes] = o end end end

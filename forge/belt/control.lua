@@ -1062,7 +1062,7 @@ local function finish(st, u)
     if e.pilot == "lab" and st.hand then st.pilot.labs[#st.pilot.labs + 1] = e end
     if e.pilot == "chest" then st.pilot.chest = e.e elseif e.n == "lab" and not e.pilot then st.lab_up = true; st.pilot_from = st.pilot_from or e.e end
   end
-  if u.kind == "freight" then X.loaded(st) end
+  if u.kind == "freight" then X.loaded(st, u) end
   if u.craft then
     local p = st.pairs[u.pair]
     if not p then p = {}; st.pairs[u.pair] = p end
@@ -2223,7 +2223,8 @@ local function plan(st)
         local r = units[id2]
         if not r.done then ready = false; clear = clear or id2; r.urgent = r.urgent or game.tick end
       end end
-      if ukind == "freight" and X.busy(st) then ready = false end
+      local berth = ukind == "freight" and X.free_silo(st)
+      if ukind == "freight" and not berth then ready = false end
       if ukind == "burn" and ustage >= E.LATER and ok and not u.poles and not hang[id] and not u.first and not surplus(st) then ready = false end
       if u.bom["electric-furnace"] and (bare[ukind:match("^(.*)%-smelt$") or ""] or 1e9) <= ustage then ready = false end
       if ok and later_utility and ukind:find("^c%-utility") then ready = false end
@@ -2236,6 +2237,7 @@ local function plan(st)
         st.live_mw = st.live_mw + u.mw
         st.full_mw = (st.full_mw or 0) + u.mw
         if u.mw > 0 then st.fresh[#st.fresh + 1] = {game.tick, u.mw} end
+        if berth then X.berth(st, u, berth) end
         E.place(st, u)
         placed_ids = placed_ids or {}; placed_ids[id] = true
         if front and ustage <= st.low then st.front_t = game.tick end
