@@ -20,6 +20,7 @@ end
 
 -- Sulfur goes from its plants straight to where it is used and lies in no chest, and so does solid fuel. An arm beside a belt that carries it takes some off.
 local function off(st, item, bar)
+  T.survey(E.surface())
   local base, belts = st.ports[1], {}
   for _, b in pairs(E.surface().find_entities_filtered{type = "transport-belt", force = "player"}) do
     if b.get_item_count(item) > 0 then
@@ -57,7 +58,6 @@ function M.bench(g)
 end
 
 local function draw(st)
-  T.survey(E.surface())
   local water = {}
   for _, l in ipairs{st.D2 and st.D2.acid and st.D2.acid.water or false} do for _, p in ipairs(l or {}) do water[#water + 1] = p end end
   for _, p in ipairs(st.D2 and st.D2.rows or {}) do for _, q in ipairs(p.water or {}) do water[#water + 1] = q end end
