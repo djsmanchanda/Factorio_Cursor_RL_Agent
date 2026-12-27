@@ -368,6 +368,17 @@ st8.ship = {step = "ready", p = p8, ents = {}, tiles = {}, sped = true, slots = 
 C_new_calls = 0
 st8.trips[1].col = C_stub.new(st8, "vulcanus")
 game.tick = 50040
+-- A discovery can become actionable after a supply departure has been ordered.
+st8.ship.to = "gleba"
+X.tick(st8)
+assert(st8.trips[1].step == "find" and #st8.queue == 0, "the ship is committed even before its location changes")
+p8.space_location = nil
+X.tick(st8)
+assert(st8.trips[1].step == "find" and #st8.queue == 0, "finish the flight before packing")
+p8.space_location = {name = "gleba"}
+X.tick(st8)
+assert(st8.trips[1].step == "find" and #st8.queue == 0, "a hauler above another planet is unavailable")
+p8.space_location, st8.ship.to = {name = "nauvis"}, "nauvis"
 X.tick(st8)
 assert(C_new_calls == 1, "step.find reuses existing t.col instead of recreating colony")
 assert(st8.trips[1].step == "kit", "step.find advances to kit")
@@ -378,6 +389,26 @@ for _, id in ipairs(st8.queue) do
   assert(ex["cargo-landing-pad"] == nil, "already-loaded landing pad not sent again")
   assert(ex.roboport == nil, "already-loaded roboport not sent again")
   assert(ex["solar-panel"] == nil, "already-loaded solar panels not sent again")
+end
+
+-- A larger ship for a dim world can take the kit and the extra hull parts together.
+do
+  local st = make_state{miles = {space = 10000}}
+  local inv = {["cargo-landing-pad"] = 1, roboport = 1, ["firearm-magazine"] = 1000, ["repair-pack"] = 50, ["transport-belt"] = 20}
+  st.ship = {step = "ready", hauler = true, big = true, growing = game.tick, p = make_platform(make_hub(inv, 40), {["solar-panel"] = 6}), ents = {}, tiles = {}, sped = true, slots = 0}
+  prototypes.space_location.vulcanus.solar_power_in_space = 150
+  X.tick(st)
+  local trip, panels = st.trips[1], 0
+  for _, id in ipairs(st.queue) do panels = panels + (st.units[id].extra["solar-panel"] or 0) end
+  assert(trip.step == "kit" and trip.kit["solar-panel"] == 24 and panels == 30, "six for the ship in addition to the twenty-four for the colony")
+  st.queue = {}
+  for n, q in pairs(trip.kit) do st.ship.p.hub._items[n] = q end
+  X.tick(st)
+  assert(trip.step == "kit", "do not board while the hull is unfinished")
+  st.ship.growing = nil
+  X.tick(st)
+  assert(trip.step == "board", "board when the ship and kit are ready")
+  prototypes.space_location.vulcanus.solar_power_in_space = 600
 end
 
 -- 9. Newly unlocked ship part (thruster) queues immediately while Wave 1 is still pending, without duplicating Wave 1 items.

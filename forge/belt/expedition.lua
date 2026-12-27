@@ -974,14 +974,20 @@ local function kit_freight(st, want, core)
   if next(ready) then count = count + X.freight(st, ready, core) end
   return count
 end
+local function growing_for_trip(s, world)
+  return s.growing and game.tick - s.growing <= 150000 and dim(world)
+end
 function step.find(st, t)
   if not E.force().technologies[TECH[t.world]].researched or st.ship.step ~= "ready" then return end
-  -- (where the sun is weaker than at home four panels are not enough: there goes only the grown ship)
-  if dim(t.world) and not (st.ship.big and (not st.ship.growing or game.tick - st.ship.growing > 150000)) then return end
   if st.hand and st.hand.away then return end
-  -- magazines before cargo: a hold full of parts has no room for them. A rocket of plates is worth 250.
+  -- A supply flight owns the hauler until it returns. Its departure order can
+  -- precede the change of location, and its destination can still be set on arrival.
   local s, at = st.ship, where(st)
-  if t.world == "aquilo" and (at ~= (storage.world or "nauvis") or s.to or s.growing or pending(st) > 0) then return end
+  if at ~= (storage.world or "nauvis") or s.to and s.to ~= at then return end
+  if t.world == "aquilo" and (s.to or s.growing or pending(st) > 0) then return end
+  -- A dim planet needs the larger hull. Once drawn, its parts can ride with
+  -- the colony kit instead of sending the hauler on another supply round.
+  if dim(t.world) and (not s.big or not s.hauler and growing_for_trip(s, t.world)) then return end
   if t.world == "aquilo" and not s.polar then
     local world, item, missing = Exports.gap(st, holds)
     if world then
@@ -1035,6 +1041,12 @@ function step.find(st, t)
   end
   if not st.ship.sped and not K.locked("speed-module") then all["speed-module"] = max(0, 2 - holds(st, "speed-module")) end
   if st.ship.mix then st.ship.mix = {}; mix(st) end
+  if growing_for_trip(s, t.world) then
+    for n, q in pairs(ship_ghosts(s.p)) do
+      local needed = (t.kit[n] or 0) + q - holds(st, n) - (way[n] or 0)
+      if needed > 0 then all[n] = max(all[n] or 0, needed) end
+    end
+  end
   t.rockets = s.hauler and kit_freight(st, all, t.core) or X.freight(st, all)
   t.step, t.kit_t, t.whole = "kit", game.tick, s.hauler and t.part == #t.col.queue or nil
   E.log{event = "trip", world = t.world, step = "kit", rockets = t.rockets, pieces = {t.part, #t.col.queue}, kit = t.kit}
@@ -1175,6 +1187,7 @@ function step.kit(st, t)
     for n in pairs(lack) do t.kit[n] = cargo(st, n) end
     E.log{event = "trip", world = t.world, step = "goes without", lack = lack}
   end
+  if growing_for_trip(st.ship, t.world) then return end
   t.step = st.hand and "board" or "wait"
 end
 -- Weaker guns lose pieces on every second flight. (Six hundred test flights; see README.)

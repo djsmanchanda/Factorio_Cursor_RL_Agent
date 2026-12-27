@@ -417,7 +417,9 @@ The engineer reserves the current rocket load while fetching parts. After 15,000
 After 60,000 ticks without progress it can defer missing supplies. The landing pad is always required.
 See [interplanetary supply trials](INTERPLANETARY.md) for orchard selection, optional industrial pickups and the Aquilo armory.
 
-The kit is packed as soon as the hauler stands. The engineer leaves home only when it can do without: every chest of the mall must take orders from robots, which needs `logistic-system`.
+The engineer starts packing the next colony kit when the hauler is in home orbit and has no outbound order.
+For a dim planet the hauler can load the kit while its larger hull is being built. The rockets carry outstanding hull parts in addition to colony supplies.
+Boarding still waits for the upgrade to finish or its 150,000-tick allowance to expire. The engineer leaves home only when every mall chest can take orders from robots, which needs `logistic-system`.
 
 A rocket lifts a ton, and that is what a journey costs most of. It takes 100 belts, but plates and gears for 1,000. So belts and pipes are made on the spot by hand, and
 on Gleba two machines beside the water pipe mix the concrete for the silo from bricks. A silo is of no use before its last part is there: when a colony lacks

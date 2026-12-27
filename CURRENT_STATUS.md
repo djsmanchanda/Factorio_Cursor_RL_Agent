@@ -543,3 +543,8 @@ An industrial export could override both an urgent destination and the load on a
 In verify27-5fe322df-rich-4 the hauler answered Gleba at 2,988,480 but returned with zero packs at 3,047,160.
 Priority now lasts through pickup if the labs still need those packs, with a regular turn after two urgent flights.
 All 204 fast tests passed. Use fresh freezes to measure the effect on research and polar cargo.
+
+## 2026-12-28 03:36 IST — Forge colony loading in home orbit
+In rec28-w1cfg-r4 the hauler departed for Vulcanus at 1,777,440 and opened a 22-rocket Fulgora kit in flight at 1,782,060.
+Kit planning now checks home orbit and outbound orders. Hull upgrades can load alongside the kit while boarding waits.
+All 204 fast tests passed. Measure arrival times in new frozen games. Existing games are unchanged.
