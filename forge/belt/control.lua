@@ -2617,6 +2617,11 @@ local function harbour(st)
   local names = {}
   for n, r in pairs(f.recipes) do if r.enabled and prototypes.item[n] and prototypes.item[n].weight <= 1e6 then names[#names + 1] = n end end
   for _, n in pairs{"coal", "stone", "iron-ore", "copper-ore"} do names[#names + 1] = n end
+  -- (a game that has to do with Aquilo alone: what the other planets would have sent by then. Without the four turrets its ship lay over home for one and a half million ticks.)
+  if st.cfg.planets and st.cfg.planets[1] == "aquilo" then
+    local there = {}; for _, n in ipairs(names) do there[n] = true end
+    for _, n in ipairs{"rocket-turret", "carbon-fiber", "superconductor", "holmium-plate", "tungsten-carbide", "tungsten-plate", "electromagnetic-plant", "supercapacitor"} do if not there[n] then names[#names + 1] = n end end
+  end
   table.sort(names)
   for i = 1, #names, 4 do
     local c = s.create_entity{name = "infinity-chest", position = s.find_non_colliding_position("infinity-chest", {m.x + 9, m.y + 3}, 30, 1), force = f}
