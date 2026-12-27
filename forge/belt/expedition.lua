@@ -19,6 +19,7 @@ require("gleba")
 require("fulgora")
 require("aquilo")
 local Polar, Nuclear, Edge = require("polar"), require("nuclear"), require("edge")
+local PolarYard = require("polar_yard")
 local Manifest = require("manifest")
 local Handoff = require("handoff")
 local Exports = require("exports")
@@ -934,6 +935,11 @@ function step.find(st, t)
     t.waiting_for = nil
     -- (before its bays go, with all that lies in them)
     if s.slots ~= 0 then orders(st, s, {}, at) end
+    -- If a dedicated Polar hull was built in orbit during Aquilo research, swap straight to it instead of spending 400k+ ticks refitting the Hauler.
+    local promoted = PolarYard.promote(st, X)
+    if promoted == "wait" then return
+    elseif promoted == "commission" then t.step = "commission"; return
+    elseif promoted == "ready" then return end
     if (s.tidied or 0) + 1200 > game.tick then return end
     s.tidied = game.tick
     if X.tidy(st) then return end
@@ -2051,6 +2057,7 @@ function X.tick(st)
   if game.tick % 60 < st.cfg.plan_every and (st.liner or st.ship and st.ship.step == "ready") then
     supply({ship = st.liner or st.ship})
     Liner.tick(st, X)
+    PolarYard.tick(st, X)
   end
   if st.pad_outer and game.tick % 600 < 60 then arrive(st) end
   launch(st)
@@ -2163,7 +2170,7 @@ function X.report(st)
     o.guns = {}
     for _, t in pairs(s.p.surface.find_entities_filtered{type = "ammo-turret"}) do o.guns[#o.guns + 1] = t.get_inventory(defines.inventory.turret_ammo).get_item_count() end
   end
-  o.trips, o.liner = {}, Liner.report(st)
+  o.trips, o.liner, o.polar_yard = {}, Liner.report(st), PolarYard.report(st)
   if Exports.enabled(st) then
     local world, item, missing = Exports.gap(st, holds)
     o.industrial = {from = world, item = item, missing = missing, loading = s.export}

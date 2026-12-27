@@ -1,0 +1,219 @@
+-- Path: forge/belt/polar_yard.lua | Purpose: Build and arm a dedicated Polar platform in Nauvis orbit during Aquilo research, saving 350-450k post-discovery ticks.
+local E = require("engine")
+local S = require("space")
+local K = require("tech")
+local Ship = require("ship")
+local Polar = require("polar")
+local Edge = require("edge")
+local max, min = math.max, math.min
+local Y = {}
+local STARTER, TILE = "space-platform-starter-pack", "space-platform-foundation"
+local HUB = defines and defines.inventory and defines.inventory.hub_main or 1
+local PAD_INV = defines and defines.inventory and defines.inventory.cargo_landing_pad_main or 1
+local POD_INV = defines and defines.inventory and defines.inventory.cargo_unit or 1
+
+-- Off-world exports that might be sitting aboard the old Hauler before swapping to the pre-built Polar hull.
+local EXPORTS = {"superconductor", "holmium-plate", "carbon-fiber", "tungsten-carbide", "tungsten-plate", "electromagnetic-plant"}
+
+local function home() return storage and storage.world or "nauvis" end
+local function at(o) return o and o.p and o.p.valid and o.p.space_location and o.p.space_location.name or nil end
+local function holds(o, item)
+  local h = o and o.p and o.p.valid and o.p.hub
+  return h and h.get_inventory(HUB).get_item_count(item) or 0
+end
+
+local function has_aquilo(st)
+  for _, w in ipairs(st.cfg and st.cfg.planets or {}) do if w == "aquilo" then return true end end
+  return false
+end
+
+-- Yield Nauvis silos whenever the Hauler, Liner construction, or white-science platform is using them.
+local function idle_silo(st)
+  if not (st.silo and st.silo.valid and st.silo.use_transitional_requests) then return false end
+  if st.orbit and st.orbit.step ~= "run" then return false end
+  local s = st.ship
+  if s and (s.mix or s.step ~= "ready") then return false end
+  if s and s.p and s.p.valid and at(s) == home() and s.route and s.to ~= home() then return false end
+  local l = st.liner
+  if l and l.step ~= "run" then return false end
+  return true
+end
+
+local function publish(st, want)
+  if not want or not next(want) then st.standing_yard = nil; return end
+  local out = {}
+  for n, q in pairs(want) do if q > 0 then out[#out + 1] = {n, q} end end
+  table.sort(out, function(a, b) return a[1] < b[1] end)
+  st.standing_yard = #out > 0 and out or nil
+end
+
+-- Drop any off-world exports left in the old Hauler's hub down to Nauvis pad before swapping ships.
+function Y.drain_old(st)
+  local s, pad = st.ship, st.pad
+  local h = s and s.p and s.p.valid and s.p.hub
+  if not (h and pad and pad.valid) or at(s) ~= home() then return false end
+  local inv, below = h.get_inventory(HUB), pad.get_inventory(PAD_INV)
+  local pod, sum = nil, 0
+  for _, n in ipairs(EXPORTS) do
+    local q = inv.get_item_count(n)
+    if q > 0 and below.can_insert{name = n, count = q} then
+      pod = pod or h.create_cargo_pod()
+      if not pod then return false end
+      local put = pod.get_inventory(POD_INV).insert{name = n, count = q}
+      if put > 0 then inv.remove{name = n, count = put}; sum = sum + put end
+      if put < q then break end
+    end
+  end
+  if not pod then return false end
+  pod.cargo_pod_destination = {type = defines.cargo_destination.surface, surface = home()}
+  E.log{event = "polar_yard", step = "drains_old", items = sum}
+  return true
+end
+
+-- Build and arm Polar in the background while Aquilo is being researched.
+function Y.tick(st, X)
+  if st.cfg.parallel_polar == false or not has_aquilo(st) then return end
+  if st.ship and st.ship.polar then st.standing_yard = nil; return end
+  local y = st.polar_yard
+  if not y then
+    -- Start once the inner Liner is running and Polar's weapons/reactor are unlocked.
+    if not (st.liner and st.liner.step == "run") then return end
+    if K.locked("rocket-turret") or (not st.cfg.polar_solar and K.locked("nuclear-reactor")) then return end
+    local ents, tiles = Polar.plan(not st.cfg.polar_solar)
+    if not ents then return end
+    y = {step = "pack", big = true, polar = true, hauler = true, ents = ents, tiles = tiles, out = {}}
+    st.polar_yard = y
+    E.log{event = "polar_yard", step = "drawn"}
+  end
+  if y.p and not y.p.valid then
+    E.log{event = "polar_yard", step = "lost"}
+    st.polar_yard, st.standing_yard = nil, nil
+    return
+  end
+  local can = idle_silo(st)
+  if y.step == "pack" then
+    local want = S.bill(y.ents)
+    want[STARTER], want[TILE] = 1, 0
+    for _, q in pairs(y.tiles) do if q[1] < -5 or q[1] > 4 or q[2] < -5 or q[2] > 4 then want[TILE] = want[TILE] + 1 end end
+    local mods = 0
+    for _, e in ipairs(y.ents) do mods = mods + (e.mods or 0) end
+    if mods > 0 and not K.locked("speed-module") then want["speed-module"] = mods end
+    publish(st, want)
+    if not can or (st.stock_seen and st.stock_seen[STARTER] or 0) < 1 then return end
+    y.p = E.force().create_space_platform{name = "Polar", planet = home(), starter_pack = STARTER}
+    y.step = "hub"
+    E.log{event = "polar_yard", step = "hub"}
+  elseif y.step == "hub" then
+    if not (y.p and y.p.hub) then return end
+    S.lay(y.p, y.ents, y.tiles)
+    y.step = "build"
+    E.log{event = "polar_yard", step = "build"}
+  elseif y.step == "build" then
+    local open = S.tend(y.p, y.ents)
+    Polar.tend(y.p, y.ents)
+    if open > 0 and game.tick % 300 < 60 then S.lay(y.p, y.ents, y.tiles) end
+    local want = S.missing(y.p)
+    publish(st, can and want or nil)
+    y.p.hub.request_missing_construction_materials = can
+    if open == 0 and not next(want) then
+      y.step, y.ord_t = "arm", 0
+      E.log{event = "polar_yard", step = "arm"}
+    end
+  elseif y.step == "arm" or y.step == "ready" then
+    if not (y.p and y.p.hub) then return end
+    y.p.hub.request_missing_construction_materials = can and y.step == "arm"
+    local open, roles = Polar.tend(y.p, y.ents)
+    if open > 0 and game.tick % 300 < 60 then S.lay(y.p, y.ents, y.tiles) end
+    S.spare(y.ents, "iron-plate", 0)
+    if st.cfg.polar_brew ~= false then
+      Edge.brew(y.p, y.ents, {rocket = holds(y, "iron-plate") > 1 and Polar.stores.rocket or 0})
+    end
+    local ready = open == 0 and Polar.ready(y.p, y.ents, roles)
+    if ready and y.step == "arm" then
+      y.step = "ready"
+      publish(st, nil)
+      X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out, {}, home())
+      E.log{event = "polar_yard", step = "ready", rockets = holds(y, "rocket"), mags = holds(y, Ship.AMMO)}
+      return
+    end
+    if y.step == "ready" then
+      -- Top up fuel cells if a long wait burns down the buffer below 16.
+      if not st.cfg.polar_solar and can and holds(y, "uranium-fuel-cell") < 16 and game.tick >= (y.ord_t or 0) then
+        X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out, {["uranium-fuel-cell"] = Polar.stores["uranium-fuel-cell"]}, home())
+        y.ord_t = game.tick + 7200
+      end
+      return
+    end
+    -- Order ammunition ingredients and stores on a calm cadence without colliding with Hauler flights.
+    if can and game.tick >= (y.ord_t or 0) then
+      local list, ground = {}, {}
+      for n, q in pairs(Polar.spare) do
+        if holds(y, n) < q then list[n] = q; ground[n] = q - holds(y, n) end
+      end
+      local r_have, m_have = holds(y, "rocket"), holds(y, Ship.AMMO)
+      local r_need = max(0, Polar.stores.rocket - r_have)
+      local m_need = max(0, Polar.stores[Ship.AMMO] - m_have)
+      if r_need > 0 and st.cfg.polar_brew ~= false then
+        local exp_have = holds(y, "explosives")
+        local exp_want = min(r_need, 400)
+        if exp_have < exp_want then list.explosives = exp_want; ground.explosives = exp_want - exp_have end
+        if holds(y, "iron-plate") < 600 then list["iron-plate"] = 1000 end
+      elseif r_need > 0 then
+        list.rocket = Polar.stores.rocket
+        ground.rocket = r_need
+      end
+      if m_need > 0 then
+        -- Local magazine maker caps at Ship.KEEP (1000); request finished magazines for the remainder.
+        if m_have < Ship.KEEP - 50 then
+          if holds(y, "iron-plate") < 600 then list["iron-plate"] = 1000 end
+        else
+          list[Ship.AMMO] = Polar.stores[Ship.AMMO]
+          ground[Ship.AMMO] = m_need
+        end
+      end
+      -- Bring fuel cells once most ammo is aboard so the reactor doesn't burn cells while waiting for rockets.
+      if not st.cfg.polar_solar and r_have >= Polar.least.rocket - 300 and m_have >= Polar.least[Ship.AMMO] - 400 then
+        local c_have = holds(y, "uranium-fuel-cell")
+        if c_have < Polar.stores["uranium-fuel-cell"] then
+          list["uranium-fuel-cell"] = Polar.stores["uranium-fuel-cell"]
+          ground["uranium-fuel-cell"] = Polar.stores["uranium-fuel-cell"] - c_have
+        end
+      end
+      publish(st, ground)
+      X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out, list, home())
+      y.ord_t = game.tick + 3600
+    elseif not can then
+      publish(st, nil)
+    end
+  end
+end
+
+-- Promote a pre-built Polar hull into st.ship at Aquilo discovery. Returns "ready", "commission", "wait", or nil (fall back to Polar.refit).
+function Y.promote(st, X)
+  local y = st.polar_yard
+  if not (y and y.p and y.p.valid and y.p.hub) then return nil end
+  if y.step ~= "ready" and y.step ~= "arm" then return nil end
+  -- Drain any off-world exports still aboard the old Hauler down to Nauvis pad before switching.
+  if Y.drain_old(st) then return "wait" end
+  y.p.hub.request_missing_construction_materials = false
+  X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out or {}, {}, home())
+  st.standing_yard = nil
+  st.retired_hauler = st.ship
+  st.ship = {
+    p = y.p, ents = y.ents, tiles = y.tiles, step = "ready",
+    big = true, polar = true, hauler = true, whole = true,
+    section = y.out and y.out.section or nil, slots = y.out and y.out.slots or 0,
+  }
+  local was_ready = y.step == "ready"
+  st.polar_yard = nil
+  E.log{event = "polar_yard", step = "promoted", ready = was_ready, rockets = holds(st.ship, "rocket"), mags = holds(st.ship, Ship.AMMO)}
+  return was_ready and "ready" or "commission"
+end
+
+function Y.report(st)
+  local y = st.polar_yard
+  if not y then return nil end
+  return {step = y.step, rockets = holds(y, "rocket"), mags = holds(y, Ship.AMMO)}
+end
+
+return Y

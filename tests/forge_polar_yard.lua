@@ -1,0 +1,114 @@
+-- Path: tests/forge_polar_yard.lua | Purpose: Exercise background Polar hull build, arming, export draining, and instant promotion at Aquilo discovery.
+script = {register_metatable = function() end}
+defines = {inventory = {hub_main = 1, cargo_landing_pad_main = 1, cargo_unit = 1}, cargo_destination = {surface = 1}}
+storage = {world = "nauvis"}
+game = {tick = 1000}
+
+local logs = {}
+local E = {log = function(t) logs[#logs + 1] = t end}
+local locked = {["rocket-turret"] = true, ["nuclear-reactor"] = false, ["speed-module"] = false}
+local K = {locked = function(n) return locked[n] == true end}
+local missing = {["nuclear-reactor"] = 1}
+local laid, brewed, ready = 0, 0, false
+local S = {
+  bill = function() return {["nuclear-reactor"] = 1, ["rocket-turret"] = 4} end,
+  lay = function() laid = laid + 1 end,
+  tend = function() return next(missing) and 1 or 0 end,
+  missing = function() return missing end,
+  spare = function() end,
+}
+local Ship = {AMMO = "firearm-magazine", KEEP = 1000}
+local Polar = {
+  plan = function() return {{n = "nuclear-reactor", mods = 4}}, {["6,6"] = {6, 6}} end,
+  tend = function() return next(missing) and 1 or 0, {} end,
+  ready = function() return ready end,
+  stores = {rocket = 1600, ["firearm-magazine"] = 2500, ["uranium-fuel-cell"] = 20},
+  least = {rocket = 1500, ["firearm-magazine"] = 2400},
+  spare = {["repair-pack"] = 20},
+}
+local Edge = {brew = function() brewed = brewed + 1 end}
+package.loaded.engine, package.loaded.tech, package.loaded.space = E, K, S
+package.loaded.ship, package.loaded.polar, package.loaded.edge = Ship, Polar, Edge
+
+local function make_inv(items)
+  return {
+    items = items,
+    get_item_count = function(n) return items[n] or 0 end,
+    can_insert = function() return true end,
+    insert = function(q) items[q.name] = (items[q.name] or 0) + q.count; return q.count end,
+    remove = function(q) items[q.name] = (items[q.name] or 0) - q.count end,
+  }
+end
+
+local polar_inv = make_inv({})
+local polar_p = {
+  valid = true,
+  space_location = {name = "nauvis"},
+  hub = {valid = true, request_missing_construction_materials = false, get_inventory = function() return polar_inv end},
+}
+local created = 0
+E.force = function()
+  return {create_space_platform = function() created = created + 1; return polar_p end}
+end
+
+local Y = require("polar_yard")
+
+local old_inv = make_inv({["holmium-plate"] = 100, superconductor = 60, ["firearm-magazine"] = 500})
+local pad_inv = make_inv({})
+local pod_sent = false
+local old_hub = {
+  valid = true,
+  get_inventory = function() return old_inv end,
+  create_cargo_pod = function()
+    pod_sent = true
+    local pi = make_inv({})
+    return {get_inventory = function() return pi end}
+  end,
+}
+local old_p = {valid = true, space_location = {name = "nauvis"}, hub = old_hub}
+local st = {
+  cfg = {planets = {"vulcanus", "fulgora", "gleba", "aquilo"}, parallel_polar = true},
+  silo = {valid = true, use_transitional_requests = true},
+  orbit = {step = "run"},
+  liner = {step = "run"},
+  ship = {step = "ready", p = old_p, big = true, hauler = true},
+  pad = {valid = true, get_inventory = function() return pad_inv end},
+  stock_seen = {["space-platform-starter-pack"] = 1},
+}
+local ordered = nil
+local X = {orders = function(_, _, list) ordered = list end}
+
+-- Locked rocket-turret: stays dormant.
+Y.tick(st, X)
+assert(not st.polar_yard and created == 0)
+
+-- Unlock rocket-turret: draws, creates platform, lays blueprint, builds.
+locked["rocket-turret"] = false
+Y.tick(st, X)
+assert(st.polar_yard and st.polar_yard.step == "hub" and created == 1)
+Y.tick(st, X)
+assert(st.polar_yard.step == "build" and laid == 1)
+Y.tick(st, X)
+assert(polar_p.hub.request_missing_construction_materials == true and st.standing_yard ~= nil)
+
+-- Finish build -> enters arm, brews rockets, requests explosives & plates (NOT cells yet).
+missing = {}
+Y.tick(st, X)
+assert(st.polar_yard.step == "arm")
+Y.tick(st, X)
+assert(brewed == 1 and ordered and ordered.explosives == 400 and ordered["iron-plate"] == 1000 and not ordered["uranium-fuel-cell"])
+
+-- Reach ready state -> clears orders and standing_yard.
+polar_inv.items.rocket = 1600
+polar_inv.items["firearm-magazine"] = 2500
+ready = true
+Y.tick(st, X)
+assert(st.polar_yard.step == "ready" and st.standing_yard == nil and not next(ordered))
+
+-- Promote at Aquilo discovery: first drains off-world exports off old Hauler, then swaps st.ship cleanly.
+local r1 = Y.promote(st, X)
+assert(r1 == "wait" and pod_sent and old_inv.items["holmium-plate"] == 0 and old_inv.items.superconductor == 0 and old_inv.items["firearm-magazine"] == 500)
+local r2 = Y.promote(st, X)
+assert(r2 == "ready" and st.ship.polar and st.ship.p == polar_p and st.polar_yard == nil and st.retired_hauler.p == old_p)
+
+print("ok")
