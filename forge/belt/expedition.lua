@@ -1820,7 +1820,9 @@ local function line(st)
     else s.none_t = nil end
     if AUTO and not full and not ride and st.cfg.scraps ~= false then
       local must = {}
-      for n, q in pairs(s.first or {}) do must[n] = q end
+      -- (better modules are never what a colony stands still for, though they are next in line when it has nothing else left to build: called urgent, ninety-four of them held the ship for
+      -- seventy-two thousand ticks, twice)
+      for n, q in pairs(s.first or {}) do if not n:find("%-module") then must[n] = q end end
       for n, q in pairs(t.col and X.silo_open(t) or {}) do must[n] = max(must[n] or 0, min(q, s.load[n] or 0)) end
       s.scrap_t = X.scraps(s.load, held, st.stock_seen, must) and (s.scrap_t or game.tick) or nil
       if s.scrap_t and game.tick - s.scrap_t > X.SCRAPS then full = true end
