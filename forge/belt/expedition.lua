@@ -517,7 +517,9 @@ end
 ---------------------------------------------------------------- the freighter
 local function where(st) local p = st.ship.p; return p.space_location and p.space_location.name end
 -- (`home_t` begins anew with every return: after the very first journey it did not, and no plates were ordered on the way in)
-local function fly(st, to) st.ship.to, st.ship.home_t = to, nil; st.ship.p.schedule = {current = 1, records = {{station = to, wait_conditions = {{type = "time", ticks = 4e9}}}}}; st.ship.p.paused = false; E.log{event = "ship", step = "leaves", to = to} end
+-- (and the count of magazines over a planet with every departure: `homeward` still knew those of the last visit. A ship that came with fewer took that for a loss, turned
+-- round where it stood, and left the engineer waiting beside a finished rocket for another seventy thousand ticks)
+local function fly(st, to) st.ship.to, st.ship.home_t, st.ship.mags = to, nil, nil; st.ship.p.schedule = {current = 1, records = {{station = to, wait_conditions = {{type = "time", ticks = 4e9}}}}}; st.ship.p.paused = false; E.log{event = "ship", step = "leaves", to = to} end
 local function fuel(st)
   local s = st.ship
   if s.polar then for _, e in ipairs(s.ents) do if e.role == "water" and e.e and e.e.valid then return Polar.reach(s.p, {water = e.e}) end end end
@@ -584,6 +586,7 @@ local function homeward(st)
   if game.tick - m.t > 3600 then worse = n < m.n - 10 or n < X.BACK - 40; m.n, m.t = n, game.tick end
   return X.fit(st, X.BACK, 0.75) or worse and X.fit(st, 350, 0.75), worse and n < X.BACK and X.fit(st, 350, 0.75)
 end
+X.homeward, X.fly = homeward, fly
 -- What the ground needs for the colonies, as soon as the labs know requester chests: whether the freighter still has to be built or has long been waiting. (It was
 -- once part of building the ship. One that stood before that research was through never got any refined concrete, and the first foundry on Vulcanus waited for ever.)
 local function ground(st)
@@ -815,6 +818,19 @@ end
 
 -- What the hub asks of the ground below, beside its own needs.
 -- (a silo works through the slots from the first to the last: `ahead` holds what has to be loaded before everything else)
+-- Of what is asked of home, the kinds that lie there for a whole rocket (or for all that is missing): those go first. nil when that is all or none of them.
+-- (A finished rocket stood for fifty thousand ticks with ninety electric engines in it and waited for ten more, beside two thousand slabs of concrete and a thousand plates of steel that were
+-- on the same list. What is short is asked for as soon as the rest is up: a list nothing comes of is written anew.)
+function X.ready_first(list, held, stock, per_rocket)
+  local ready, some, short = {}, false, false
+  for n, q in pairs(list) do
+    local miss = q - held(n)
+    if miss <= 0 then ready[n] = true
+    elseif stock(n) >= min(miss, per_rocket(n)) then ready[n], some = true, true
+    else short = true end
+  end
+  return some and short and ready or nil
+end
 local function rows(sec, list, from, least, ahead, st)
   local names, i = {}, 0
   for n in pairs(list) do names[#names + 1] = n end
@@ -822,6 +838,10 @@ local function rows(sec, list, from, least, ahead, st)
   table.sort(names, function(a, b) local p, q = rank(a), rank(b); if p ~= q then return p < q end return a < b end)
   -- (a rocket begins only when all of its smallest load lies where robots see it. Home keeps some five hundred plates there and was asked for a thousand at a time: they never came)
   local net = st.silo and st.silo.valid and st.silo.surface.find_logistic_network_by_position(st.silo.position, st.silo.force)
+  if net and not least and from == (storage.world or "nauvis") and st.cfg and st.cfg.ready_first ~= false then
+    local ready = X.ready_first(list, function(n) return holds(st, n) end, function(n) return net.get_item_count(n) end, function(n) return max(1, floor(LIFT / prototypes.item[n].weight)) end)
+    if ready then local some = {}; for _, n in ipairs(names) do if ready[n] then some[#some + 1] = n end end; names = some end
+  end
   for _, n in ipairs(names) do
     i = i + 1
     local miss = max(1, list[n] - holds(st, n))

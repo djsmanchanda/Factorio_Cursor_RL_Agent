@@ -56,6 +56,19 @@ assert(not X.ride_lacks(col, {pipe = 20}, {}), "nothing else is waited for")
 col.hand.away = true; assert(not X.ride_lacks(col, {["rocket-fuel"] = 100}, {}), "nobody waits there")
 col.hand.away, col.silo.rocket_parts = false, 50; assert(not X.ride_lacks(col, {["rocket-fuel"] = 100}, {}), "his rocket stands ready")
 
+-- What the last visit left in the magazines says nothing about this one: a ship that comes with fewer stays, and flees only from what happens while it is there.
+local mags = 520
+local hull = {valid = true, space_location = {name = "vulcanus"}, hub = {valid = true, get_inventory = function() return {get_item_count = function(n) return n == "firearm-magazine" and mags or 0 end} end}}
+local gun = {n = "gun-turret", e = {valid = true, health = 400, max_health = 400, get_inventory = function() return {get_item_count = function() return 10 end, is_empty = function() return false end} end}}
+local trip = {ship = {p = hull, ents = {gun}}}
+package.loaded.ship.reach, package.loaded.ship.REACH = function() return 9 end, 1
+X.BACK, game.tick = 450, 100000
+X.homeward(trip); game.tick = game.tick + 90000
+X.fly(trip, "nauvis"); X.fly(trip, "vulcanus"); mags = 420
+local _, flee = X.homeward(trip); assert(not flee, "it has only just arrived")
+game.tick, mags = game.tick + 4000, 380
+_, flee = X.homeward(trip); assert(flee, "forty gone in a minute, and nothing to replace them")
+
 -- Utility packs wait for the first colony's silo, not for ever and not without a journey.
 local far = {cfg = {utility_late = true, planets = {"vulcanus"}}, t0 = 0, trips = {}}
 game.tick = 1000000
@@ -65,4 +78,13 @@ far.trips[1].col.silo = {valid = true}; assert(not X.first_silo(far))
 far.trips = {}; game.tick = 2400001; assert(not X.first_silo(far), "not for ever")
 game.tick = 1000000; far.cfg.planets = nil; assert(not X.first_silo(far))
 far.cfg = {planets = {"vulcanus"}}; assert(not X.first_silo(far), "off")
+
+-- Rockets are filled with what lies there before one is begun with what does not.
+local stock = {concrete = 2600, engine = 80, plate = 40, chip = 300}
+local function ready(list, held) return X.ready_first(list, function(n) return held and held[n] or 0 end, function(n) return stock[n] or 0 end, function(n) return n == "concrete" and 100 or 200 end) end
+local r = assert(ready({concrete = 1000, engine = 190, plate = 40, chip = 300}))
+assert(r.concrete and r.chip and r.plate and not r.engine, "eighty engines of a hundred and ninety wait, forty plates are all there is to bring")
+assert(not ready({engine = 190}), "nothing else is left: then it begins with what there is")
+assert(not ready({concrete = 1000, chip = 300}), "all of it is ready")
+assert(not ready({concrete = 1000, engine = 190}, {concrete = 1000}), "the concrete is aboard")
 print("ok")

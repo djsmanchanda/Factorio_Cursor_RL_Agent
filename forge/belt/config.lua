@@ -179,6 +179,7 @@ M.defaults = {
   -- Habits of the opening, tried on rich-4 with this drawing, one run each. No pause and an early exoskeleton: first landing at tick 1,345,000, and none by 1,650,000 with neither. With `fuel_fast`
   -- besides, the engineer was home at 1,575,000, and not by 1,645,000 without. Fewer modules, no reserve of engines and a smaller hopper on top: 113,000 later. On rich-1 all of it landed at
   -- 1,275,000, the larger drawing with the old habits at 1,458,000.
+  ready_first = true,                      -- ships load what lies ready for a whole rocket before what is short (expedition.lua)
   tile_hold = true,                        -- no platform tiles beyond what is drawn while structures are short (ahead.lua)
   silo_share = 0.8,                        -- of what the silo eats at full speed: the mines and furnaces that are built before it, the rest after the first platform
   utility_late = false,                    -- the row for utility packs only once the first colony has its silo
