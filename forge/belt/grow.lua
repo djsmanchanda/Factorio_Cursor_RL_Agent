@@ -23,23 +23,30 @@ local function area(st, key, kind)
 end
 local function learn(st)
   st.areas = st.areas or {}
+  local prefix = true
   for i = (st.learnt or 0) + 1, #st.units do
     local u = st.units[i]
-    if not u.done then return end
-    st.learnt = i
-    if not SKIP[u.kind] and not u.swap and not u.mods and not u.remove then
-      local row = area(st, u.kind, u.kind)
-      -- drills that came later get the same treatment as the first ones
-      if u.kind:find("%-mine$") and row.step > 0 then row.step = 0; row.full = nil end
-      for _, e in pairs(u.ents) do
-        local r = {n = e.n, x = e.x, y = e.y, d = e.d, io = e.io, recipe = e.recipe, ent = st.hand and e or nil}
-        if WORKER[e.n] then
-          local part = u.kind:match("%-(mine)$") or u.kind:match("%-(smelt)$")
-          local a = e.recipe and area(st, u.kind .. "/" .. e.recipe, u.kind) or row
-          a.work[#a.work + 1] = r
-          a.makes = part == "mine" and "ore " .. u.kind:sub(1, -6) or part == "smelt" and u.gives or e.recipe and prototypes.recipe[e.recipe].products[1].name or e.n == "pumpjack" and "crude-oil" or nil
-        elseif e.n == "inserter" then row.arms[#row.arms + 1] = r
-        elseif FAST[e.n] then r.lane = u.lane; row.belts[#row.belts + 1] = r end
+    if not u.done then
+      prefix = false
+    else
+      if prefix then st.learnt = i end
+      if not u._learnt then
+        u._learnt = true
+        if not SKIP[u.kind] and not u.swap and not u.mods and not u.remove then
+          local row = area(st, u.kind, u.kind)
+          -- drills that came later get the same treatment as the first ones
+          if u.kind:find("%-mine$") and row.step > 0 then row.step = 0; row.full = nil end
+          for _, e in pairs(u.ents) do
+            local r = {n = e.n, x = e.x, y = e.y, d = e.d, io = e.io, recipe = e.recipe, ent = st.hand and e or nil}
+            if WORKER[e.n] then
+              local part = u.kind:match("%-(mine)$") or u.kind:match("%-(smelt)$")
+              local a = e.recipe and area(st, u.kind .. "/" .. e.recipe, u.kind) or row
+              a.work[#a.work + 1] = r
+              a.makes = part == "mine" and "ore " .. u.kind:sub(1, -6) or part == "smelt" and u.gives or e.recipe and prototypes.recipe[e.recipe].products[1].name or e.n == "pumpjack" and "crude-oil" or nil
+            elseif e.n == "inserter" then row.arms[#row.arms + 1] = r
+            elseif FAST[e.n] then r.lane = u.lane; row.belts[#row.belts + 1] = r end
+          end
+        end
       end
     end
   end
@@ -224,7 +231,7 @@ local PROD_MOD = {"productivity-module", "productivity-module-2"}
 local PROD_SHOP = {["processing-unit"] = true, ["low-density-structure"] = true, ["rocket-fuel"] = true}
 local PROD_AREAS = {
   "lab",
-  "c-processing/processing-unit", "c-structure/low-density-structure", "c-fuel/rocket-fuel",
+  "c-processing/processing-unit", "c-structure/low-density-structure", "c-rocketfuel/rocket-fuel",
   "purple/production-science-pack", "c-utility/utility-science-pack", "blue/chemical-science-pack",
   "c-advanced/advanced-circuit", "advanced/advanced-circuit",
 }
@@ -244,7 +251,7 @@ local function prods(st)
     if not inv or #inv == 0 or inv.get_item_count(item) >= #inv then return false end
     if inv.get_item_count(PROD_MOD[2]) >= #inv then return false end
     if s.find_entities_filtered{name = "item-request-proxy", position = m.position, radius = 0.5, limit = 1}[1] then return false end
-    return inv.can_insert{name = item, count = 1}
+    return inv.can_insert{name = item, count = 1} or (tier > 1 and inv.get_item_count(PROD_MOD[1]) > 0)
   end
   local list, slots, tag = {}, 0, nil
   local function push(n, x, y, m)
@@ -306,9 +313,9 @@ end
 -- Utility packs set the pace of the way to Aquilo, and structures that of utility packs. The search above starts from what most labs miss: that was always another pack, and while
 -- anything is being built it does not start at all. Two and a half million ticks long every structure machine worked without a pause and one utility machine in four stood
 -- without structures, with the labs at a tenth of what they can do. These two areas are looked at by themselves, a step at a time.
-local PACE = {"c-structure/low-density-structure", "c-utility/utility-science-pack"}
+local PACE = {"c-structure/low-density-structure", "c-utility/utility-science-pack", "c-rocketfuel/rocket-fuel"}
 local function pace(st, open_line, power_up)
-  if st.cfg.pace == false or not (st.hand and st.crew_up and st.miles.utility) or K.locked("speed-module") then return end
+  if st.cfg.pace == false or not (st.hand and st.crew_up and (st.miles.utility or st.silo and st.silo.valid)) or K.locked("speed-module") then return end
   if game.tick - (st.pace_t or -1e9) < 7200 or (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
   for _, key in ipairs(PACE) do
     local a = st.areas[key]

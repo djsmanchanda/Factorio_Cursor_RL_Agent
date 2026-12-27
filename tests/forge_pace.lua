@@ -31,3 +31,62 @@ assert(third({down, {world = "gleba", step = "find"}, {world = "aquilo", step = 
 assert(third({down, {world = "gleba", step = "run", col = {landed = 5}}, {world = "aquilo", step = "find"}}) == "speed-module-2")
 storage.F, st.cfg.planets, st.trips = nil, nil, nil
 st.cfg.pace = false; a.step = 0; tick(30000); assert(not log, "switched off")
+
+-- Regressions: learn() skips past an earlier undone unit; c-rocketfuel/rocket-fuel gets prod modules and pace;
+-- Prod1 -> Prod2 swap works even when module inventory is full of Prod1.
+prototypes.entity["lab"] = {module_inventory_size = 2}
+prototypes.entity["assembling-machine-2"] = {module_inventory_size = 2}
+prototypes.recipe["rocket-fuel"] = {ingredients = {}, products = {{name = "rocket-fuel"}}}
+local function fake_mod_ent(p1, p2, can_ins)
+  local inv = {
+    get_item_count = function(n) return n == "productivity-module" and p1 or n == "productivity-module-2" and p2 or 0 end,
+    can_insert = function() return can_ins end,
+  }
+  setmetatable(inv, {__len = function() return 2 end})
+  return {valid = true, status = 1, position = {x = 0, y = 0}, get_inventory = function() end, get_module_inventory = function() return inv end}
+end
+local fuel_e = fake_mod_ent(0, 0, true)
+fuel_e.status = 3 -- idle so pace() does not race prods() on the same tick
+local lab_e = fake_mod_ent(2, 0, false) -- full of Prod1: can_insert returns false, yet Prod2 upgrade must still trigger
+package.loaded.engine.surface = function()
+  return {
+    find_entity = function(_, p) return p[1] == 20 and fuel_e or lab_e end,
+    find_entities_filtered = function() return {} end,
+  }
+end
+local st2 = {
+  cfg = {upgrade = true, plan_every = 60, grow_blend = 1, grow_every = 1e9, planets = {"vulcanus", "gleba", "aquilo"}},
+  t0 = 0, lab_up = true, hand = {}, crew_up = true, miles = {utility = 1},
+  silo = {valid = true}, queue = {}, active = {}, learnt = 0,
+  trips = {{world = "vulcanus", col = {landed = 1}}, {world = "gleba", col = {landed = 2}}, {world = "aquilo", step = "find"}},
+  units = {
+    {kind = "deferred", done = nil, ents = {}},
+    {kind = "c-rocketfuel", done = 100, ents = {{n = "assembling-machine-2", x = 20, y = 0, recipe = "rocket-fuel", e = fuel_e}}},
+    {kind = "lab", done = 100, ents = {{n = "lab", x = 1, y = 0, e = lab_e}}},
+  },
+  stock_seen = {["advanced-circuit"] = 200, ["processing-unit"] = 100},
+  areas = {},
+}
+storage.F = st2
+locked["productivity-module"], locked["productivity-module-2"] = nil, nil
+game.tick, log, mods = 36000, nil, {}
+G.tick(st2, function() end, function() end)
+assert(st2.areas["c-rocketfuel/rocket-fuel"], "learn() must not stall behind an earlier undone unit")
+assert(log and log.area == "lab" and log.step == "productivity-module-2", "full Prod1 labs must upgrade to Prod2")
+-- Once labs hold Prod2, c-rocketfuel/rocket-fuel receives Prod2 as well
+lab_e = fake_mod_ent(0, 2, false)
+st2.units[3].ents[1].e = lab_e
+st2.units[#st2.units] = {kind = "done-prod", done = 36000, ents = {}}
+game.tick, log, mods = 36600, nil, {}
+G.tick(st2, function() end, function() end)
+assert(log and log.area == "c-rocketfuel/rocket-fuel" and log.step == "productivity-module-2", "c-rocketfuel/rocket-fuel must receive productivity modules")
+-- And when c-rocketfuel/rocket-fuel is >= 90% busy, pace() upgrades it
+fuel_e = fake_mod_ent(0, 2, false)
+fuel_e.status = 1
+st2.units[2].ents[1].e = fuel_e
+st2.areas["c-rocketfuel/rocket-fuel"].work[1].e = fuel_e
+st2.units[#st2.units] = {kind = "done-prod", done = 36600, ents = {}}
+game.tick, log, mods = 45000, nil, {}
+G.tick(st2, function() end, function() end)
+assert(log and log.pace and log.area == "c-rocketfuel/rocket-fuel", "busy c-rocketfuel/rocket-fuel must be paced")
+storage.F = nil

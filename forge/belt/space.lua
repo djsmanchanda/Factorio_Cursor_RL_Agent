@@ -475,7 +475,7 @@ function S.tick(st, promote)
       for _, id in ipairs(st.queue) do local u = st.units[id]; if u.kind == t_row then tile_stage = u.stage; break end end
       for _, id in ipairs(st.queue) do
         local u = st.units[id]
-        if u.kind == st.D2.silo.key or u.kind == t_row or u.kind == t_belt
+        if u.kind == st.D2.silo.key or u.kind == "pad" or u.kind == "pad-belt" or u.kind == t_row or u.kind == t_belt
           or (tile_stage and u.stage and u.stage <= tile_stage and u.stage >= tile_stage - 1
             and ((u.kind == "lane" and (u.tag == "steel-plate" or u.tag == "copper-plate")) or u.kind:find(cu_pat)))
           or pack(u) then

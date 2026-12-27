@@ -21,7 +21,7 @@ assert(not H.in_vain(h, mall, 5000)); h.stand = nil; assert(not H.in_vain(h, mal
 -- what has run out is forgotten
 assert(H.in_vain(h, mall, 6300)); local n = 0; for _ in pairs(h.dull) do n = n + 1 end; assert(n == 1, n)
 -- what something waits for stays urgent once it is marked on the ground, whatever kind it is; the rest of a factory is not
-assert(H.urgent{kind = "camp"} and H.urgent{kind = "freight"} and H.urgent{kind = "shop", first = true})
+assert(H.urgent{kind = "camp"} and H.urgent{kind = "freight"} and H.urgent{kind = "pad"} and H.urgent{kind = "shop", first = true})
 assert(not H.urgent{kind = "shop"} and not H.urgent{kind = "c-iron3-mine", first = false})
 -- the chest of a bench: with nothing short it counts for more the longer it is empty
 local st, bench = {short = {}}, {give = {["processing-unit"] = 0.15}}

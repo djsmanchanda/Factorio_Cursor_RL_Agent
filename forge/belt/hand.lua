@@ -478,8 +478,8 @@ function H.plan(st)
       -- The first crude oil teaches how to refine it, and everything up to blue science waits for that. (The first pumpjack was ready within ten thousand ticks and then lay in the bag
       -- for forty thousand, because there was always something to build nearer by.)
       if u.kind == "jack" and K.locked("oil-refinery") then for i = n0 + 1, #todo do local q = todo[i]; q.hot = true; q.port = q.t == "build" and (pocket[q.item] or 0) > 0 and (pocket.pumpjack or 0) > 0 or nil end end
-      if u.kind == "robots" or u.waited and not st.crew_up or st.D2 and st.D2.silo and u.kind == st.D2.silo.key then for i = n0 + 1, #todo do local q = todo[i]
-        if q.t == "load" and (pocket[q.item] or 0) >= min(q.l.q, 5) or q.t == "build" and (q.item == "roboport" or q.item == "rocket-silo") and (pocket[q.item] or 0) > 0 then q.port = true end
+      if u.kind == "robots" or u.kind == "pad" or u.waited and not st.crew_up or st.D2 and st.D2.silo and u.kind == st.D2.silo.key then for i = n0 + 1, #todo do local q = todo[i]
+        if q.t == "load" and (pocket[q.item] or 0) >= min(q.l.q, 5) or q.t == "build" and (q.item == "roboport" or q.item == "rocket-silo" or q.item == "cargo-landing-pad") and (pocket[q.item] or 0) > 0 then q.port = true end
       end end
     end
     local cn, cf, ch = {}, {}, {}
@@ -1308,7 +1308,7 @@ end
 -- An errand that comes to nothing: arrived, and there is nothing to put down or take. For ten seconds that can be a matter of waiting; then the same place is left alone for a minute.
 -- (The nearest errand always won again: one engineer stood for two hundred thousand ticks before a full chest of the mall with parts for it, and a half loaded rocket waited.)
 -- What the engineer builds and fetches for before all that merely lies nearer: a camp, a rocket's load, and whatever was moved to the front of the queue (`promote`, control.lua).
-function H.urgent(u) return u.kind == "camp" or u.kind == "freight" or u.first or nil end
+function H.urgent(u) return u.kind == "camp" or u.kind == "freight" or u.kind == "pad" or u.first or nil end
 -- What the rest of the factory runs on: a well that is not joined up, or its pipe.
 function H.vital(u) return u.kind:find("crude$") ~= nil or u.kind:find("jack$") ~= nil end
 -- What such a place is worth once its parts have lain in the bag for five minutes, `way` ticks off: more than anything that merely lies nearer. (Three pipes to a well three hundred and seventy
