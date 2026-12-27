@@ -473,8 +473,12 @@ def service(args):
            "-p", "Delegate=cpu", "-p", "DelegateSubgroup=manager",
            "-p", "KillMode=control-group", "-p", "Nice=10" if desktop else "Nice=5",
            "-p", "CPUWeight=15" if desktop else "CPUWeight=70", "-p", "IOWeight=20",
-           "--setenv=FORGE_LAB=" + str(forge.LAB), sys.executable, "-u", str(code / "fifo.py"), "work",
-           "--limit", str(args.limit), "--memory", str(args.memory), "--gap", str(args.gap), "--mode", args.mode]
+           "--setenv=FORGE_LAB=" + str(forge.LAB)]
+    for key in ("FORGE_TEMP_STOP", "FORGE_CPU_PSI"):
+        if os.environ.get(key):
+            cmd.append(f"--setenv={key}={os.environ[key]}")
+    cmd.extend([sys.executable, "-u", str(code / "fifo.py"), "work",
+           "--limit", str(args.limit), "--memory", str(args.memory), "--gap", str(args.gap), "--mode", args.mode])
     cmd.extend("--" + key for key in ("refill", "once", "desktop") if getattr(args, key))
     subprocess.run(cmd, check=True)
 

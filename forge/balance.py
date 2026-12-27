@@ -92,14 +92,18 @@ class Balance:
         ceiling = min(limit, 1 if mode == "single" else max(1, len(os.sched_getaffinity(0)) - 2))
         if self.target > ceiling:
             self.target, self.baseline = ceiling, None
-        # On Starship, 95 °C occurs at moderate load. Limit work before pausing it.
+        # On Starship, 95 °C occurs at moderate load. Limit work before pausing it unless operator overrides FORGE_TEMP_STOP.
         laptop = self.starship and sensors
         hot, stop = (80, 84) if self.desktop else (89, 93)
         if laptop:
             hot = stop = 97
         limited = laptop and temp >= 93
+        if os.environ.get("FORGE_TEMP_STOP"):
+            hot = stop = float(os.environ["FORGE_TEMP_STOP"])
+            limited = False
         low_ram = health["available_gib"] < (6 if self.desktop else 3)
-        busy = (cpu or 0) >= (8 if self.desktop else 25) or (mem or 0) >= 0.5
+        cpu_limit = float(os.environ["FORGE_CPU_PSI"]) if os.environ.get("FORGE_CPU_PSI") else (8 if self.desktop else 25)
+        busy = (cpu or 0) >= cpu_limit or (mem or 0) >= 0.5
         hard = low_ram or (mem or 0) >= 2 or (temp or 0) >= stop
         warning = busy or (temp or 0) >= hot
         self.cool = self.cool + 1 if sensors and not (warning or low_ram) else 0
