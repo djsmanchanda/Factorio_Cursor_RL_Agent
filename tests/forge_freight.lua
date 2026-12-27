@@ -1,8 +1,10 @@
 -- Path: tests/forge_freight.lua | Purpose: Exercise the real landing bill, repacker and engineer against small inventories.
 game, storage = {tick = 20000}, {}
-defines = {inventory = {hub_main = 1, chest = 2, rocket_silo_rocket = 3}, rocket_silo_status = {rocket_ready = 7}}
+defines = {cargo_destination = {surface = 1}, inventory = {hub_main = 1, chest = 2, rocket_silo_rocket = 3}, rocket_silo_status = {rocket_ready = 7}}
 prototypes = {item = setmetatable({}, {__index = function() return {stack_size = 100, weight = 1000} end}), entity = {character = {}}}
 for _, n in ipairs{"terrain","router","space","blocks","frame","design","fleet","camp","handoff","ship","gleba","fulgora","aquilo","polar","nuclear","edge","exports"} do package.loaded[n] = {} end
+package.loaded.polar = {stores = {rocket = 1300, ["firearm-magazine"] = 2000, ["uranium-fuel-cell"] = 20}, spare = {["repair-pack"] = 20}}
+package.loaded.ship.AMMO, package.loaded.ship.SPARE = "firearm-magazine", {inserter = 2}
 local surface = {entity_prototype_collides = function() return false end, find_non_colliding_position = function(_, p) return {x=p[1], y=p[2]} end}
 local logs = {}
 package.loaded.engine = {
@@ -219,4 +221,87 @@ elseif case == "pickup" then
   assert(h.doing=="rocket" and h.final.x==300)
   act(300)
   assert(cargo[gear]==598 and pocket[gear]==0 and st.units[1].loads[1].q==0)
+elseif case == "delivery" then
+  -- The pack the labs are out of is worth a small load; what the pad is full of is worth none.
+  local EM, V = "electromagnetic-science-pack", "metallurgic-science-pack"
+  storage.world = "nauvis"
+  local lying = {}
+  st.pad = {valid = true, get_inventory = function() return inventory(lying) end}
+  st.outer_in, st.bare = {[EM] = 5}, {[EM] = 0.5, [V] = 0}
+  assert(X.starved(st, EM) and not X.starved(st, V), "half of the labs hold none, and none is about")
+  lying[EM] = 50; assert(not X.starved(st, EM), "enough lies on the pad"); lying[EM] = 0
+  aboard[EM] = 50; assert(not X.starved(st, EM), "the hauler brings some"); aboard[EM] = nil
+  local cargo = {[EM] = 60}
+  st.liner = {p = {valid = true, hub = {get_inventory = function() return inventory(cargo) end}}}
+  assert(not X.starved(st, EM), "the liner brings some"); cargo[EM] = 0
+  st.outer_in[EM] = nil; assert(not X.starved(st, EM), "the first ones are another matter"); st.outer_in[EM] = 5
+  package.loaded.exports.pick = function() end
+  local worth = upvalue(upvalue(X.tick, "line"), "worth")
+  local function lies(world, pack, q) return {world = world, step = "run", first = 1, col = {want = {}, stock_seen = {[pack] = q}, silo = {valid = true}}} end
+  C.PLANET.fulgora, C.PLANET.vulcanus = {PACK = EM, LOAD = 400, SPARE = {}}, {PACK = V, LOAD = 400, SPARE = {}}
+  st.trips = {}
+  assert(worth(st, lies("fulgora", EM, 212)) and not worth(st, lies("fulgora", EM, 40)))
+  st.bare[EM] = 0; assert(not worth(st, lies("fulgora", EM, 212)), "with enough at home a full load is waited for")
+  assert(worth(st, lies("vulcanus", V, 900))); lying[V] = 400
+  assert(not worth(st, lies("vulcanus", V, 900)), "nobody wants more of these")
+  -- What comes down over home is counted once, whatever stays in the hold.
+  local receive = upvalue(X.tick, "receive")
+  st.liner, st.ship.p.space_location = nil, nil
+  aboard[EM] = 300; receive(st); st.ship.p.space_location = {name = "nauvis"}; receive(st)
+  aboard[EM] = 180; receive(st); receive(st)
+  st.ship.p.space_location = nil; aboard[EM] = 170; receive(st); aboard[EM] = 100; receive(st)
+  assert(st.received[EM] == 130, "a hundred and twenty over home, ten as it left, none that rotted on the way")
+elseif case == "hold" then
+  -- The ship to Aquilo: what it has no use for goes down, and nothing is launched for which there is no slot.
+  storage.world, game.tick = "nauvis", 60000
+  local fits, tidy = upvalue(step.commission, "fits"), X.tidy
+  local free, below, sent = 5, {}, {}
+  for k in pairs(aboard) do aboard[k] = nil end
+  aboard["firearm-magazine"], aboard.belt, aboard.inserter, aboard.rocket = 250, 54, 15, 100
+  local inv = inventory(aboard); inv.count_empty_stacks = function() return free end
+  hub.get_inventory = function() return inv end
+  local want = {["firearm-magazine"] = 900, rocket = 800, ["rocket-turret"] = 4}
+  local go = fits(st, want)
+  assert(go["rocket-turret"] == 4 and go.rocket == 200 and go["firearm-magazine"] == 50, "turrets first, then two stacks of rockets, and magazines fill up their stack")
+  free = 2; go = fits(st, want); assert(not go["rocket-turret"] and not go.rocket and go["firearm-magazine"] == 50)
+  free = 60; go = fits(st, want); assert(go.rocket == 800 and go["firearm-magazine"] == 900)
+  local ghosts = {{ghost_name = "belt"}, {ghost_name = "belt"}}
+  st.ship.p.surface = {find_entities_filtered = function() return ghosts end}
+  st.ship.p.space_location = {name = "nauvis"}
+  local room = true
+  st.pad = {valid = true, get_inventory = function() return {can_insert = function() return room end} end}
+  hub.create_cargo_pod = function() return {get_inventory = function() return inventory(sent) end} end
+  assert(tidy(st) and sent.belt == 52 and sent.inserter == 13 and not sent.rocket and aboard.belt == 2, "what the hull still takes, its spares and its ammunition stay")
+  assert(not tidy(st), "nothing more")
+  aboard.belt, room = 50, false; assert(not tidy(st) and aboard.belt == 50, "the pad is full")
+  -- Seven hundred of its rockets are made on board, in two batches; the rest comes up finished.
+  local brew, orders = upvalue(step.commission, "brew"), {}
+  X.freight = function(_, items) orders[#orders + 1] = items end
+  st.cfg, st.stock_seen, st.queue, st.active, free = st.cfg or {}, {explosives = 400}, {}, {}, 60
+  aboard.rocket, aboard.explosives, aboard["iron-plate"] = 100, nil, 100
+  st.ship.ents = {{n = "assembling-machine-2", recipe = "firearm-magazine"}}
+  assert(brew(st) == 350 and #orders == 1 and orders[1].explosives == 350 and orders[1]["iron-plate"] == 600)
+  assert(brew(st) == 350 and #orders == 1, "what is in the air is not ordered again")
+  aboard.explosives, game.tick = 40, game.tick + 8000
+  assert(brew(st) == 40 and #orders == 2 and orders[2].explosives == 350)
+  aboard.explosives, game.tick = 0, game.tick + 8000
+  assert(brew(st) == 0 and #orders == 2, "and then it is done")
+  local later = upvalue(step.commission, "polar_stores")(st, {})
+  assert(later.rocket == 600 and later.explosives == 150 and later["iron-plate"] == 300, "on later rounds too")
+  -- Of what is free its own stores come first: what they still take is not there for a colony.
+  local due = upvalue(upvalue(X.tick, "line"), "berth")
+  aboard.rocket, aboard["firearm-magazine"], aboard["uranium-fuel-cell"], free = 600, 1000, 20, 25
+  st.ship.polar = true
+  assert(due(st, {world = "gleba"}) > due(st, {world = "aquilo"}) + 15)
+  aboard.rocket = 1580; local small = upvalue(step.commission, "polar_stores")(st, {})
+  assert(not small.explosives and not small["iron-plate"], "nothing to brew, nothing in the way")
+  -- An order is not written anew before the silo had time to fill a rocket, and what lies at home stands in front.
+  local again, wrote = upvalue(step.wait, "again"), {}
+  for i = 1, 20 do if debug.getupvalue(again, i) == "orders" then debug.setupvalue(again, i, function(_, _, _, _, _, ahead) wrote[#wrote + 1] = ahead end) end end
+  st.stock_seen["firearm-magazine"], aboard["firearm-magazine"] = 900, 100
+  for _ = 1, 3 do again(st, st.ship, {["firearm-magazine"] = 900, ["solid-fuel"] = 40}) end
+  assert(#wrote == 1 and wrote[1]["firearm-magazine"] and not wrote[1]["solid-fuel"])
+  st.cfg.polar_brew, st.ship.brew = false, nil
+  assert(upvalue(step.commission, "polar_stores")(st, {}).rocket == 1300)
+  assert(brew(st) == 0 and #orders == 2)
 else error(case) end

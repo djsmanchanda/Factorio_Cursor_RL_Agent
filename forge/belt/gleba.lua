@@ -445,7 +445,6 @@ function G.draw(col, a, b)
     for _, u in ipairs(late) do u.deps[lit.id] = true end
   end
   C.silo(col)
-  Fiber.draw(col, F)
   return true
 end
 C.PLANET.gleba = G

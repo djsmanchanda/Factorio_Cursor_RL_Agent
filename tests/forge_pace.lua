@@ -31,12 +31,22 @@ assert(third({down, {world = "gleba", step = "find"}, {world = "aquilo", step = 
 assert(third({down, {world = "gleba", step = "run", col = {landed = 5}}, {world = "aquilo", step = "find"}}) == "speed-module-2")
 storage.F, st.cfg.planets, st.trips = nil, nil, nil
 st.cfg.pace = false; a.step = 0; tick(30000); assert(not log, "switched off")
+-- A row behind a piece that was put off for later is learnt all the same, and that piece as soon as it stands. Fuel for rockets is raised as soon as there is a silo.
+st.cfg.pace, st.miles, st.silo, st.pace_t, a.full = nil, {}, {valid = true}, nil, true
+prototypes.recipe["rocket-fuel"] = {ingredients = {}, products = {{name = "rocket-fuel"}}}
+local burn, open_ = {kind = "burn", stage = 9, ents = {}}, {kind = "c-other", ents = {}}
+local fuel = {kind = "c-rocketfuel", done = 1, ents = {{n = "assembling-machine-2", x = 2, y = 0, recipe = "rocket-fuel"}}}
+st.units, st.learnt, st.learn_late = {{kind = "belt", ents = {}, done = 1}, burn, fuel, open_, {kind = "c-last", done = 1, ents = {}}}, 1, nil
+tick(60000)
+assert(st.areas["c-rocketfuel/rocket-fuel"] and log and log.area == "c-rocketfuel/rocket-fuel" and log.pace, "its row waits behind steam modules nobody has time for")
+assert(st.learnt == 3 and #st.learn_late == 1, "what is being built now is still waited for")
+burn.done, open_.done = 1, 1; tick(60600)
+assert(st.learnt >= 5 and #st.learn_late == 0 and st.areas.burn)
 
--- Regressions: learn() skips past an earlier undone unit; c-rocketfuel/rocket-fuel gets prod modules and pace;
+-- Regressions: learn() skips past a deferred unit; c-rocketfuel/rocket-fuel gets prod modules and pace;
 -- Prod1 -> Prod2 swap works even when module inventory is full of Prod1.
 prototypes.entity["lab"] = {module_inventory_size = 2}
 prototypes.entity["assembling-machine-2"] = {module_inventory_size = 2}
-prototypes.recipe["rocket-fuel"] = {ingredients = {}, products = {{name = "rocket-fuel"}}}
 local function fake_mod_ent(p1, p2, can_ins)
   local inv = {
     get_item_count = function(n) return n == "productivity-module" and p1 or n == "productivity-module-2" and p2 or 0 end,
@@ -60,7 +70,7 @@ local st2 = {
   silo = {valid = true}, queue = {}, active = {}, learnt = 0,
   trips = {{world = "vulcanus", col = {landed = 1}}, {world = "gleba", col = {landed = 2}}, {world = "aquilo", step = "find"}},
   units = {
-    {kind = "deferred", done = nil, ents = {}},
+    {kind = "deferred", stage = 9, done = nil, ents = {}},
     {kind = "c-rocketfuel", done = 100, ents = {{n = "assembling-machine-2", x = 20, y = 0, recipe = "rocket-fuel", e = fuel_e}}},
     {kind = "lab", done = 100, ents = {{n = "lab", x = 1, y = 0, e = lab_e}}},
   },
@@ -69,15 +79,15 @@ local st2 = {
 }
 storage.F = st2
 locked["productivity-module"], locked["productivity-module-2"] = nil, nil
-game.tick, log, mods = 36000, nil, {}
+game.tick, log, mods = 72000, nil, {}
 G.tick(st2, function() end, function() end)
-assert(st2.areas["c-rocketfuel/rocket-fuel"], "learn() must not stall behind an earlier undone unit")
+assert(st2.areas["c-rocketfuel/rocket-fuel"], "learn() must not stall behind an earlier deferred unit")
 assert(log and log.area == "lab" and log.step == "productivity-module-2", "full Prod1 labs must upgrade to Prod2")
 -- Once labs hold Prod2, c-rocketfuel/rocket-fuel receives Prod2 as well
 lab_e = fake_mod_ent(0, 2, false)
 st2.units[3].ents[1].e = lab_e
-st2.units[#st2.units] = {kind = "done-prod", done = 36000, ents = {}}
-game.tick, log, mods = 36600, nil, {}
+st2.units[#st2.units] = {kind = "done-prod", done = 72000, ents = {}}
+game.tick, log, mods = 72600, nil, {}
 G.tick(st2, function() end, function() end)
 assert(log and log.area == "c-rocketfuel/rocket-fuel" and log.step == "productivity-module-2", "c-rocketfuel/rocket-fuel must receive productivity modules")
 -- And when c-rocketfuel/rocket-fuel is >= 90% busy, pace() upgrades it
@@ -85,8 +95,9 @@ fuel_e = fake_mod_ent(0, 2, false)
 fuel_e.status = 1
 st2.units[2].ents[1].e = fuel_e
 st2.areas["c-rocketfuel/rocket-fuel"].work[1].e = fuel_e
-st2.units[#st2.units] = {kind = "done-prod", done = 36600, ents = {}}
-game.tick, log, mods = 45000, nil, {}
+st2.units[#st2.units] = {kind = "done-prod", done = 72600, ents = {}}
+game.tick, log, mods = 81000, nil, {}
 G.tick(st2, function() end, function() end)
 assert(log and log.pace and log.area == "c-rocketfuel/rocket-fuel", "busy c-rocketfuel/rocket-fuel must be paced")
 storage.F = nil
+print("ok")

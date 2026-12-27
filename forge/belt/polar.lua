@@ -3,6 +3,7 @@ local Ship = require("ship")
 local E = require("engine")
 local S = require("space")
 local frame = require("frame")
+local K = require("tech")
 local P = {targets = {"big-oxide-asteroid", "big-carbonic-asteroid", "big-metallic-asteroid"}}
 local N, EAST, SOUTH, W = 0, 4, 8, 12
 
@@ -45,6 +46,21 @@ local function fission(ents, advance)
   for x = -13, -9, 2 do
     put("fast-inserter", x, row - 1, SOUTH, {filter = Ship.AMMO})
     put("gun-turret", x, row - 3, N)
+  end
+  -- The two bays of the hauler find a new place on the other side of the hub, where its furnaces made a few magazines from ore. A leg out there takes six hundred
+  -- rockets and a thousand magazines, and there are none on Aquilo: without the forty slots there was room for the way out or for the colony, never for the way home.
+  -- (The hull for the edge has bays of its own there.)
+  -- (Bays keep to even tiles. A panel and an accumulator make way: the turbines give a hundred times as much.)
+  if not advance then
+    for i = #ents, 1, -1 do
+      local e = ents[i]
+      local w, h = E.size(e.n, e.d)
+      local ore = e.y >= 1 and e.y < 13 and e.x >= 9 and e.x < 16 or e.y >= 1 and e.y < 5 and e.x >= 4 and e.x < 9
+      if ore or e.x + w / 2 > 4 and e.x - w / 2 < 12 and e.y + h / 2 > 2 and e.y - h / 2 < 6 then table.remove(ents, i) end
+    end
+    put("cargo-bay", 4, 2, N); put("cargo-bay", 8, 2, N)
+    -- (Its last machine makes most of the rockets, see `brew` in expedition.lua: the better kind with modules is three times as fast.)
+    if not K.locked("automation-3") then for _, e in ipairs(ents) do if e.recipe == Ship.AMMO then e.n, e.mods = "assembling-machine-3", 4 end end end
   end
   put("nuclear-reactor", -12, -4, N, {role = "reactor"})
   put("long-handed-inserter", -6, -2, EAST, {filter = "uranium-fuel-cell", role = "feed"})
@@ -134,6 +150,15 @@ function P.refit(ship, nuclear)
   return true
 end
 
+-- Whoever gives his own goals is not held up by a study that is not among them.
+P.STUDY = require("config").POLAR_STUDY
+function P.armed(st)
+  local t = E.force().technologies
+  for _, n in ipairs(P.STUDY) do
+    if not t[n].researched then for _, g in ipairs(st.cfg.goals or {}) do if g == n then return false end end end
+  end
+  return true
+end
 local fragments = {}
 for _, size in ipairs{"medium", "small"} do
   for _, material in ipairs{"oxide", "carbonic", "metallic"} do
@@ -141,9 +166,27 @@ for _, size in ipairs{"medium", "small"} do
   end
 end
 
+-- An arm that has taken what its machine has no use for never moves again. Back into the hub with it.
+local function free(p, ents)
+  local hub = p.hub.get_inventory(defines.inventory.hub_main)
+  for _, e in ipairs(ents) do
+    local held = e.n == "inserter" and e.e and e.e.valid and e.e.held_stack
+    local to = held and held.valid_for_read and e.e.drop_target
+    local recipe = to and to.type == "assembling-machine" and to.get_recipe()
+    if recipe then
+      local fits = false
+      for _, i in pairs(recipe.ingredients) do fits = fits or i.name == held.name end
+      if not fits and hub.insert(held) == held.count then
+        E.log{event = "ship", step = "frees an arm", item = held.name, at = {e.x, e.y}}
+        held.clear()
+      end
+    end
+  end
+end
 function P.tend(p, ents)
   local open = S.tend(p, ents)
   local roles = {}
+  if game.tick % 600 < 60 then free(p, ents) end
   for _, e in ipairs(ents) do if e.role == "melt" and e.e and e.e.valid and e.e.direction ~= e.d then e.e.direction = e.d end end
   for _, e in ipairs(ents) do if e.role and e.e and e.e.valid then roles[e.role] = e.e end end
   if roles.water and roles.propellant and roles.oxidizer and not roles.oxidizer.get_control_behavior() then
@@ -170,10 +213,16 @@ function P.tend(p, ents)
   return open, roles
 end
 
-P.stores = {rocket = 900, ["firearm-magazine"] = 3200, ["uranium-fuel-cell"] = 20}
+-- What lies in the hub before it leaves: enough for both ways. (Six hundred rockets go on the way out, a hundred while it hangs over Aquilo and six hundred to a thousand on
+-- the way back, with explosives three. Of two ships that left with thirteen hundred one came home with fifty and one was lost on its last third.) Guns and belts fill from it first.
+P.stores = {rocket = 1600, ["firearm-magazine"] = 2500, ["uranium-fuel-cell"] = 20}
+P.least = {rocket = 1500, ["firearm-magazine"] = 2400}
+P.spare = {["transport-belt"] = 4, ["repair-pack"] = 20, ["space-platform-foundation"] = 10}
+-- (What the turbines need stays in the tank. It swallows twelve hundred pieces of ice before one is left in the hub: the hub alone said for good that there was no fuel.)
+function P.reach(p, roles) return Ship.reach(p, roles.water and math.max(0, roles.water.get_fluid_count("water") - 250) or 0) end
 function P.ready(p, ents, roles)
   local hub = p.hub.get_inventory(defines.inventory.hub_main)
-  if hub.get_item_count("rocket") < 720 or hub.get_item_count(Ship.AMMO) < 2700 or Ship.reach(p) < 1500 then return false end
+  if hub.get_item_count("rocket") < P.least.rocket or hub.get_item_count(Ship.AMMO) < P.least[Ship.AMMO] or P.reach(p, roles) < 1500 then return false end
   local guns = 0
   for _, e in ipairs(ents) do
     if not (e.e and e.e.valid) then return false end

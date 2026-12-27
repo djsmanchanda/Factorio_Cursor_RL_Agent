@@ -14,6 +14,9 @@ local WORKER = {["stone-furnace"] = true, ["steel-furnace"] = true, ["assembling
   ["chemical-plant"] = true, ["oil-refinery"] = true, lab = true, pumpjack = true}
 local SKIP = {shop = true, cell = true, smithy = true, plant = true, pilot = true, store = true, clear = true, road = true, ["mall-pole"] = true, ["up-tier"] = true, mall = true, boot = true, retire = true, port = true, depot = true, steam = true, ["steam-mine"] = true}
 
+-- Is there work in line that comes before upgrades? Swaps for a better kind and solar fields go on for ever, and a piece whose last part was lost
+-- can stay open for a long time: none of those may keep the factory from growing.
+local SIDE = {["up-tier"] = true, ["up-prod"] = true, solar = true, freight = true, cargo = true, wet = true, dock = true, clear = true, road = true, port = true}
 -- Everything that stands, by area. In a mixed row every recipe is an area of its own: helpers that rest would hide the machine
 -- that never does. Belts and inserters are kept with the row. Areas keep their own records, because a swap changes a piece's name.
 local function area(st, key, kind)
@@ -23,32 +26,37 @@ local function area(st, key, kind)
 end
 local function learn(st)
   st.areas = st.areas or {}
-  local prefix = true
-  for i = (st.learnt or 0) + 1, #st.units do
-    local u = st.units[i]
-    if not u.done then
-      prefix = false
-    else
-      if prefix then st.learnt = i end
-      if not u._learnt then
-        u._learnt = true
-        if not SKIP[u.kind] and not u.swap and not u.mods and not u.remove then
-          local row = area(st, u.kind, u.kind)
-          -- drills that came later get the same treatment as the first ones
-          if u.kind:find("%-mine$") and row.step > 0 then row.step = 0; row.full = nil end
-          for _, e in pairs(u.ents) do
-            local r = {n = e.n, x = e.x, y = e.y, d = e.d, io = e.io, recipe = e.recipe, ent = st.hand and e or nil}
-            if WORKER[e.n] then
-              local part = u.kind:match("%-(mine)$") or u.kind:match("%-(smelt)$")
-              local a = e.recipe and area(st, u.kind .. "/" .. e.recipe, u.kind) or row
-              a.work[#a.work + 1] = r
-              a.makes = part == "mine" and "ore " .. u.kind:sub(1, -6) or part == "smelt" and u.gives or e.recipe and prototypes.recipe[e.recipe].products[1].name or e.n == "pumpjack" and "crude-oil" or nil
-            elseif e.n == "inserter" then row.arms[#row.arms + 1] = r
-            elseif FAST[e.n] then r.lane = u.lane; row.belts[#row.belts + 1] = r end
-          end
-        end
+  local late = st.learn_late or {}
+  st.learn_late = late
+  local function take(u)
+    if not SKIP[u.kind] and not u.swap and not u.mods and not u.remove then
+      local row = area(st, u.kind, u.kind)
+      -- drills that came later get the same treatment as the first ones
+      if u.kind:find("%-mine$") and row.step > 0 then row.step = 0; row.full = nil end
+      for _, e in pairs(u.ents) do
+        local r = {n = e.n, x = e.x, y = e.y, d = e.d, io = e.io, recipe = e.recipe, ent = st.hand and e or nil}
+        if WORKER[e.n] then
+          local part = u.kind:match("%-(mine)$") or u.kind:match("%-(smelt)$")
+          local a = e.recipe and area(st, u.kind .. "/" .. e.recipe, u.kind) or row
+          a.work[#a.work + 1] = r
+          a.makes = part == "mine" and "ore " .. u.kind:sub(1, -6) or part == "smelt" and u.gives or e.recipe and prototypes.recipe[e.recipe].products[1].name or e.n == "pumpjack" and "crude-oil" or nil
+        elseif e.n == "inserter" then row.arms[#row.arms + 1] = r
+        elseif FAST[e.n] then r.lane = u.lane; row.belts[#row.belts + 1] = r end
       end
     end
+  end
+  -- (What was put off for later may wait for ever, and nothing behind it was looked at: the row that makes rocket fuel stood behind three steam modules that never came,
+  -- worked without a pause and never got a module, while every rocket waited for its last cans.)
+  for k = #late, 1, -1 do
+    local u = st.units[late[k]]
+    if u.done then table.remove(late, k); take(u) end
+  end
+  for i = (st.learnt or 0) + 1, #st.units do
+    local u = st.units[i]
+    if u.done then take(u)
+    elseif (u.stage or 0) >= E.LATER or SIDE[u.kind] then late[#late + 1] = i
+    else return end
+    st.learnt = i
   end
 end
 
@@ -222,9 +230,6 @@ local function widen(st, l)
   end
   swap(st, "up-belts", list, FAST)
 end
--- Is there work in line that comes before upgrades? Swaps for a better kind and solar fields go on for ever, and a piece whose last part was lost
--- can stay open for a long time: none of those may keep the factory from growing.
-local SIDE = {["up-tier"] = true, ["up-prod"] = true, solar = true, freight = true, cargo = true, wet = true, dock = true, clear = true, road = true, port = true}
 -- Proactive productivity modules once bots fly: labs first (+8%/+12% free science on every pack), then rocket-part workshop benches,
 -- then high-value bus rows. One batch at a time, yielding whenever a rocket load is waiting or red circuits are tight.
 local PROD_MOD = {"productivity-module", "productivity-module-2"}
@@ -313,7 +318,9 @@ end
 -- Utility packs set the pace of the way to Aquilo, and structures that of utility packs. The search above starts from what most labs miss: that was always another pack, and while
 -- anything is being built it does not start at all. Two and a half million ticks long every structure machine worked without a pause and one utility machine in four stood
 -- without structures, with the labs at a tenth of what they can do. These two areas are looked at by themselves, a step at a time.
-local PACE = {"c-structure/low-density-structure", "c-utility/utility-science-pack", "c-rocketfuel/rocket-fuel"}
+-- So is rocket fuel, from the day the silo stands: its row makes two cans for every three of the other parts of a rocket. With none in the chests and four hundred units lying ready
+-- the hauler waited seventy thousand ticks for a hundred cans, and the engineer on Vulcanus two hundred thousand for his ride.
+local PACE = {"c-rocketfuel/rocket-fuel", "c-structure/low-density-structure", "c-utility/utility-science-pack"}
 local function silo_mods(st)
   if not st.hand or not st.crew_up or not (st.silo and st.silo.valid) or K.locked("speed-module") then return end
   local tier = not K.locked("speed-module-2") and settled(st) and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= 40 and 2 or 1
@@ -334,12 +341,13 @@ local function silo_mods(st)
   end
 end
 local function pace(st, open_line, power_up)
-  if st.cfg.pace == false or not (st.hand and st.crew_up and (st.miles.utility or st.silo and st.silo.valid)) or K.locked("speed-module") then return end
+  if st.cfg.pace == false or not (st.hand and st.crew_up) or K.locked("speed-module") then return end
   silo_mods(st)
   if game.tick - (st.pace_t or -1e9) < 7200 or (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
   for _, key in ipairs(PACE) do
     local a = st.areas[key]
-    if a and #a.work > 0 and a.busy >= 0.9 and not a.full and not (a.step >= 1 and K.locked("automation-3")) then
+    local time = st.miles.utility or key == PACE[1] and st.silo and st.silo.valid
+    if time and a and #a.work > 0 and a.busy >= 0.9 and not a.full and not (a.step >= 1 and K.locked("automation-3")) then
       st.pace_t = game.tick
       local n = #st.units
       local what = improve(st, a, open_line)

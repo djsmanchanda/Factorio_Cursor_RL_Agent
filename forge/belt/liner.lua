@@ -11,7 +11,7 @@ local Ship = require("ship")
 local C = require("colony")
 local L = {}
 local max, min, ceil = math.max, math.min, math.ceil
-local PACKS, FEW, HOLD, TILE, STARTER = 1000, 200, 20, "space-platform-foundation", "space-platform-starter-pack"
+local PACKS, FEW, SMALL, HOLD, TILE, STARTER = 1000, 200, 50, 20, "space-platform-foundation", "space-platform-starter-pack"
 
 local function home() return storage.world or "nauvis" end
 local function at(o) return o.p.space_location and o.p.space_location.name end
@@ -144,6 +144,15 @@ local function available(st, i)
   return running(t) and t.col.pad and t.col.pad.valid and not taken(st, i)
 end
 local function next_stop(st, o, view, X)
+  -- (first where the pack lies that the labs are out of, as often as not)
+  if not o.urged then for i, t in ipairs(st.trips) do
+    if available(st, i) and (o.retry ~= i or game.tick >= o.retry_t) and X.starved(st, C.PLANET[t.world].PACK) and science(st, view, t, X) >= SMALL then
+      o.urged = true
+      E.log{event = "liner", step = "urged", to = t.world, packs = (t.col.stock_seen or {})[C.PLANET[t.world].PACK]}
+      return i
+    end
+  end end
+  o.urged = nil
   for k = 1, #st.trips do
     local i = ((o.last or 0) + k - 1) % #st.trips + 1
     local t = st.trips[i]
@@ -256,9 +265,10 @@ local function serve(st, o, X)
   order(st, view, o.out, busy(st) and {} or list, home(), nil, X)
   -- (a hold that is all but full asks for no more: less than a rocket's smallest load never comes, and it waited its whole time for that)
   local held, there = X.holds(view, pack), pickup and 0 or science(st, view, t, X)
-  order(st, view, o.back, there >= FEW and {[pack] = held + there} or {}, t.world, FEW, X)
+  local few = X.starved(st, pack) and SMALL or FEW
+  order(st, view, o.back, there >= few and {[pack] = held + there} or {}, t.world, few, X)
   if here == home() and o.multi then
-    local useful = there >= FEW
+    local useful = there >= few
     for n in pairs(o.list) do if t.col.want[n] and X.holds(view, n) > 0 then useful = true end end
     if o.p.paused ~= (not useful) then o.p.paused = not useful end
   end

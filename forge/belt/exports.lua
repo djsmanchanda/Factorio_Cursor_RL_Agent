@@ -6,10 +6,23 @@ local goods = {
   gleba = {{fiber, 80}},
   fulgora = {{"superconductor", 60}, {"holmium-plate", 100}},
 }
+-- An itinerary with Aquilo collects them unless told otherwise: without the fiber no ship leaves for
+-- it, and nothing at home can make that. What a game says itself counts, either way.
+function M.on(cfg)
+  if not cfg then return false end
+  if cfg.industrial_exports or cfg.given and cfg.given.industrial_exports ~= nil then return cfg.industrial_exports == true end
+  for _,w in ipairs(cfg.planets or {}) do if w == "aquilo" then return true end end
+  return false
+end
 function M.enabled(st)
-  if not st.cfg or not st.cfg.industrial_exports then return false end
+  if not M.on(st.cfg) then return false end
   for _,t in ipairs(st.trips or {}) do if t.world == "aquilo" then return true end end
   return false
+end
+-- Can this colony ever give it? One that was drawn without the chests cannot, and nobody waits for that.
+local function gives(t, n)
+  if t.step ~= "run" or not t.col then return false end
+  return t.world ~= "fulgora" or t.col.role and t.col.role.conductor_store ~= nil or (t.col.stock_seen or {})[n] and t.col.stock_seen[n] > 0 or false
 end
 
 -- A landing pad is a provider to robots. Register it for the home engineer
@@ -46,13 +59,13 @@ end
 -- The home mall can build the turrets only after the fiber has landed.
 function M.gap(st,holds)
   if not M.enabled(st) or st.ship.polar then return end
-  for _,world in ipairs{"gleba","fulgora"} do
+  for _,world in ipairs{"gleba","fulgora"} do for _,t in ipairs(st.trips) do if t.world == world then
     for _,v in ipairs(goods[world]) do
       local n = v[1]
       local gap = required(st,n,v[2],holds) - (n == fiber and 0 or holds(st,n))
-      if gap > 0 then return world,n,gap end
+      if gap > 0 and gives(t,n) then return world,n,gap end
     end
-  end
+  end end end
 end
 
 function M.pick(st,t,holds,now)

@@ -12,7 +12,8 @@ package.loaded.colony = {PLANET = {vulcanus = {PACK = P}}}
 local L = require("liner")
 local asked, mags, aboard, liner = {}, 0, {}, {}
 local open = {concrete = 1000}
-local X = {silo_open = function() return open end, OUT = 800, FULL = 700, BACK = 480, holds = function(v, n) if v.ship.hauler then return aboard[n] or 0 end return n == "firearm-magazine" and mags or liner[n] or 0 end, orders = function(_, memo, list, from) asked[from] = list; asked.n = (asked.n or 0) + 1 end}
+local lacking = {}
+local X = {starved = function(_, n) return lacking[n] or false end, silo_open = function() return open end, OUT = 800, FULL = 700, BACK = 480, holds = function(v, n) if v.ship.hauler then return aboard[n] or 0 end return n == "firearm-magazine" and mags or liner[n] or 0 end, orders = function(_, memo, list, from) asked[from] = list; asked.n = (asked.n or 0) + 1 end}
 local function ship(where) return {step = "ready", hauler = true, p = {valid = true, space_location = where and {name = where}}} end
 local st = {silo = {rocket_silo_status = 7, get_inventory = function() return {is_empty = function() return true end} end}, ship = ship("vulcanus"), stock_seen = {}, trips = {{world = "vulcanus", step = "run", col = {landed = 1, stock_seen = {[P] = 640}, want = {concrete = 9000, inserter = 3, ["steel-plate"] = 500}}}}}
 -- its parts are ordered at once, the hub as soon as its pack is there and no rocket is needed for the hauler
@@ -154,6 +155,19 @@ roundtrip(g)
 assert(L.serves(st, f) and asked.fulgora[F] == 600)
 roundtrip(f)
 assert(L.serves(st, v), "two other busy colonies cannot starve Vulcanus")
+
+-- The labs are out of one pack: its colony goes before the next in turn, with a small load too, and not twice running.
+do
+  local keep = {o.last, o.route, f.col.stock_seen[F], g.col.stock_seen[G]}
+  lacking[F], f.col.stock_seen[F] = true, 60
+  o.last, o.route, o.urged = 3, 0, nil
+  visit("nauvis"); assert(L.serves(st, f) and asked.fulgora[F] == 60, "sixty that are missing before six hundred that are not")
+  o.last, o.route = 3, 0
+  visit("nauvis"); assert(not L.serves(st, f), "then the others have their turn")
+  lacking[F], f.col.stock_seen[F] = nil, keep[3]
+  o.last, o.route, o.urged, o.list = 3, 1, nil, nil
+  visit("nauvis")
+end
 
 -- A passenger or a hauler collecting industrial cargo preempts the local silo.
 st.ship.route, st.ship.pick = 2, 3

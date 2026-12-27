@@ -1,6 +1,7 @@
 -- Path: forge/belt/fiber.lua | Purpose: Make the polar refit's carbon fiber from surplus mash and asteroid carbon on Gleba.
 local E = require("engine")
 local Ship = require("ship")
+local Exports = require("exports")
 local frame = require("frame")
 local M = {}
 local FIBER, TARGET = "carbon-fiber", 80
@@ -9,7 +10,7 @@ local CARBON = math.ceil(TARGET / 1.5)
 local N, EA, SO, W = 0, 4, 8, 12
 local function live(x) return x and x.valid end
 local function enabled(col)
-  if col.cfg.industrial_exports ~= true then return false end
+  if not Exports.on(col.cfg) then return false end
   for _, world in ipairs(col.cfg.planets or {}) do if world == "aquilo" then return true end end
   return false
 end
@@ -44,8 +45,11 @@ function M.draw(col, F)
   local deps = {}
   for id, role in pairs(col.up) do if role == "science" then deps[id] = true end end
   local chamber = table.remove(shop.parts, 1)
+  -- (`aside`: the engineer does not stay for it. What is not done when his rocket stands there waits until he comes back for it.)
+  local n0 = #col.units
   E.add(col, {kind = "chamber", ents = {chamber}, frame = "p0", deps = deps, late = true})
   E.emit(col, "fiber", shop.parts, {nowire = true})
+  for i = n0 + 1, #col.units do col.units[i].aside = true end
   if col.landed then
     col.index = nil  -- the damage lookup may already exist on an older save
     for _, e in ipairs(shop.parts) do if e.n:find("%-chest$") then E.cover(col, e.x, e.y, 23) end end
@@ -121,10 +125,21 @@ local function feed(col, m)
   return mash, fuel
 end
 
+-- The ground is kept from the start and the chamber comes with the first science. (In the first bill it took a ninth egg and Gleba two hundred and forty thousand ticks longer.)
+local function due(col)
+  local m = col.role and col.role.science
+  return live(m) and m.products_finished > 0
+end
+
 function M.tend(col)
   local on = enabled(col)
+  if on and col.fiber and col.fiber.parts and col.landed and due(col) and col.hand and not col.hand.away then M.draw(col) end
   if on and not col.fiber then retrofit(col) end
+  -- Aquilo is known, its ship waits for the fiber and there is no chamber for it: the engineer comes back.
+  local way = E.force and E.force().technologies and E.force().technologies["planet-discovery-aquilo"]
   local shop, r = col.fiber, col.role
+  local lacks = on and not (shop and (shop.done or shop.blocked)) and not live(r.fiber)
+  col.crew_for = lacks and way and way.researched and "carbon-fiber" or nil
   if not shop or shop.blocked or shop.done then return end
   local mash, fuel
   if on then mash, fuel = feed(col, r.fiber) end

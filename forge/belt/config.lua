@@ -2,7 +2,7 @@
 local M = {}
 M.defaults = {
   plan_every = 30, report_every = 1800,
-  industrial_exports = false,             -- collect polar cargo on inner-planet trips before refitting
+  industrial_exports = nil,               -- polar cargo from the inner planets before the refit: by itself with Aquilo in `planets`, true or false decides (exports.lua)
   trace_ticks = false,                     -- opt-in state changes every tick in ticks.tsv (forge/README.md)
   biolabs = false,                        -- one experimental Nauvis lab after Aquilo discovery (BIOLABS.md)
   max_ticks = 400000, stop_at = "mp4",
@@ -250,6 +250,10 @@ end
 function M.past_goal(t, goals)
   return t.name ~= goals[#goals] and t.level > t.prototype.level
 end
+-- What the launchers have to have learnt before they meet the big asteroids. (With weapon speed three and explosives two one of those went through all four of them and
+-- then the hub; with these the same ship arrived without a scratch.)
+-- Explosives four brings a big one down with seven rockets, not nine.
+M.POLAR_STUDY = {"weapon-shooting-speed-5", "stronger-explosives-3", "stronger-explosives-4"}
 function M.research_goals(st)
   local cfg = st.cfg
   if cfg.polar_pending then
@@ -264,6 +268,18 @@ function M.research_goals(st)
       if st.study_i == #old then st.study_i = #goals end
       cfg.goals, cfg.polar_pending = goals, nil
     end
+  end
+  -- What the launchers of the ship to Aquilo need comes right behind the way there. A game that was saved without it takes it up as well.
+  if cfg.given and cfg.given.planets and not cfg.given.goals and not cfg.polar_pending and not cfg.polar_study then
+    for i, tech in ipairs(cfg.goals or {}) do if tech == "planet-discovery-aquilo" then
+      local goals = {}
+      for k = 1, i do goals[k] = cfg.goals[k] end
+      for _, n in ipairs(M.POLAR_STUDY) do goals[#goals + 1] = n end
+      for k = i + 1, #cfg.goals do goals[#goals + 1] = cfg.goals[k] end
+      if (st.study_i or 0) > i then st.study_i = st.study_i + #goals - #cfg.goals end
+      cfg.goals, cfg.polar_study = goals, true
+      break
+    end end
   end
   -- The end of the game: every technology on the way there is found from this one.
   if cfg.edge_pending and not cfg.polar_pending then
