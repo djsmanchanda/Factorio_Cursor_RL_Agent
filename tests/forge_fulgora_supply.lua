@@ -31,7 +31,7 @@ package.loaded.hand, package.loaded.fleet = {}, {}
 local E, F, C = require("engine"), require("fulgora"), require("colony")
 E.log = function() end
 local col = assert(C.new({cfg = {industrial_exports = true, fulgora_scale = true}}, "fulgora"))
-assert(col.aux and col.aux.drills >= 5 and col.drills >= 5 and col.sinks == 9)
+assert(col.aux and col.aux.drills >= 5 and col.drills >= 5 and col.sinks == 6 + F.LONG)
 local counts, roles, occupied = {}, {}, {}
 for _, u in ipairs(col.units) do for _, e in ipairs(u.ents) do
   counts[e.n] = (counts[e.n] or 0) + 1
@@ -43,7 +43,7 @@ for _, u in ipairs(col.units) do for _, e in ipairs(u.ents) do
     occupied[k] = e.n
   end end
 end end
-assert(counts.accumulator == 264 and counts.recycler == 22 and roles.aux_charge)
+assert(counts.accumulator == 264 and counts.recycler == 19 + F.LONG and roles.aux_charge)
 assert(roles.conductor_store and roles.plate_store and roles.aux_solution)
 if arg[1] then
   local file = assert(io.open(arg[1], "w"))
@@ -60,7 +60,7 @@ end
 -- No replacement cargo in the first kit. A spare strip should cover the documented
 -- six-drill, 59-belt and four-underground shortfall, including its power poles.
 assert(not next(F.reserve(col)) and not next(F.SPARE))
-col.silo, col.yield = {valid = true}, true
+col.silo, col.yield, col.haste = {valid = true, rocket_parts = 0}, true, true
 local spare = F.reserve(col)
 assert(spare["transport-belt"] >= 59 and spare["underground-belt"] >= 4 and spare["electric-mining-drill"] >= 6)
 assert(spare["medium-electric-pole"] >= 3 and spare["stone-brick"] >= 4 and spare["copper-cable"] >= 12)
@@ -145,7 +145,7 @@ D.find_block = function(c, w, h, ...)
   return find(c, w, h, ...)
 end
 local single = assert(C.new({cfg = {industrial_exports = true, fulgora_scale = true}}, "fulgora"))
-assert(refused > 0 and not single.aux and single.sinks == 5)
+assert(refused > 0 and not single.aux and single.sinks == 2 + F.LONG)
 local stores, bank = 0, 0
 for _, u in ipairs(single.units) do for _, e in ipairs(u.ents) do
   if e.n == "accumulator" then bank = bank + 1 end

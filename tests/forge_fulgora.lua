@@ -108,7 +108,8 @@ assert(not C.can_clear(nil) and not C.can_clear(net(0, {1})) and not C.can_clear
 -- Modules are asked for once, when a rocket is in the making and all three machines stand.
 do
   local E, asked = package.loaded.engine, nil
-  E.modules = function(_, _, list, item) asked = {n = #list, item = item} end
+  local fast
+  E.modules = function(_, kind, list, item) if kind == "haste" then fast = {n = #list, item = item, what = list[1].process} else asked = {n = #list, item = item} end end
   E.force = function() return {technologies = {recycling = {researched = true}}, recipes = setmetatable({}, {__index = function() return {enabled = true} end})} end
   local lock = true
   package.loaded.tech.locked = function() return lock end
@@ -122,6 +123,11 @@ do
   assert(not tend(), "the rocket comes first"); col.silo.rocket_parts = 1
   local q = tend(); assert(q and q.n == 3 and q.item == "productivity-module")
   assert(not tend(), "once")
+  -- The one machine that makes the accumulators gets speed, on its own account.
+  assert(not fast, "there is none yet")
+  col.process[5] = m("accumulator"); tend(); assert(not fast, "it does not stand yet")
+  col.process[5] = m("accumulator", true); assert(not tend() and fast.n == 1 and fast.item == "speed-module" and fast.what == "accumulator")
+  fast = nil; tend(); assert(not fast, "once")
 end
 -- Look for more scrap once at most half of the original drill count still has resources.
 do
