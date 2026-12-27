@@ -2046,6 +2046,10 @@ local function line(st)
     -- it leaves with a full load, or when nothing more comes, but not without magazines for the way
     local fit, flee = homeward(st)
     if flee or (not open and loaded and stay > 1800 or stay > 18000 and not coming) and (fit or stay > 60000 and X.fit(st, 250, 0.5) or stay > 240000) then
+      -- A supply pod can empty the hold before the colony can use its contents.
+      -- Give local work the same arrival window as a booked passenger's rocket.
+      local settling = stay < 5400 and not s.export and got == 0 and s.goal == 0
+        and t.col.handoff == "local work" and next(s.load or {})
       if s.export then
         E.log{event = "export", step = loaded and "loaded" or "retry", world = t.world, item = item, aboard = holds(st, item)}
         if loaded then
@@ -2069,7 +2073,7 @@ local function line(st)
         end
         E.log{event = "trip", world = t.world, step = "resupply pickup", parts = t.col.silo.rocket_parts}
       elseif not s.pick and not flee and stay < 18000 and t.col.hand and not t.col.hand.away and col_ready(t)
-        and #(t.col.queue or {}) <= 1 and not next(Handoff.ride_gap(t.col, C.PLANET[t.world])) then
+        and (settling or #(t.col.queue or {}) <= 1) and not next(Handoff.ride_gap(t.col, C.PLANET[t.world])) then
         -- Final supply visit just finished installing/funding the silo while the next planet is already discovered: hold briefly for pickup instead of a full empty round trip.
         local next_ready = false
         for _, q in ipairs(st.trips) do

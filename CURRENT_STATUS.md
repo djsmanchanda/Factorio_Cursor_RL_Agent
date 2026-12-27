@@ -567,3 +567,8 @@ The split-inventory test failed before the fix and all 204 fast tests passed aft
 ## 2026-12-28 04:41 IST — Forge platform module orders
 In rec28-slots-r4 the freighter waited 76,080 ticks after the first white packs. Only four speed modules were missing across 68 reports. Wave 1 waited 6,420 ticks and rec28-w1cfg-r4 had no wait.
 The platform now keeps orders for researched modules while their machines are ghosts, then counts live requests less hub stock. The reconciliation test failed before the change and all 204 fast tests passed afterward. Measure timing in a new tick-zero game.
+
+## 2026-12-28 05:02 IST — Forge supply pods and passenger pickup
+In rec28-kit-r4 the empty hauler left Fulgora at 2,119,920. The engineer was ready 2,100 ticks later and boarded at 2,177,700 on another visit.
+With the next planet researched and the ride funded, a supply visit can now allow local construction up to 5,400 ticks from arrival before flying back empty. Emergency retreat and boarding checks still apply.
+The departure test failed first, then 16 focused and all 205 fast tests passed. Timing requires a new game.

@@ -177,6 +177,32 @@ elseif case == "handoff" then
   assert(transfer(st) and st.transfer and launches == 0, "local work still needs the engineer")
   ready, game.tick = true, game.tick + 60
   assert(transfer(st) and launches == 1, "the same pickup resumes when ready")
+elseif case == "unloading" then
+  local line = upvalue(X.tick, "line")
+  X.fit, X.BACK = function() return true end, 500
+  package.loaded.handoff.ride_gap = function() return {} end
+  package.loaded.engine.force = function() return {technologies={["planet-discovery-gleba"]={researched=true}}} end
+  hub.get_requester_point = function() return {add_section=function() return {index=1} end} end
+  st.silo = nil
+  t.step = "run"
+  t.col = {silo={valid=true, rocket_parts=50, get_inventory=function() return inventory({}) end},
+    hand={}, handoff="local work", queue={1,2,3}}
+  st.trips = {t, {world="gleba", step="find"}}
+  local function leaving(stay, cargo, low)
+    local s = {p={valid=true, hub=hub, space_location={name=t.world}}, route=1, there=game.tick-stay, goal=0, load=cargo}
+    st.ship = s
+    aboard["firearm-magazine"] = low and 390 or 750
+    if low then s.mags = {to=t.world, n=500, t=game.tick-3700} end
+    line(st)
+    return s.to == "nauvis"
+  end
+  local cargo = {[gear]=100}
+  assert(not leaving(1860, cargo), "let the pod reach the ground before judging the remaining local queue")
+  assert(leaving(5400, cargo), "do not wait for a long build")
+  assert(leaving(1860, {}), "no delivery to settle")
+  assert(leaving(3900, cargo, true), "a retreat takes precedence")
+  t.col.handoff = "power"
+  assert(leaving(1860, cargo), "power failure cannot be treated as local construction")
 elseif case == "pickup" then
   local pocket, cargo, stock = {[gear]=98}, {[gear]=2,["processing-unit"]=47}, {[gear]=534}
   local inv = inventory(pocket)
