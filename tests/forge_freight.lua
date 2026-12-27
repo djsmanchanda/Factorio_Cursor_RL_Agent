@@ -1,8 +1,9 @@
 -- Path: tests/forge_freight.lua | Purpose: Exercise the real landing bill, repacker and engineer against small inventories.
 game, storage = {tick = 20000}, {}
-defines = {inventory = {hub_main = 1, chest = 2, rocket_silo_rocket = 3}, rocket_silo_status = {rocket_ready = 7}}
+defines = {cargo_destination = {surface = 1}, inventory = {hub_main = 1, chest = 2, rocket_silo_rocket = 3}, rocket_silo_status = {rocket_ready = 7}}
 prototypes = {item = setmetatable({}, {__index = function() return {stack_size = 100, weight = 1000} end}), entity = {character = {}}}
 for _, n in ipairs{"terrain","router","space","blocks","frame","design","fleet","camp","handoff","ship","gleba","fulgora","aquilo","polar","nuclear","edge","exports"} do package.loaded[n] = {} end
+package.loaded.ship.AMMO, package.loaded.ship.SPARE = "firearm-magazine", {inserter = 2}
 local surface = {entity_prototype_collides = function() return false end, find_non_colliding_position = function(_, p) return {x=p[1], y=p[2]} end}
 local logs = {}
 package.loaded.engine = {
@@ -249,4 +250,27 @@ elseif case == "delivery" then
   aboard[EM] = 180; receive(st); receive(st)
   st.ship.p.space_location = nil; aboard[EM] = 170; receive(st); aboard[EM] = 100; receive(st)
   assert(st.received[EM] == 130, "a hundred and twenty over home, ten as it left, none that rotted on the way")
+elseif case == "hold" then
+  -- The ship to Aquilo: what it has no use for goes down, and nothing is launched for which there is no slot.
+  storage.world, game.tick = "nauvis", 60000
+  local fits, tidy = upvalue(step.commission, "fits"), X.tidy
+  local free, below, sent = 5, {}, {}
+  for k in pairs(aboard) do aboard[k] = nil end
+  aboard["firearm-magazine"], aboard.belt, aboard.inserter, aboard.rocket = 250, 54, 15, 100
+  local inv = inventory(aboard); inv.count_empty_stacks = function() return free end
+  hub.get_inventory = function() return inv end
+  local want = {["firearm-magazine"] = 900, rocket = 800, ["rocket-turret"] = 4}
+  local go = fits(st, want)
+  assert(go["rocket-turret"] == 4 and go.rocket == 200 and go["firearm-magazine"] == 50, "turrets first, then two stacks of rockets, and magazines fill up their stack")
+  free = 2; go = fits(st, want); assert(not go["rocket-turret"] and not go.rocket and go["firearm-magazine"] == 50)
+  free = 60; go = fits(st, want); assert(go.rocket == 800 and go["firearm-magazine"] == 900)
+  local ghosts = {{ghost_name = "belt"}, {ghost_name = "belt"}}
+  st.ship.p.surface = {find_entities_filtered = function() return ghosts end}
+  st.ship.p.space_location = {name = "nauvis"}
+  local room = true
+  st.pad = {valid = true, get_inventory = function() return {can_insert = function() return room end} end}
+  hub.create_cargo_pod = function() return {get_inventory = function() return inventory(sent) end} end
+  assert(tidy(st) and sent.belt == 52 and sent.inserter == 13 and not sent.rocket and aboard.belt == 2, "what the hull still takes, its spares and its ammunition stay")
+  assert(not tidy(st), "nothing more")
+  aboard.belt, room = 50, false; assert(not tidy(st) and aboard.belt == 50, "the pad is full")
 else error(case) end

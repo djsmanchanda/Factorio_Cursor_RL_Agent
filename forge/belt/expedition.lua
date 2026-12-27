@@ -1129,7 +1129,7 @@ local function tidy(st)
   for _, i in ipairs(inv.get_contents()) do
     local n = i.name
     local q = inv.get_item_count(n) - max(KEEP[n] or 0, (Ship.SPARE[n] or 0) + (need[n] or 0))
-    if i.quality == "normal" and q > 0 and below.can_insert{name = n, count = q} then
+    if (i.quality or "normal") == "normal" and q > 0 and below.can_insert{name = n, count = q} then
       pod = pod or h.create_cargo_pod()
       if not pod then return false end
       local box = pod.get_inventory(defines.inventory.cargo_unit)
