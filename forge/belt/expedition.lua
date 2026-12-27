@@ -889,7 +889,11 @@ end
 X.PATIENT = 2400000
 function X.first_silo(st)
   if not st.cfg.utility_late or not st.cfg.planets or not st.cfg.planets[1] or game.tick - (st.t0 or 0) > X.PATIENT then return false end
-  local t = st.trips and st.trips[1]
+  -- (`2`: until the second colony has its engineer. Two thousand packs lay full on the belt by then, and nothing took any before Gleba's came: chips and structures of twenty rockets, while the kit
+  -- for Fulgora took twenty-two and waited for both.)
+  local second = st.cfg.utility_late == 2 and st.cfg.planets[2]
+  local t = st.trips and st.trips[second and 2 or 1]
+  if second then return not (t and t.col and t.col.landed) end
   return not (t and t.col and t.col.silo and t.col.silo.valid)
 end
 -- What this load still lacks of the parts for the rocket of an engineer who waits beside his silo, nil when nothing.

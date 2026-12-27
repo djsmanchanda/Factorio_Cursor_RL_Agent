@@ -112,6 +112,10 @@ far.trips[1].col.silo = {valid = true}; assert(not X.first_silo(far))
 far.trips = {}; game.tick = 2400001; assert(not X.first_silo(far), "not for ever")
 game.tick = 1000000; far.cfg.planets = nil; assert(not X.first_silo(far))
 far.cfg = {planets = {"vulcanus"}}; assert(not X.first_silo(far), "off")
+far.cfg = {utility_late = 2, planets = {"vulcanus", "fulgora"}}
+far.trips = {{col = {silo = {valid = true}}}, {}}; assert(X.first_silo(far), "nobody on the second one")
+far.trips[2].col = {landed = 5}; assert(not X.first_silo(far))
+far.cfg.planets = {"vulcanus"}; assert(not X.first_silo(far), "with one planet the first silo is what counts")
 
 -- Rockets are filled with what lies there before one is begun with what does not.
 local stock = {concrete = 2600, engine = 80, plate = 40, chip = 300}
