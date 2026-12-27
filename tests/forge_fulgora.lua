@@ -140,6 +140,11 @@ do
   col.process[5] = m("accumulator"); tend(); assert(not fast, "it does not stand yet")
   col.process[5] = m("accumulator", true); assert(not tend() and fast.n == 1 and fast.item == "speed-module" and fast.what == "accumulator")
   fast = nil; tend(); assert(not fast, "once")
+  -- Once EM packs flow and tier-2 modules are unlocked, Fulgora upgrades to T2 modules.
+  col.role["electromagnetic-science-pack"] = {valid = true, products_finished = 25}
+  local q2 = tend()
+  assert(q2 and q2.n == 3 and q2.item == "productivity-module-2", "tier-2 prod upgrade once mature")
+  assert(fast and fast.n == 1 and fast.item == "speed-module-2", "tier-2 speed upgrade once mature")
 end
 -- Look for more scrap once at most half of the original drill count still has resources.
 do

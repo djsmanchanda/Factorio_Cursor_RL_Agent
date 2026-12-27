@@ -573,16 +573,21 @@ F.YIELD = {["holmium-solution"] = true, [PLATE] = true, [PACK] = true}
 F.HASTE = {accumulator = true}
 local function modules(col)
   if not (col.silo and col.silo.valid and col.silo.rocket_parts > 0) then return end
-  for mark, q in pairs{yield = {F.YIELD, "productivity-module"}, haste = {F.HASTE, "speed-module"}} do
-    if not col[mark] and not K.locked(q[2]) then
+  local packs = col.role and col.role[PACK]
+  local mature = packs and packs.valid and (packs.products_finished or 0) >= 20
+  for mark, q in pairs{yield = {F.YIELD, "productivity-module", "productivity-module-2"}, haste = {F.HASTE, "speed-module", "speed-module-2"}} do
+    local tier = mature and not K.locked(q[3]) and 2 or not K.locked(q[2]) and 1 or 0
+    local want = tier > 0 and q[tier + 1] or nil
+    local have = col[mark] == true and 1 or (col[mark] or 0)
+    if want and have < tier then
       local list, whole = {}, true   -- (all of them stand)
       for _, e in ipairs(col.process) do if q[1][e.process] then
         whole = whole and e.e and e.e.valid
         list[#list + 1] = e
       end end
       if whole and #list > 0 then
-        col[mark] = true
-        E.modules(col, mark, list, q[2])
+        col[mark] = tier
+        E.modules(col, mark, list, want)
       end
     end
   end

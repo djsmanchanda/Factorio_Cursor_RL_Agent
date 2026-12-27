@@ -12,7 +12,7 @@ local frame = require("frame")
 local E = require("engine")
 local M = {}
 local N, EA, SO, W = 0, 4, 8, 12
-M.AMMO, M.KEEP, M.PACE, M.WING = "firearm-magazine", 1000, 80, 1
+M.AMMO, M.KEEP, M.PACE, M.PACE_GROWN, M.WING = "firearm-magazine", 1000, 120, 150, 1
 -- What flies along to put back what asteroids knock off: the platform does that by itself, in flight too.
 M.SPARE = {["transport-belt"] = 4, inserter = 2, ["fast-inserter"] = 2, ["gun-turret"] = 2, ["asteroid-collector"] = 2, ["solar-panel"] = 1, accumulator = 1, ["repair-pack"] = 20, ["space-platform-foundation"] = 10}
 
@@ -77,7 +77,7 @@ function M.plan(grown, hauler)
   end
   -- fuel on the left, oxidizer on the right, magazines between them
   -- (at full speed the guns have too little time: no carbon goes into the fuel while it flies faster than its pace)
-  put("inserter", -3, 4, N, 1, 1, {gate = "signal-V", virtual = true, keep = M.PACE}); put("chemical-plant", -5, 5, N, 3, 3, {recipe = "thruster-fuel"})
+  put("inserter", -3, 4, N, 1, 1, {gate = "signal-V", virtual = true, keep = grown and M.PACE_GROWN or M.PACE}); put("chemical-plant", -5, 5, N, 3, 3, {recipe = "thruster-fuel"})
   put("inserter", 3, 4, N); put("chemical-plant", 1, 5, N, 3, 3, {recipe = "thruster-oxidizer"})
   put("fast-inserter", -2, 4, N, 1, 1, {filter = "iron-plate", gate = "iron-plate", above = 0}); put("inserter", -1, 4, SO, 1, 1, {gate = M.AMMO, keep = M.KEEP})
   put("assembling-machine-2", -2, 5, N, 3, 3, {recipe = M.AMMO})

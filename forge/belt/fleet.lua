@@ -281,11 +281,13 @@ function M.robots(st, net, promote)
     f.unit = hangar(st)
     if f.unit then promote(st, {f.unit.id}) end
   end
-  -- (every frame takes an engine, and the silo waits for two hundred of them)
-  if st.hand and not (st.silo and st.silo.valid) and not K.locked("rocket-silo") then return end
+  -- Before the rocket silo stands, allow moderate robot growth (up to 160) once frames or surplus engines exist so bus-2 and silo construction don't stall at 60 bots.
+  local pre_silo = st.hand and not (st.silo and st.silo.valid) and not K.locked("rocket-silo")
+  local cap = pre_silo and min(c.most, 160) or c.most
+  if pre_silo and not st.tapped["flying-robot-frame"] and (st.stock_seen["electric-engine-unit"] or 0) < 25 then return end
   for _, n in ipairs{"construction-robot", "logistic-robot"} do
     st.strain[n] = st.strain[n] + ((out[n] and 1 or 0) - st.strain[n]) * 0.02
-    if st.strain[n] > c.strain and have[n] >= f.want[n] and f.want[n] < c.most then
+    if st.strain[n] > c.strain and have[n] >= f.want[n] and f.want[n] < cap then
       if st.hand and not st.hand.away then
         local p = st.ports[1]
         f.want[n] = f.want[n] + c.step; st.strain[n] = 0
