@@ -384,15 +384,15 @@ local function launch(st)
     local load = st.silo.get_inventory(defines.inventory.rocket_silo_rocket)
     if not load.is_empty() then
       if room_for(st, load.get_contents()) and st.silo.launch_rocket({type = defines.cargo_destination.station, station = hub(st)}) then
-        st.launch, st.bare = st.launch - 1, nil; st.flights = (st.flights or 0) + 1
+        st.launch, st.launch_bare = st.launch - 1, nil; st.flights = (st.flights or 0) + 1
         if st.ship then st.ship.sent = game.tick end
       end
     else
       -- (a silo that found an order for what was in it has sent it off by itself: nothing is left to wait for)
-      st.bare = st.bare or game.tick
-      if game.tick - st.bare > 600 then st.launch, st.bare = st.launch - 1, nil end
+      st.launch_bare = st.launch_bare or game.tick
+      if game.tick - st.launch_bare > 600 then st.launch, st.launch_bare = st.launch - 1, nil end
     end
-  else st.bare = nil end
+  else st.launch_bare = nil end
 end
 
 ---------------------------------------------------------------- mixed loads
@@ -953,8 +953,11 @@ function step.find(st, t)
   local all, way = {}, on_way(st)
   for n, q in pairs(t.kit) do local d = q - cargo(st, n, Polar.stores[n]) - (way[n] or 0); if d > 0 then all[n] = d end end
   for n, q in pairs(spare(st)) do all[n] = (all[n] or 0) + max(0, q - holds(st, n)) end
-  -- (and plates for the magazines of both ways, or everything waits in orbit for those)
-  if not s.polar then all["iron-plate"] = (all["iron-plate"] or 0) + max(1000, ceil(4 * (X.OUT + 150 - holds(st, Ship.AMMO)) - holds(st, "iron-plate") - (way["iron-plate"] or 0))) end
+  -- (and plates for the magazines of both ways, only up to actual deficit so the ship never ships a ton of plates just to dump them for room)
+  if not s.polar then
+    local plate_need = max(0, ceil(4 * (X.OUT + 200 - holds(st, Ship.AMMO)) - holds(st, "iron-plate") - (way["iron-plate"] or 0)))
+    if plate_need > 0 then all["iron-plate"] = (all["iron-plate"] or 0) + plate_need end
+  end
   if not st.ship.sped and not K.locked("speed-module") then all["speed-module"] = max(0, 2 - holds(st, "speed-module")) end
   if st.ship.mix then st.ship.mix = {}; mix(st) end
   t.rockets = s.hauler and kit_freight(st, all, t.core) or X.freight(st, all)
@@ -1832,10 +1835,12 @@ local function line(st)
     if s.post_lift then
       local fit, flee = homeward(st)
       local got_now = holds(st, pack)
-      local sum = got_now
-      if col_ready(t) then sum = sum + t.col.silo.rocket_parts + t.col.silo.get_inventory(defines.inventory.rocket_silo_rocket).get_item_count(pack) end
+      local in_rocket = col_ready(t) and t.col.silo.get_inventory(defines.inventory.rocket_silo_rocket).get_item_count(pack) or 0
+      local sum = got_now + (col_ready(t) and t.col.silo.rocket_parts or 0) + in_rocket
       if sum ~= s.post_lift.seen then s.post_lift.seen, s.post_lift.seen_t = sum, game.tick end
-      local done_lift = flee or got_now > s.post_lift.base or game.tick - s.post_lift.t > 24000 or game.tick - s.post_lift.seen_t > 6000
+      -- Do not abort an actively loading science rocket at 24k ticks (e.g. 860/1000 packs); extend up to 48k while packs keep arriving.
+      local cap_t = (in_rocket > 0 and game.tick - s.post_lift.seen_t < 2400) and 48000 or 24000
+      local done_lift = flee or got_now > s.post_lift.base or game.tick - s.post_lift.t > cap_t or game.tick - s.post_lift.seen_t > 6000
       if not done_lift then return end
       if got_now > 0 then t.first = t.first or game.tick end
       E.log{event = "ship", step = "brings", from = t.world, pack = pack, n = got_now}

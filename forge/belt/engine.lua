@@ -566,11 +566,17 @@ function E.filter(x, e)
   for i, n in ipairs(type(e.filter) == "table" and e.filter or {e.filter}) do x.set_filter(i, n) end
   if e.but then x.inserter_filter_mode = "blacklist" end
 end
--- What a requester chest keeps in stock.
+-- What a requester chest keeps in stock. Clear stale slots first so Factorio 2.0 never rejects duplicate filters across changing keys.
 function E.ask(x, ask)
   local point = x.get_requester_point()
-  local sec, i = point.sections[1] or point.add_section(), 0
-  for n, q in pairs(ask) do i = i + 1; sec.set_slot(i, {value = {type = "item", name = n, quality = "normal", comparator = "="}, min = q}) end
+  local sec = point.sections[1] or point.add_section()
+  for j = 1, sec.filters_count or 0 do sec.clear_slot(j) end
+  local keys = {}
+  for n in pairs(ask) do keys[#keys + 1] = n end
+  table.sort(keys)
+  for i, n in ipairs(keys) do
+    sec.set_slot(i, {value = {type = "item", name = n, quality = "normal", comparator = "="}, min = ask[n]})
+  end
 end
 function E.ghost(s, e, force)
   local g = s.create_entity{name = "entity-ghost", inner_name = e.n, position = {e.x, e.y}, direction = e.d, force = force or E.force(), type = e.io}

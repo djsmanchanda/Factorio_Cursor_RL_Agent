@@ -293,8 +293,39 @@ function A.heat(col, layout, power, wet)
       d = d + 1
     end
   end
+  -- Route annex heat anchors cardinally first, then flood-fill connected annex heat pipes into `hot`
+  -- so annex turbines/exchangers/melters see their own connected heat network instead of being blocked by it.
+  local layout_heat = {}
   for _, e in ipairs(layout) do
-    if (prototypes.entity[e.n].heating_energy or 0) > 0 or e.heat_anchor then
+    if e.n == HEAT then layout_heat[key(floor(e.x), floor(e.y))] = true end
+  end
+  local function flood_heat()
+    local q = {}
+    for k in pairs(layout_heat) do
+      if not hot[k] then
+        for _, step in ipairs(steps) do
+          if hot[k + step] then q[#q + 1] = k; hot[k] = true; break end
+        end
+      end
+    end
+    local h = 1
+    while h <= #q do
+      local k = q[h]; h = h + 1
+      for _, step in ipairs(steps) do
+        local n = k + step
+        if layout_heat[n] and not hot[n] then hot[n] = true; q[#q + 1] = n end
+      end
+    end
+  end
+  for _, e in ipairs(layout) do
+    if e.heat_anchor then
+      if not attach(e, false) then return nil, "no heat route to " .. e.n end
+      hot[key(floor(e.x), floor(e.y))] = true
+    end
+  end
+  flood_heat()
+  for _, e in ipairs(layout) do
+    if not e.heat_anchor and (prototypes.entity[e.n].heating_energy or 0) > 0 then
       if not attach(e) and not attach(e, true) then
         return nil, "no heat route to " .. e.n
       end

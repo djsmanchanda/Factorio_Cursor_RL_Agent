@@ -1954,7 +1954,7 @@ local function plan(st)
     -- A step is in front until it stands, not until its last piece is ordered: only what works helps to build the next one. A handful of pieces at the far
     -- end holds nobody up.
     local space_busy = (st.orbit and st.orbit.step ~= "run")
-      or (st.ship and st.ship.step ~= "run" and not (st.hand and st.hand.away))
+      or (st.ship and st.ship.step ~= "ready" and not (st.hand and st.hand.away))
       or (st.wanting and game.tick - st.wanting < 1200)
     local post_silo = st.crew_up and st.silo and st.silo.valid and not space_busy
     if st.cfg.scratch.strict then
@@ -2081,7 +2081,7 @@ local function plan(st)
   local hand_away = st.hand and st.hand.away
   local gone = Fleet.beyond(st)   -- (what robots cannot reach takes nobody's place)
   local space_busy_open = (st.orbit and st.orbit.step ~= "run")
-    or (st.ship and st.ship.step ~= "run" and not (st.hand and st.hand.away))
+    or (st.ship and st.ship.step ~= "ready" and not (st.hand and st.hand.away))
     or pressed
   local post_silo_open = st.crew_up and st.silo and st.silo.valid and not space_busy_open
   local bulk_cap = st.hand and (post_silo_open and max(st.cfg.scratch.bulk, 120) or st.cfg.scratch.bulk) or 0

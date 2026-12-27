@@ -478,7 +478,7 @@ local function draw(col, site, n, sinks, scale, tail)
   if not Y then return false, "workshop" end
   local shop = {Y:ent("assembling-machine-2", 2, 0, N, 3, 3, {process = EMP, role = EMP}),
     Y:ent("requester-chest", 0, 1, nil, 1, 1, {role = "kit"}), Y:ent(ARM, 1, 1, W), Y:ent(ARM, 5, 1, W), Y:ent(BOX, 6, 1)}
-  E.add(col, {kind = "shop", ents = shop, extra = {["refined-concrete"] = 50 * (1 + ceil((#groups.plants - 1) / 1.5))}})
+  E.add(col, {kind = "shop", ents = shop, extra = {["refined-concrete"] = 50 * (1 + ceil((#groups.plants - 1) / 1.5)) + 50}})
   col.breeder = true
   for _, kind in ipairs{"belt", "arms", "stores", "works", "scrap", "recover", "drain"} do E.emit(col, kind, groups[kind], {nowire = true}) end
   col.plants = #groups.plants
@@ -682,8 +682,9 @@ local function breed(col)
   if col.bred or not (m and m.valid and box and box.valid and arm and arm.valid) then return end
   if not m.get_recipe() then m.set_recipe(EMP) end
   if m.get_recipe().name ~= EMP then col.bred = true; return end
+  if box.trash_not_requested ~= nil then box.trash_not_requested = true end
   arm.set_filter(1, EMP)
-  local made = E.force().get_item_production_statistics(E.surface()).get_input_count(EMP) + m.bonus_progress
+  local made = E.force().get_item_production_statistics(E.surface()).get_input_count(EMP) + (m.bonus_progress or 0)
   local busy = m.crafting_progress > 0 and 1 or 0
   local left = max(0, ceil((col.plants - made) / 1.5 - 1e-6) - busy)
   local ask, held = {}, 0
@@ -747,6 +748,7 @@ function F.tend(col)
     local make = shop.get_recipe().name
     if make == EMP and left <= 0 and busy == 0 and rods > 0 and E.force().recipes[ROD].enabled then shop.set_recipe(ROD); make = ROD end
     if make == ROD then left = max(0, rods - busy - shop.get_output_inventory().get_item_count(ROD)) end
+    if kit.trash_not_requested ~= nil then kit.trash_not_requested = true end
     local point = kit.get_requester_point()
     local sec = point.sections[1] or point.add_section()
     local list = prototypes.recipe[make].ingredients

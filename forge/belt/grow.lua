@@ -280,7 +280,7 @@ local function prods(st)
   end
   if #list > 0 then tag = "lab" end
   local space_busy = (st.orbit and st.orbit.step ~= "run")
-    or (st.ship and st.ship.step ~= "run" and not (st.hand and st.hand.away))
+    or (st.ship and st.ship.step ~= "ready" and not (st.hand and st.hand.away))
     or (st.wanting and game.tick - st.wanting < 1200)
   -- 2. Workshop rocket-part benches (PU, LDS, rocket-fuel) — only once red circuits have headroom and no platform/ship is waiting
   if #list == 0 and not space_busy and red >= 100 then
