@@ -7,7 +7,15 @@ local B = require("blocks")
 local E = require("engine")
 local M = {}
 M.EVERY = 1200
-local function pack(n) local p = prototypes.item[n]; return n == "spoilage" or p and p.type == "tool" or false end
+-- What a lab takes, by the lab's own list. (Asked by the type of the item, no pack was one: the belts were cleared of a hundred military packs every five minutes.)
+local INPUT
+local function pack(n)
+  if not INPUT then
+    INPUT = {spoilage = true}
+    for _, l in ipairs{"lab", "biolab"} do local p = prototypes.entity[l]; for _, i in ipairs(p and p.lab_inputs or {}) do INPUT[i] = true end end
+  end
+  return INPUT[n] or false
+end
 local function belt(x) return x and x.valid and (x.type == "transport-belt" or x.type == "underground-belt" or x.type == "splitter") end
 -- What lies on a belt and is no pack, taken off when `net` can store it.
 local function strip(x, net, taken)
@@ -38,6 +46,7 @@ local function feeds(st, k)
 end
 function M.tick(st)
   local d = st.D2
+  if not pack("automation-science-pack") then return end   -- (without a list nothing is known to be foreign)
   if not d or not st.campus_t or game.tick % M.EVERY >= st.cfg.plan_every then return end
   local s, net = E.surface(), nil
   for _, x in pairs(d.exports or {}) do

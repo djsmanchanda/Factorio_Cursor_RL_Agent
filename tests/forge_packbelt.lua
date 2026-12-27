@@ -1,6 +1,5 @@
 -- Path: tests/forge_packbelt.lua | Purpose: Plates that got onto a belt for packs are taken off and stored; packs stay (see test_forge_liner.py).
-local kinds = {["military-science-pack"] = "tool", ["iron-plate"] = "item", ["copper-plate"] = "item"}
-prototypes = {item = setmetatable({}, {__index = function(_, n) return kinds[n] and {type = kinds[n]} end})}
+prototypes = {entity = {lab = {lab_inputs = {"automation-science-pack", "military-science-pack"}}}, item = setmetatable({}, {__index = function() return {type = "item"} end})}
 game = {tick = 1200}
 local logs, tiles, store, room = {}, {}, {}, 1e9
 local net = {insert = function(q) local n = math.min(room, q.count); room = room - n; store[q.name] = (store[q.name] or 0) + n; return n end,
