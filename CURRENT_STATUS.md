@@ -523,11 +523,11 @@ versus 4,352,921 (order alone 4,328,227). Sampled research units out of 6,000 th
 On rich305, electromagnetic production fell from 2,957 to 1,670. The new ten-drill rule for choosing between layouts and the
 pickup readiness fix came after these replays. Use a fresh mod freeze for future games. Existing colonies keep their drawings.
 
-## 2026-12-27 13:15 IST — Forge labs: scarce packs go to the goals
-Commit 1caa64df on `claude/forge-loop-merge-1227`. When every open technology was short of the same pack, the labs resumed what had run
-before, usually mining productivity, and did not look again. Replays from 2.9M of the same build without and with the fix, research units of
-6,000 on the way to Aquilo at 4.0M: rich-1 2,358 → 5,381, rich305 3,008 → 3,321, rich-4 5,964 → 5,991. On rich-4 Aquilo itself came later all
-the same (4,006k without, not by 4,104k with): it stood at 99.7% from 3,945k for electromagnetic packs, 212 of which lay on Fulgora while the
-hauler fetched packs from Vulcanus and Gleba that nobody lacked. That choice of route is the next thing to change. An earlier version of the
-fix found Aquilo at 4,252k on rich-1. The ten-drill rule gave rich305 3,229 electromagnetic packs instead of 1,670. The game from tick zero
-without the lab fix was slower than an older one: 3,747 units by 4.7M. It is being repeated with the fix (`zero27-lab2-rich-4`).
+## 2026-12-27 13:15 IST — Forge labs prioritize goals when packs are scarce
+Merged `1caa64df` via `deee3402`. Labs reconsider goals while running repeatable research. All 188 fast tests passed.
+Three replays resumed the v8VF saves at 2.9M. Through tick 4,000,000 (last sample 3,999,600), Aquilo research out of 6,000
+went from 2,358 to 5,380 on rich-1, 3,008 to 3,321 on rich305 and 5,959 to 5,991 on rich-4. The frozen builds also differed
+in configuration, pickups and Fulgora planning. On rich-4 the baseline discovered Aquilo at 4,006,486. The replay ended at
+4,104,600 without discovery. Progress stalled at 99.684% while 212 electromagnetic packs waited on Fulgora at 3,999,600.
+Separately, rich305 made 3,229 electromagnetic packs with the ten-drill rule versus 1,670 by 4.6M. The earlier tick-zero rich-4
+game reached 3,747 units by 4.7M. Its repeat with the fix (`zero27-lab2-rich-4`) is running. Freeze the new mod for future games.
