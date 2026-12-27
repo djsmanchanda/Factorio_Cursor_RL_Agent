@@ -197,7 +197,7 @@ function M.first(st, promote)
     if not best and st.crew_up then
       local idle = 0
       for _, n in pairs(E.force().logistic_networks[s.name] or {}) do if n.network_id == home then idle = n.available_construction_robots end end
-      if idle >= 30 then
+      if idle >= (h.away and 10 or 30) then
         local at = {}
         -- (while the engineer is away what cannot be reached is still in line)
         for _, l in ipairs{st.active, h.away and st.queue or nil} do for _, id in ipairs(l) do local u = st.units[id]
@@ -215,7 +215,7 @@ function M.first(st, promote)
             for _, q in ipairs(st.ports) do if hops[q.k] == 0 and max(abs(q.x - c[1]), abs(q.y - c[2])) <= 47 then seen_ = true; break end end
             if not seen_ then n = n + c[3] end
           end end
-          if n >= 40 * hops[p.k] and (not top or n / hops[p.k] > top) then top = n / hops[p.k]; best, bd = via[p.k], 500 end
+          if n >= (h.away and 1 or 40 * hops[p.k]) and (not top or n / hops[p.k] > top) then top = n / hops[p.k]; best, bd = via[p.k], 500 end
         end end
         if best then E.log{event = "robots", name = "work", want = floor(top), idle = idle} end
       end
@@ -228,7 +228,7 @@ function M.first(st, promote)
     -- (the others take red circuits and steel from the silo: they have time)
     local n = 0
     for _, p in pairs(st.posts) do if p.active then n = n + 1 end end
-    if best and (bd < 1000 or n < 4 or (st.front or E.LATER) >= E.LATER) then
+    if best and (bd < 1000 or n < 4 or h.away or (st.front or E.LATER) >= E.LATER) then
       local w = table.remove(st.wait_ports, best)
       st.port_t = game.tick
       local u = E.add(st, {kind = "port", key = w.key, ents = {w.e}, waited = true})

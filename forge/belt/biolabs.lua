@@ -105,9 +105,10 @@ end
 --   gap  between two labs, three tiles wide, a = p + 3 of the lower one: beacon 3x3 from (a, 8), which reaches both; chest (a+1, 11) with an arm to either side
 --        and a pole (a+1, 12). Beacons at both ends too, so every lab stands in the reach of two.
 -- The row's own medium poles (4i+5, 5) reach q = 8, hence the labs, the long arms and the beacons.
-function B.layout(F, drawn, cells, n)
+function B.layout(F, drawn, cells, n, from)
   local labs, gaps = {}, {}
-  for i = min(drawn or 0, cells - 1) - 1, 1, -2 do
+  local top = from or (min(drawn or 0, cells - 1) - 1)
+  for i = top, 1, -2 do
     if #labs >= n then break end
     local p = 4 * i + 4
     labs[#labs + 1] = {p = p, i = i, F:ent(LAB, p - 2, 8, 0, 5, 5), F:ent("long-handed-inserter", p, 6, 0)}
@@ -131,20 +132,25 @@ end
 local function site(st)
   local surface, best = E.surface(), nil
   if not T.ready() then T.survey(surface) end
+  local want = target(st)
   for _, row in ipairs(st.designs[1].labs or {}) do if row.row.joint and row.row.joint.D then
     local F = row.F
-    local labs = B.layout(F, row.drawn, row.cells, target(st))
-    for n = #labs, 1, -1 do
+    local top = min(row.drawn or 0, row.cells - 1) - 1
+    for n = want, 1, -1 do
       if best and n <= #best.labs then break end
-      local lo, hi = labs[n].p - 5, labs[1].p + 5
-      local ok = E.rect_free(st, F:rect(lo, 9, hi - lo + 1, 4)) and E.buildable(F:rect(lo, 8, hi - lo + 1, 5))
-      for k = 1, ok and n or 0 do
-        local q = labs[k]
-        ok = ok and surface.find_entity("lab", {F:at(q.p - 0.5, 4.5)}) and surface.find_entity("medium-electric-pole", {F:at(q.p + 1.5, 5.5)})
-          and surface.can_place_entity{name = LAB, position = {q[1].x, q[1].y}, force = E.force()}
-          and surface.can_place_entity{name = q[2].n, position = {q[2].x, q[2].y}, direction = q[2].d, force = E.force()}
+      for from = top, 1, -1 do
+        local labs = B.layout(F, row.drawn, row.cells, n, from)
+        if #labs < n then break end
+        local lo, hi = labs[n].p - 5, labs[1].p + 5
+        local ok = E.rect_free(st, F:rect(lo, 9, hi - lo + 1, 4)) and E.buildable(F:rect(lo, 8, hi - lo + 1, 5))
+        for k = 1, ok and n or 0 do
+          local q = labs[k]
+          ok = ok and surface.find_entity("lab", {F:at(q.p - 0.5, 4.5)}) and surface.find_entity("medium-electric-pole", {F:at(q.p + 1.5, 5.5)})
+            and surface.can_place_entity{name = LAB, position = {q[1].x, q[1].y}, force = E.force()}
+            and surface.can_place_entity{name = q[2].n, position = {q[2].x, q[2].y}, direction = q[2].d, force = E.force()}
+        end
+        if ok then local l, g = B.layout(F, row.drawn, row.cells, n, from); best = {row = row, F = F, labs = l, gaps = g}; break end
       end
-      if ok then local l, g = B.layout(F, row.drawn, row.cells, n); best = {row = row, F = F, labs = l, gaps = g}; break end
     end
   end end
   return best

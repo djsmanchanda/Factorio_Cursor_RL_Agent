@@ -1240,7 +1240,7 @@ local function study(st)
         if bare <= 0.15 * valid_n or (not cur_needs[n] and game.tick - (st.dry_t[n] or 0) >= 18000) then
           st.dry[n], st.dry_t[n] = nil, nil
         end
-      elseif cur_needs[n] and waited >= 1200 and bare > 0.5 * valid_n then
+      elseif cur_needs[n] and waited >= (valid_n > 28 and 3000 or 1200) and bare > 0.5 * valid_n then
         st.dry[n], st.dry_t[n] = true, game.tick
       end
     end
@@ -1447,7 +1447,7 @@ local function study(st)
       for _, p in ipairs(K.road({}, {n})) do if p ~= n and open(p, true) and take(p, -1) then return end end
     end end
     -- (the filler stays what it is: anything better is looked for every few seconds. Taken for good because the goal was put off for ten minutes, it ran for a hundred and fifty thousand ticks)
-    take(resume, resume == goals[#goals] and #goals or -1)
+    if take(resume, resume == goals[#goals] and #goals or -1) then st.study_at = {resume, f.research_progress, game.tick} end
   end
   -- Labs never stand still while there is anything they have the packs for: the cheapest first, given up as soon as something on the lists can go on.
   -- While campaign goals remain unfinished, never let this cheapest-tech fallback burn scarce planetary, utility, or production packs on dead-end side techs.
@@ -2018,8 +2018,9 @@ local function plan(st)
     if cargo[front] and game.tick - st.front_t < 36000 then more = 0 end
     if more > 0 then
       local next_, seen_s = {}, {}
-      for i in pairs(steps) do if i > front and (i < E.LATER or front >= E.LATER) then seen_s[i] = true; next_[#next_ + 1] = i end end
-      if extra_steps then for i in pairs(extra_steps) do if i > front and not seen_s[i] and (i < E.LATER or front >= E.LATER) then next_[#next_ + 1] = i end end end
+      local cross = post_silo and more >= 5
+      for i in pairs(steps) do if i > front and (i < E.LATER or front >= E.LATER or cross) then seen_s[i] = true; next_[#next_ + 1] = i end end
+      if extra_steps then for i in pairs(extra_steps) do if i > front and not seen_s[i] and (i < E.LATER or front >= E.LATER or cross) then next_[#next_ + 1] = i end end end
       table.sort(next_)
       front = next_[min(more, #next_, post_silo and 5 or 3)] or front   -- (never more than that: a dozen things begun at once is how it all came to a stop)
     end
@@ -2299,9 +2300,18 @@ local function plan(st)
       if #ids > 0 then promote(st, ids) end
     end
   end
-  -- nothing placed for two minutes: what the first piece in line waits for may stand further back than the window reaches
+  -- nothing placed for two minutes: what the first unbarred piece in line waits for may stand further back than the window reaches
   if #st.active > 0 or #st.queue == 0 then st.moved = game.tick end
-  if game.tick - (st.moved or game.tick) > 7200 then st.moved = game.tick; promote(st, {st.queue[1]}) end
+  if game.tick - (st.moved or game.tick) > 7200 then
+    st.moved = game.tick
+    local pick
+    for _, id in ipairs(st.queue) do
+      local u, locked = st.units[id], false
+      for n in pairs(u.bom) do if K.locked(n) then locked = true; break end end
+      if not locked then pick = id; break end
+    end
+    if pick then promote(st, {pick}) end
+  end
   MRP.plan(st, needs, left)
   -- Mall demand comes in bursts, so only a lasting want counts. What idle mall machines wait for is smoothed over about two
   -- minutes; when one material holds up most of an idle mall, the next piece of the area that makes it is built first.
@@ -2362,7 +2372,17 @@ local function report(st)
   -- (while one step is built at a time, the first pieces of that step)
   local line = {}
   for _, id in ipairs(st.queue) do local u = st.units[id]; if #line < 5 and (not st.front or (u.stage or 0) == st.front and u.kind ~= "road") then line[#line + 1] = id end end
-  for i = 1, #line do local u = st.units[line[i]]; head[i] = {u.kind, u.frame and not (st.posts[u.frame] or {active = true}).active and "port" or nil, u.bom} end
+  for i = 1, #line do
+    local u = st.units[line[i]]
+    local why = u.frame and not (st.posts[u.frame] or {active = true}).active and "port" or nil
+    if #st.active == 0 and u.deps then
+      for d in pairs(u.deps) do local v = st.units[d]; if not v.done then why = (why and why .. "+" or "") .. "dep:" .. v.kind .. "#" .. d .. (v.placed and "p" or "q"); break end end
+    end
+    if #st.active == 0 and u.after then
+      for d in pairs(u.after) do local v = st.units[d]; if not v.done then why = (why and why .. "+" or "") .. "after:" .. v.kind .. "#" .. d; break end end
+    end
+    head[i] = {u.kind, why, u.bom}
+  end
   if st.cfg.probe then
     local o = {}
     for _, n in pairs{"boiler", "steam-engine", "offshore-pump", "electric-mining-drill", "electric-furnace", "assembling-machine-2", "roboport"} do
