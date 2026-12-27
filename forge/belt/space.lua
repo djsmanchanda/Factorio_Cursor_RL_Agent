@@ -241,10 +241,15 @@ function S.steer(p, ents, eager)
     local k = KINDS[to or 1]
     local want = again and k.again or k.recipe
     local same = want == now
-    a.feed.use_filters = true; a.feed.set_filter(1, k.chunk); a.back.set_filter(1, k.chunk)
-    -- what is still inside goes first, or an arm would stand for ever with a chunk in its hand that nobody takes
-    if not same and a.crusher.get_inventory(defines.inventory.crafter_input).is_empty() and a.crusher.get_output_inventory().is_empty() and not a.crusher.is_crafting()
-      and not a.feed.held_stack.valid_for_read and not a.back.held_stack.valid_for_read then a.crusher.set_recipe(want); same = true end
+    -- Stop feeding new chunks while draining the crusher so a.feed cannot grab the next recipe's chunk and deadlock set_recipe.
+    if not same then
+      a.feed.use_filters = true; a.feed.set_filter(1, nil)
+      if a.crusher.get_inventory(defines.inventory.crafter_input).is_empty() and a.crusher.get_output_inventory().is_empty() and not a.crusher.is_crafting()
+        and not a.feed.held_stack.valid_for_read and not a.back.held_stack.valid_for_read then a.crusher.set_recipe(want); same = true end
+    end
+    if same then
+      a.feed.use_filters = true; a.feed.set_filter(1, k.chunk); a.back.set_filter(1, k.chunk)
+    end
     a.out.get_or_create_control_behavior().circuit_condition = {first_signal = {type = "item", name = k.gives}, comparator = "<", constant = same and not again and k.keep or 1e6}
   end end
 end

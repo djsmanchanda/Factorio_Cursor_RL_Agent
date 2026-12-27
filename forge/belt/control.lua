@@ -2209,7 +2209,7 @@ local function plan(st)
         if not r.done then ready = false; clear = clear or id2; r.urgent = r.urgent or game.tick end
       end end
       if ukind == "freight" and X.busy(st) then ready = false end
-      if ukind == "burn" and ustage >= E.LATER and ok and not surplus(st) then ready = false end
+      if ukind == "burn" and ustage >= E.LATER and ok and not u.poles and not hang[id] and not u.first and not surplus(st) then ready = false end
       if u.bom["electric-furnace"] and (bare[ukind:match("^(.*)%-smelt$") or ""] or 1e9) <= ustage then ready = false end
       if ukind == "retire" and game.tick - (st.tapped[u.tag] or -1e9) > 1200 then ready = false end
       if u.mw > 0.2 and not STEADY[ukind] and st.live_mw + u.mw > cap and u.mw > 0.2 and game.tick - st.t0 > 5400 then ready = false; held = held or i end
