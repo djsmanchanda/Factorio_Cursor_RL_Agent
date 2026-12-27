@@ -1,6 +1,6 @@
--- Path: forge/belt/rocketry.lua | Purpose: The nine hundred rockets a ship takes to Aquilo: explosives from coal, sulfur and water, and a bench that makes them into rockets.
+-- Path: forge/belt/rocketry.lua | Purpose: The thirteen hundred rockets a ship takes to Aquilo: explosives from coal, sulfur and water, and a bench that makes them into rockets.
 --
--- Nothing at home made explosives: the first ship that had its turrets waited for these rockets for good. Three machines need ninety thousand ticks for them,
+-- Nothing at home made explosives: the first ship that had its turrets waited for these rockets for good. Three machines make seven hundred in ninety thousand ticks,
 -- the one in the mall three times as long, so the bench stands as soon as the engineer has landed on the last of the inner planets.
 local E, D, R, T, K = require("engine"), require("design"), require("router"), require("terrain"), require("tech")
 local M = {}
