@@ -92,7 +92,8 @@ class Balance:
         ceiling = min(limit, 1 if mode == "single" else max(1, len(os.sched_getaffinity(0)) - 2))
         if self.target > ceiling:
             self.target, self.baseline = ceiling, None
-        # On Starship, 95 °C occurs at moderate load. Limit work before pausing it unless operator overrides FORGE_TEMP_STOP.
+        # On Starship, 95 °C occurs at moderate load. Limit work before pausing it unless operator overrides FORGE_TEMP_STOP / FORGE_FIXED_SLOTS.
+        fixed = int(os.environ["FORGE_FIXED_SLOTS"]) if os.environ.get("FORGE_FIXED_SLOTS") else None
         laptop = self.starship and sensors
         hot, stop = (80, 84) if self.desktop else (89, 93)
         if laptop:
@@ -101,7 +102,16 @@ class Balance:
         if os.environ.get("FORGE_TEMP_STOP"):
             hot = stop = float(os.environ["FORGE_TEMP_STOP"])
             limited = False
-        low_ram = health["available_gib"] < (6 if self.desktop else 3)
+        low_ram = health["available_gib"] < (3 if fixed else (6 if self.desktop else 3))
+        if fixed:
+            self.target = min(fixed, ceiling)
+            over = (temp or 0) >= stop or low_ram or (mem or 0) >= 2
+            self.pressured = over
+            if over:
+                return 0, "thermal pause" if (temp or 0) >= stop else "host pressure"
+            if not ceiling:
+                return 0, "paused"
+            return self.target, "fixed slots" if waiting or active else "no backlog"
         cpu_limit = float(os.environ["FORGE_CPU_PSI"]) if os.environ.get("FORGE_CPU_PSI") else (8 if self.desktop else 25)
         busy = (cpu or 0) >= cpu_limit or (mem or 0) >= 0.5
         hard = low_ram or (mem or 0) >= 2 or (temp or 0) >= stop
