@@ -219,4 +219,34 @@ elseif case == "pickup" then
   assert(h.doing=="rocket" and h.final.x==300)
   act(300)
   assert(cargo[gear]==598 and pocket[gear]==0 and st.units[1].loads[1].q==0)
+elseif case == "delivery" then
+  -- The pack the labs are out of is worth a small load; what the pad is full of is worth none.
+  local EM, V = "electromagnetic-science-pack", "metallurgic-science-pack"
+  storage.world = "nauvis"
+  local lying = {}
+  st.pad = {valid = true, get_inventory = function() return inventory(lying) end}
+  st.outer_in, st.bare = {[EM] = 5}, {[EM] = 0.5, [V] = 0}
+  assert(X.starved(st, EM) and not X.starved(st, V), "half of the labs hold none, and none is about")
+  lying[EM] = 50; assert(not X.starved(st, EM), "enough lies on the pad"); lying[EM] = 0
+  aboard[EM] = 50; assert(not X.starved(st, EM), "the hauler brings some"); aboard[EM] = nil
+  local cargo = {[EM] = 60}
+  st.liner = {p = {valid = true, hub = {get_inventory = function() return inventory(cargo) end}}}
+  assert(not X.starved(st, EM), "the liner brings some"); cargo[EM] = 0
+  st.outer_in[EM] = nil; assert(not X.starved(st, EM), "the first ones are another matter"); st.outer_in[EM] = 5
+  package.loaded.exports.pick = function() end
+  local worth = upvalue(upvalue(X.tick, "line"), "worth")
+  local function lies(world, pack, q) return {world = world, step = "run", first = 1, col = {want = {}, stock_seen = {[pack] = q}, silo = {valid = true}}} end
+  C.PLANET.fulgora, C.PLANET.vulcanus = {PACK = EM, LOAD = 400, SPARE = {}}, {PACK = V, LOAD = 400, SPARE = {}}
+  st.trips = {}
+  assert(worth(st, lies("fulgora", EM, 212)) and not worth(st, lies("fulgora", EM, 40)))
+  st.bare[EM] = 0; assert(not worth(st, lies("fulgora", EM, 212)), "with enough at home a full load is waited for")
+  assert(worth(st, lies("vulcanus", V, 900))); lying[V] = 400
+  assert(not worth(st, lies("vulcanus", V, 900)), "nobody wants more of these")
+  -- What comes down over home is counted once, whatever stays in the hold.
+  local receive = upvalue(X.tick, "receive")
+  st.liner, st.ship.p.space_location = nil, nil
+  aboard[EM] = 300; receive(st); st.ship.p.space_location = {name = "nauvis"}; receive(st)
+  aboard[EM] = 180; receive(st); receive(st)
+  st.ship.p.space_location = nil; aboard[EM] = 170; receive(st); aboard[EM] = 100; receive(st)
+  assert(st.received[EM] == 130, "a hundred and twenty over home, ten as it left, none that rotted on the way")
 else error(case) end
