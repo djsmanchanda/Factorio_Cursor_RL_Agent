@@ -128,11 +128,19 @@ function M.upgrade(st)
   end
   -- (new furnaces first for the line in front that has everything else: swaps stand at the head of the queue and would take every one that is made. A precaution)
   if st.cold and game.tick - st.cold < 1200 and not (st.stock_seen and (st.stock_seen["steel-plate"] or 0) < 100) then busy["electric-furnace"] = true end
-  if open >= 3 then return end
   local cand = up_candidates(st)
   local list, what = {}, nil
+  -- Requester chests unlock unattended mall/wet operation (`minds_itself`); never let deferred electric-furnace swaps fill the 3-unit cap and deadlock them.
+  if st.hand and st.robots_up and not busy["requester-chest"] and M.best(st, "requester-chest") == "requester-chest" then
+    what = "requester-chest"
+    for _, id in ipairs(cand) do local u = st.units[id]; if u.done and #list < 8 then for _, e in ipairs(better(u)) do
+      if e.want == what and not e.fixed and not e.up and not e.dead and #list < 8 and RANK[what] > (RANK[e.n] or 0) then list[#list + 1] = e end
+    end end end
+    if #list == 0 then what = nil end
+  end
+  if #list == 0 and open >= 3 then return end
   -- the first robots can only take from chests they see: those of the mall and the taps come before everything else
-  if st.hand and st.robots_up and not st.crew_up and not busy["passive-provider-chest"] and M.best(st, "passive-provider-chest") == "passive-provider-chest" then
+  if #list == 0 and st.hand and st.robots_up and not st.crew_up and not busy["passive-provider-chest"] and M.best(st, "passive-provider-chest") == "passive-provider-chest" then
     what = "passive-provider-chest"
     for _, id in ipairs(cand) do local u = st.units[id]; if u.done and (u.kind == "mall" or u.kind == "tap" or u.kind == "belt" or u.kind == "inserter") and #list < 8 then for _, e in ipairs(better(u)) do
       if e.want == what and not e.fixed and not e.up and not e.dead and #list < 8 and RANK[what] > (RANK[e.n] or 0) then list[#list + 1] = e end
@@ -198,8 +206,8 @@ function M.upgrade(st)
   end
   local u = E.add(st, {kind = "up-tier", ents = part, swap = not over or nil, tag = what})
   table.remove(st.queue)
-  -- (in a new game electric furnaces go before everything else: the coal ones are to be gone as soon as that can be)
-  table.insert(st.queue, (packs or what == "steel-furnace" or what == "electric-furnace" and st.hand) and 1 or min(4, #st.queue + 1), u.id)
+  -- (in a new game electric furnaces and requester chests go before everything else: coal fires and unattended mall automation must never wait behind distant bus work)
+  table.insert(st.queue, (packs or what == "steel-furnace" or (what == "electric-furnace" or what == "requester-chest") and st.hand) and 1 or min(4, #st.queue + 1), u.id)
   E.reorder(st)
 end
 return M

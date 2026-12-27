@@ -826,7 +826,6 @@ local function open_campus(st)
   end
   if st.hand then
     step(); tap("steel-plate"); power_up(st)
-    step(); tap("rocket-fuel"); tap("low-density-structure"); power_up(st)
     -- (the workshop makes enough engines for a silo and fifty robots: the line for them, and the one for frames, can come after it)
     local shop = st.shop and st.shop.x
     step(); tap("processing-unit"); if not shop then tap("electric-engine-unit") end; power_up(st)
@@ -835,7 +834,7 @@ local function open_campus(st)
     -- weapon upgrades fall into that gap. Built after the silo they came a hundred to three hundred thousand ticks later, and the finished freighter waited for them)
     for _, x in ipairs(d.exports) do if x.item == "military-science-pack" then export(x) end end
     if d.silo then S.open(st, own, nil, step, shop); Workshop.hopper(st, d.silo); power_up(st) end
-    step(); if not shop then tap("flying-robot-frame") end; power_up(st)
+    step(); for _, item in ipairs{"rocket-fuel", "low-density-structure", not shop and "flying-robot-frame" or nil} do tap(item) end; power_up(st)
     step(); if d.silo then S.open(st, own, 0.6); power_up(st) end
     step(); for _, item in ipairs(items) do tap(item) end; if d.silo and shop then S.chests(st, own) end; power_up(st)
   else
