@@ -899,6 +899,26 @@ function X.ride_lacks(col, load, held)
   for n in pairs(PART) do if (held[n] or 0) < min(50, load[n] or 0) then out = out or {}; out[n] = true end end
   return out
 end
+-- Is all that this load still lacks made at home by the handful while the ship waits for it? What the next pieces in line or the silo need (`must`) is worth the wait, and so is whatever lies
+-- ready. (Seventy-four better modules for Fulgora kept the only supply ship at home for seventy thousand ticks, three times in one game, while packs lay ready on two planets.)
+X.SCRAPS = 9000
+function X.scraps(load, held, stock, must)
+  local some = false
+  for n, q in pairs(load) do
+    local d = q - (held[n] or 0)
+    if d > 0 then
+      if (must[n] or 0) > (held[n] or 0) or (stock[n] or 0) >= d then return false end
+      some = true
+    end
+  end
+  return some
+end
+-- Are robots on their way to the silo? Orders written anew send every one of them back to the stores with what it carries.
+function X.fed(silo)
+  local point = silo.get_requester_point and silo.get_requester_point()
+  for _, q in pairs(point and point.targeted_items_deliver or {}) do if q.count > 0 then return true end end
+  return false
+end
 -- Is this cargo of a waiting rocket something the ship ordered and still lacks, and all of that?
 function X.ours(asked, held, count) local left = (asked or 0) - (held or 0); return left > 0 and count >= left end
 X.orders, X.holds, X.where, X.fly = orders, holds, where, fly   -- (for the liner and the last journey)
@@ -1594,6 +1614,9 @@ local function gather(st)
     for n, q in pairs(s.all) do list[n] = q - holds(st, n) end
     local function out(inv) for _, i in pairs(inv.get_contents()) do if list[i.name] then list[i.name] = list[i.name] - i.count end end end
     out(st.silo.get_inventory(defines.inventory.rocket_silo_rocket))
+    -- (nor is what robots are carrying to the silo just now: a hundred cans came to both, and went back to the stores from here)
+    local point = st.silo.get_requester_point and st.silo.get_requester_point()
+    for _, q in pairs(point and point.targeted_items_deliver or {}) do if list[q.name] then list[q.name] = list[q.name] - q.count end end
     for _, q in ipairs(st.dock) do if q.chest.e and q.chest.e.valid then out(q.chest.e.get_inventory(defines.inventory.chest)) end end
   else
     local t = st.trips[s.route or s.last or 0]
@@ -1779,6 +1802,13 @@ local function line(st)
       s.none_t = none and up >= sum / 2 and (s.none_t or game.tick) or nil
       if s.none_t and not ride and game.tick - s.none_t > 3000 then full = true end
     else s.none_t = nil end
+    if AUTO and not full and not ride and st.cfg.scraps ~= false then
+      local must = {}
+      for n, q in pairs(s.first or {}) do must[n] = q end
+      for n, q in pairs(t.col and X.silo_open(t) or {}) do must[n] = max(must[n] or 0, min(q, s.load[n] or 0)) end
+      s.scrap_t = X.scraps(s.load, held, st.stock_seen, must) and (s.scrap_t or game.tick) or nil
+      if s.scrap_t and game.tick - s.scrap_t > X.SCRAPS then full = true end
+    else s.scrap_t = nil end
     -- (a wreck stays where it is until it is whole again, but a few panels are not worth more than ten minutes)
     local waited = game.tick - s.load_t
     local broken = s.fix and not s.growing and waited < 36000 and (S.tend(s.p, s.ents) > 0 or next(S.missing(s.p)))
@@ -1825,6 +1855,7 @@ local function line(st)
           if d > 0 then left = left + d; if (st.stock_seen[n] or 0) >= min(d, LIFT / prototypes.item[n].weight) then ready[n] = true end end
         end
         if left ~= s.left then s.left, s.left_t = left, game.tick
+        elseif game.tick - s.left_t < 12000 and X.fed(st.silo) then return   -- (it is on its way)
         elseif game.tick - s.left_t > (AUTO and 1800 or 6000) and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready and st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
           s.left_t = game.tick
           orders(st, s, s.all, at, nil, ready)

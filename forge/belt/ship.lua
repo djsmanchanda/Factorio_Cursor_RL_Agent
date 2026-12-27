@@ -69,6 +69,8 @@ function M.plan(grown, hauler)
   -- in the hub go down to whoever asks for them below. A ship with one furnace, a quarter of the magazines, hung over Vulcanus until its guns were empty.)
   put("fast-inserter", 4, 1, W, 1, 1, {filter = "iron-ore", gate = "iron-ore", above = 60}); put("inserter", 4, 3, EA, 1, 1, {gate = M.AMMO, keep = M.KEEP})
   put("assembling-machine-2", 5, 2, N, 3, 3, {recipe = M.AMMO}); put("fast-inserter", 8, 3, EA)
+  -- (plates from the hold as well: at home, where they come up by the thousand, it need not wait for the furnaces)
+  if hauler then put("inserter", 4, 2, EA, 1, 1, {filter = "iron-plate", gate = "iron-plate", above = 0}) end
   for x = 5, 9 do put("transport-belt", x, 1, EA) end
   for y = 1, 12 do put("transport-belt", 10, y, SO) end
   for y = 3, 12 do put("transport-belt", 9, y, N) end
@@ -81,7 +83,8 @@ function M.plan(grown, hauler)
   put("inserter", -3, 4, N, 1, 1, {filter = "carbon", gate = "signal-V", virtual = true, keep = grown and M.PACE_GROWN or M.PACE}); put("chemical-plant", -5, 5, N, 3, 3, {recipe = "thruster-fuel"})
   put("inserter", 3, 4, N, 1, 1, {filter = "iron-ore"}); put("chemical-plant", 1, 5, N, 3, 3, {recipe = "thruster-oxidizer"})
   put("fast-inserter", -2, 4, N, 1, 1, {filter = "iron-plate", gate = "iron-plate", above = 0}); put("inserter", -1, 4, SO, 1, 1, {gate = M.AMMO, keep = M.KEEP})
-  put("assembling-machine-2", -2, 5, N, 3, 3, {recipe = M.AMMO})
+  -- (a round trip takes seven hundred magazines and more. They were what the freighter waited for in a fifth of its time at home, with everything else on board)
+  put("assembling-machine-2", -2, 5, N, 3, 3, {recipe = M.AMMO, mods = hauler and 2 or nil})
   put("pipe", -5, 8); put("pipe", -4, 8); put("pipe", 1, 8)
   put("thruster", -3, 8, N, 4, 5)
   -- power (no poles: a platform is one electric network from end to end)

@@ -279,6 +279,17 @@ function M.robots(st, net, promote)
     E.log{event = "robots", name = n, want = f.want[n], waiting = waiting}
     return
   end
+  -- Before the engineer leaves: from then on robots carry everything the mall, the benches and the rockets take. (Seventy-five of them at departure, not one ever at rest, and two hundred and forty of
+  -- the others asleep: the first supply load of ten kinds took fifty-five thousand ticks to reach the silo, with all of it in the chests.)
+  local crew = "logistic-robot"
+  if st.hand and not st.hand.away and st.ship and not K.locked("requester-chest") and f.want[crew] < (st.cfg.carriers or 0) and have[crew] >= f.want[crew] - 2
+    and (st.stock_seen["electric-engine-unit"] or 0) >= 80 and (st.stock_seen.battery or 0) >= 150 and (st.stock_seen["advanced-circuit"] or 0) >= 100 then
+    local p, k = st.ports[1], min(50, st.cfg.carriers - f.want[crew])
+    f.want[crew] = f.want[crew] + k
+    promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[crew] = k}, loads = {{n = crew, q = k, x = p.x, y = p.y}}}).id})
+    E.log{event = "robots", name = "carriers", want = f.want[crew], waiting = waiting}
+    return
+  end
   -- (while the engineer is away the inserter of the hangar puts in what is missing: a fleet of fifty that was ordered to be sixty never grew again, and with every
   -- robot out feeding the mall the freighter left with three rockets' worth instead of ten)
   if st.hand and st.hand.away and not f.unit and max(f.want["logistic-robot"] - have["logistic-robot"], f.want["construction-robot"] - have["construction-robot"]) >= 3 then

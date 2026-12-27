@@ -56,6 +56,17 @@ assert(not X.ride_lacks(col, {pipe = 20}, {}), "nothing else is waited for")
 col.hand.away = true; assert(not X.ride_lacks(col, {["rocket-fuel"] = 100}, {}), "nobody waits there")
 col.hand.away, col.silo.rocket_parts = false, 50; assert(not X.ride_lacks(col, {["rocket-fuel"] = 100}, {}), "his rocket stands ready")
 
+-- What home makes one at a time while the ship stands there is left for the next journey; what lies ready, what the next pieces take and what the silo lacks are not.
+local list = {["speed-module-2"] = 74, accumulator = 20}
+assert(X.scraps(list, {accumulator = 20}, {["speed-module-2"] = 9}, {}), "nine of seventy-four")
+assert(not X.scraps(list, {accumulator = 5}, {accumulator = 40}, {}), "the rest lies in the chests")
+assert(not X.scraps(list, {accumulator = 20}, {}, {["speed-module-2"] = 2}), "two of them are what the colony stands still for")
+assert(X.scraps(list, {accumulator = 20, ["speed-module-2"] = 2}, {}, {["speed-module-2"] = 2}) and not X.scraps(list, list, {}, {}))
+-- A list is not written anew while robots carry something to the silo.
+local point = {targeted_items_deliver = {}}
+local pad = {get_requester_point = function() return point end}
+assert(not X.fed(pad) and not X.fed{}); point.targeted_items_deliver = {{name = "concrete", count = 4}}; assert(X.fed(pad))
+
 -- What the last visit left in the magazines says nothing about this one: a ship that comes with fewer stays, and flees only from what happens while it is there.
 local mags = 520
 local hull = {valid = true, space_location = {name = "vulcanus"}, hub = {valid = true, get_inventory = function() return {get_item_count = function(n) return n == "firearm-magazine" and mags or 0 end} end}}
