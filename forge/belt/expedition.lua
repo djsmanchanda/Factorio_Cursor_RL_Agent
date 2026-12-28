@@ -2416,12 +2416,37 @@ local function respawn(st)
   end
   E.log{event = "respawn", world = h.c.surface.name}
 end
+-- Solid fuel for Aquilo. At home every piece of it goes into the chests that rocket fuel is made from: seven hundred and fifty lay in those, four in the open, and a ship can only order what lies in the
+-- open. Six loads in a row left without the hundred they asked for, no fluoroketone came of it, and after 196 packs the labs stood for eight hundred thousand ticks. From the day the planet is known
+-- those chests stop asking as soon as less than a hundred lie free, until two hundred do.
+local SOLID, LOW, ENOUGH = "solid-fuel", 100, 200
+function X.set_aside(st)
+  local t = E.force().technologies["planet-discovery-aquilo"]
+  if not (t and t.researched) or st.cfg.set_aside == false then return end
+  local s = E.surface()
+  local net = s.find_logistic_network_by_position(st.silo.position, st.silo.force)
+  if not net then return end
+  local free = net.get_item_count(SOLID)
+  local hold = free < LOW or st.aside and free < ENOUGH or false
+  if hold == (st.aside or false) then return end
+  st.aside = hold
+  local n = 0
+  for _, c in pairs(s.find_entities_filtered{name = "requester-chest", force = "player"}) do
+    local point = c.get_requester_point()
+    for _, sec in pairs(point and point.sections or {}) do
+      local own = false
+      for i = 1, sec.filters_count do local f = sec.get_slot(i); own = own or f and f.value and f.value.name == SOLID or false end
+      if own then sec.active = not hold; n = n + 1 end
+    end
+  end
+  E.log{event = "ship", step = "sets aside", what = SOLID, on = hold, free = free, chests = n}
+end
 function X.tick(st)
   if not st.cfg.planets or not (st.silo and st.silo.valid) then return end
   receive(st)
   if (game.tick - st.t0) % 600 == 0 then
     if st.ship and st.ship.polar or st.polar_yard then Polar.tune(E.force().technologies["physical-projectile-damage-7"].level) end
-    for _, world in ipairs(st.cfg.planets) do if world == "aquilo" then Nuclear.tick(st); Rocketry.tick(st) end end
+    for _, world in ipairs(st.cfg.planets) do if world == "aquilo" then Nuclear.tick(st); Rocketry.tick(st); if st.trips then X.set_aside(st) end end end
   end
   if not (st.miles.space or st.cfg.bench == "planets") then
     if st.hand and not st.ship and not st.ship_parts and game.tick % 600 < st.cfg.plan_every then ship(st) end

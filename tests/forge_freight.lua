@@ -506,3 +506,17 @@ elseif case == "hold" then
   assert(upvalue(step.commission, "polar_stores")(st, {}).rocket == 1300)
   assert(brew(st) == 0 and #orders == 3)
 else error(case) end
+do   -- a hundred pieces of solid fuel stay free at home from the day Aquilo is known: the chests rocket fuel is made from stop asking, those for other things go on
+  local eng, free, tech = package.loaded.engine, 4, {researched = false}
+  local function box(n) local sec = {active = true, filters_count = 1, get_slot = function() return {value = {name = n}} end}; return sec, {get_requester_point = function() return {sections = {sec}} end} end
+  local fuel, a = box("solid-fuel"); local plate, b = box("iron-plate")
+  eng.force = function() return {technologies = {["planet-discovery-aquilo"] = tech}} end
+  surface.find_logistic_network_by_position = function() return {get_item_count = function() return free end} end
+  surface.find_entities_filtered = function() return {a, b} end
+  local home = {cfg = {}, silo = {position = {}, force = "player"}}
+  X.set_aside(home); assert(fuel.active)
+  tech.researched = true; X.set_aside(home); assert(not fuel.active and plate.active)
+  free = 150; X.set_aside(home); assert(not fuel.active, "not on and off with every piece")
+  free = 200; X.set_aside(home); assert(fuel.active)
+  free = 150; X.set_aside(home); assert(fuel.active)
+end
