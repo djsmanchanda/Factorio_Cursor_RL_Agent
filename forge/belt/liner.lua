@@ -238,13 +238,17 @@ local function dispatch(st, o, view, X)
     end
     schedule(o, t, X)
   end
-  if not o.big and dim(t.world) then
+  local sunny = o.big and not o.sunny and X.bright and X.bright(st)
+  if not o.big and dim(t.world) or sunny then
     -- The wider guns and extra panels must be built before visiting a dimmer planet.
     -- Reuse the same hub and request sections, including on a resumed small ship.
-    o.p.paused, o.big, o.step = true, true, "build"
+    o.p.paused, o.big, o.step, o.sunny = true, true, "build", sunny or nil
     order(st, view, o.out, {}, home(), nil, X)
     order(st, view, o.back, {}, home(), nil, X)
-    o.ents, o.tiles = Ship.plan(true)
+    local old = {}
+    for _, e in ipairs(o.ents) do old[e.n .. e.x .. "," .. e.y] = e end
+    o.ents, o.tiles = Ship.plan(true, nil, sunny)
+    for i, e in ipairs(o.ents) do o.ents[i] = old[e.n .. e.x .. "," .. e.y] or e end
     S.solid(o.tiles)
     S.lay(o.p, o.ents, o.tiles)
     E.log{event = "liner", step = "grows", to = t.world}

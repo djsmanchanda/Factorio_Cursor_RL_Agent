@@ -124,6 +124,10 @@ local S = require("space")
 local function count(tiles) local n = 0; for _, t in pairs(tiles) do if t[1] < -5 or t[1] > 4 or t[2] < -5 or t[2] > 4 then n = n + 1 end end return n end
 -- The hauler: every bay touches the hub or a bay that does, no arm looks into one, and it has as many guns as the freighter.
 local haul, haul_deck = ship.plan(false, true); check("hauler", haul, haul_deck, -4, 3); plumbing("hauler", haul)
+local sun, sun_deck = ship.plan(true, false, true); check("freighter with more panels", sun, sun_deck, -4, 3); plumbing("freighter with more panels", sun)
+local sun2, sun2_deck = ship.plan(true, true, true); check("hauler with more panels", sun2, sun2_deck, -4, 3); plumbing("hauler with more panels", sun2)
+assert(#sun == #big + 14 and #sun2 == #ship.plan(true, true) + 14)
+for _, d in ipairs{sun_deck, sun2_deck} do for _, t in pairs(d) do assert(t[2] < 13 or t[1] < -3 or t[1] > 0, "a tile in the flame") end end
 local haul2, haul2_deck = ship.plan(true, true); check("grown hauler", haul2, haul2_deck, -4, 3); plumbing("grown hauler", haul2)
 do
   local bill, plain, b2, p2 = S.bill(haul), S.bill(small), S.bill(haul2), S.bill(big)

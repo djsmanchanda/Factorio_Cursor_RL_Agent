@@ -7,7 +7,7 @@ local P = "metallurgic-science-pack"
 local gone = {}
 package.loaded.engine = {log = function() end, force = function() return {create_space_platform = function(o) return {valid = true} end} end}
 package.loaded.space = {solid = function(t) return t end, lay = function() return 0 end, tend = function() return 0 end, missing = function() return gone end, spare = function() end, bill = function() return {thruster = 1} end}
-package.loaded.ship = {KEEP = 1000, AMMO = "firearm-magazine", SPARE = {pipe = 5}, plan = function() return {{n = "thruster"}}, {{9, 9}} end}
+package.loaded.ship = {KEEP = 1000, AMMO = "firearm-magazine", SPARE = {pipe = 5}, plan = function() return {{n = "thruster", x = 0, y = 0}}, {{9, 9}} end}
 package.loaded.colony = {PLANET = {vulcanus = {PACK = P}}}
 local L = require("liner")
 local asked, mags, aboard, liner = {}, 0, {}, {}

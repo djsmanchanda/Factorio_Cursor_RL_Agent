@@ -661,6 +661,13 @@ local function dim(world)
   local place = prototypes.space_location
   return world and place and place[world].solar_power_in_space < place[storage.world or "nauvis"].solar_power_in_space
 end
+-- Have all the inner planets sent packs? Then the ships get more panels: rockets have time, and from now on nothing counts like the flights between Gleba and home.
+function X.bright(st)
+  if st.cfg.ship_panels == false or not st.trips then return false end
+  local n = 0
+  for _, t in ipairs(st.trips) do if t.world ~= "aquilo" and t.step ~= "dead" then n = n + 1; if not t.first then return false end end end
+  return n > 0
+end
 -- The first ship is the smallest that flies. Once the first colony has its silo the rockets have time, and it grows: more turrets, more panels.
 -- What it lacks then comes up with the loads it flies anyway, and it keeps flying meanwhile.
 local function grow(st)
@@ -669,14 +676,16 @@ local function grow(st)
     if S.tend(s.p, s.ents) == 0 and not next(S.missing(s.p)) then s.growing = nil; E.log{event = "ship", step = "grown"} end
     return
   end
-  if s.big or where(st) ~= (storage.world or "nauvis") then return end
+  if s.polar or where(st) ~= (storage.world or "nauvis") then return end
+  local sunny = s.big and not s.sunny and X.bright(st)
+  if s.big and not sunny then return end
   local first
   for _, t in ipairs(st.trips) do first = first or t.first or t.col and t.col.silo and t.col.silo.valid; if t.step ~= "run" and t.step ~= "find" and t.step ~= "dead" then return end end
   if not first and not (st.trips[1] and st.trips[1].step == "find" and dim(st.trips[1].world)) then return end
-  s.big, s.growing = true, game.tick
+  s.big, s.growing, s.sunny = true, game.tick, sunny or nil
   local small = {}
   for _, e in ipairs(s.ents) do small[e.n .. e.x .. "," .. e.y] = e end
-  s.ents, s.tiles = Ship.plan(true, s.hauler); S.solid(s.tiles)
+  s.ents, s.tiles = Ship.plan(true, s.hauler, sunny); S.solid(s.tiles)
   for i, e in ipairs(s.ents) do local q = small[e.n .. e.x .. "," .. e.y]; if q then s.ents[i] = q else e.later = true end end
   E.log{event = "ship", step = "grows", pieces = S.lay(s.p, s.ents, s.tiles)}
   if not first then s.step = "build" end  -- resumed small ship with a dim opener

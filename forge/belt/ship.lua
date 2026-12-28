@@ -23,8 +23,12 @@ M.BAYS, M.SLOTS = 2, 20
 -- (A third one hangs below the outer of those, and the panels under it make room: with it the silo of the first colony flies with everything else, and the engineer need not stand there idle until the ship has been home
 -- for it, two hundred and fifty thousand ticks on rich-4.)
 M.MORE = 1
+-- Panels astern on both sides of the flame, once the inner planets send packs. (Ten of them give 1.8 MW over Nauvis, 1.2 over Gleba and 0.7 over Fulgora. Both ships flew every leg there and back
+-- with empty accumulators: furnaces, magazines and fuel at a crawl, and then stood at home for thirty thousand ticks to make up for it.) Nothing may stand on tiles -3 .. 0 behind the thruster.
+M.SUN = {{4, 14}, {4, 17}, {7, 13}, {7, 16}, {10, 13}, {10, 16}, {13, 13}, {13, 16}}
+M.SUN_PORT = {[true] = {{-8, 14}, {-8, 17}, {-11, 15}, {-14, 9}, {-14, 12}, {-14, 15}}, [false] = {{-8, 14}, {-8, 17}, {-11, 14}, {-11, 17}, {-14, 8}, {-14, 11}}}
 -- Hub on tiles -4 .. 3 both ways, the bow at -y, the thruster at +y. The arms of the hub stand on the ring of deck that comes with it.
-function M.plan(grown, hauler)
+function M.plan(grown, hauler, sunny)
   local e, F = {}, frame(nil, 0, 0, 0)
   local function put(n, x, y, d, w, h, extra) e[#e + 1] = F:ent(n, x, y, d, w, h, extra) end
   local ammo = {filter = M.AMMO}
@@ -102,6 +106,7 @@ function M.plan(grown, hauler)
     -- (with four accumulators they run empty on two legs of three and the machines slow down; twice as many and two more panels carry every peak)
     for y = 5, 11, 2 do put("accumulator", 7, y, N, 2, 2) end
   end
+  if grown and sunny then for _, l in ipairs{M.SUN, M.SUN_PORT[hauler and true or false]} do for _, p in ipairs(l) do put("solar-panel", p[1], p[2], N, 3, 3) end end end
   return e, M.deck(e)
 end
 -- What the way out and back takes. The numbers come from the flight bench (README.md): in flight more ice, carbon and ore come in than the thruster burns.
