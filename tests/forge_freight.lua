@@ -359,8 +359,12 @@ elseif case == "hold" then
   assert(brew(st) == 350 and #orders == 1, "what is in the air is not ordered again")
   aboard.explosives, game.tick = 40, game.tick + 8000
   assert(brew(st) == 40 and #orders == 2 and orders[2].explosives == 350)
+  -- What came up for them became magazines: without plates they would lie there for ever, too many for the next batch.
+  aboard.explosives, aboard["iron-plate"], st.stock_seen["iron-plate"], game.tick = 55, 0, 500, game.tick + 8000
+  assert(brew(st) == 55 and #orders == 3 and orders[3]["iron-plate"] == 310 and not orders[3].explosives, "plates again")
+  assert(brew(st) == 55 and #orders == 3, "once"); aboard["iron-plate"] = 300
   aboard.explosives, game.tick = 0, game.tick + 8000
-  assert(brew(st) == 0 and #orders == 2, "and then it is done")
+  assert(brew(st) == 0 and #orders == 3, "and then it is done")
   local later = upvalue(step.commission, "polar_stores")(st, {})
   assert(later.rocket == 600 and later.explosives == 150 and later["iron-plate"] == 300, "on later rounds too")
   -- Of what is free its own stores come first: what they still take is not there for a colony.
@@ -378,5 +382,5 @@ elseif case == "hold" then
   assert(#wrote == 1 and wrote[1]["firearm-magazine"] and not wrote[1]["solid-fuel"])
   st.cfg.polar_brew, st.ship.brew = false, nil
   assert(upvalue(step.commission, "polar_stores")(st, {}).rocket == 1300)
-  assert(brew(st) == 0 and #orders == 2)
+  assert(brew(st) == 0 and #orders == 3)
 else error(case) end

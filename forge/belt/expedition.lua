@@ -1359,6 +1359,13 @@ local function brew(st)
   if not s.brew then s.brew = max(0, min(brewed(st), Polar.stores.rocket - holds(st, "rocket"))) end
   local way = on_way(st)
   local parts = holds(st, "explosives") + (way.explosives or 0)
+  -- (the machine makes magazines too, and those took the plates that came up for the rockets: fifty-five explosives lay there without one, too many for a new batch, and as the rockets of all batches
+  -- were counted on, nobody ordered anything. The ship lay over home for one and a half million ticks)
+  local plates = holds(st, "iron-plate") + (way["iron-plate"] or 0)
+  if parts > 0 and plates < min(2 * parts, 20) and game.tick >= (s.brew_t or 0) and (st.stock_seen["iron-plate"] or 0) >= 100 then
+    X.freight(st, {["iron-plate"] = 2 * parts + 200})
+    s.brew_t = game.tick + 7200
+  end
   if s.brew > 0 and parts < 50 and game.tick >= (s.brew_t or 0) then
     local k = min(BATCH, s.brew)
     if (st.stock_seen.explosives or 0) >= k and hub(st).get_inventory(HUB).count_empty_stacks() > 30 then
