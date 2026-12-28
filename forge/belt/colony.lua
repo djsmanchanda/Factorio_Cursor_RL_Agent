@@ -23,7 +23,11 @@ C.LIGHT = {
   ["underground-belt"] = {["iron-gear-wheel"] = 1.25, ["iron-plate"] = 6.25}, ["pipe-to-ground"] = {["iron-plate"] = 7.5},
 }
 -- (`col.cast`: what machines on the spot make of lighter stuff, for the bill alone the same as made by hand)
-local function made(col, n) return C.PLANET[col.world].MADE[n] or col.cast and col.cast[n] or col.crafts and not (col.hand and col.hand.away) and C.LIGHT[n] end
+-- (Rods are made by hand on Fulgora as long as there are hands: with nobody there home sends them whole, or what they protect is never begun.)
+local function made(col, n)
+  if n == "lightning-rod" and col.hand and col.hand.away then return nil end
+  return C.PLANET[col.world].MADE[n] or col.cast and col.cast[n] or col.crafts and not (col.hand and col.hand.away) and C.LIGHT[n]
+end
 
 -- Everything about a colony happens in here: the shared tools look at its surface and its survey.
 function C.with(col, f, ...)

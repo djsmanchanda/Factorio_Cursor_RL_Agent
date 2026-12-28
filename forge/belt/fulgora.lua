@@ -652,6 +652,9 @@ local function refill(col, strip)
           local count = mine(col, x, y, d, strip.drills, true, tag, bname, reach, pass[2])
           if count then
             local shield = protect(col, first)
+            -- (Robots lay it when its belts and drills come from home, and nobody has to stay for that: it was drawn while two thirds of the drills still dug, and the engineer stood beside a finished
+            -- rocket for 65,000 and 120,000 ticks until they came, with Gleba waiting for him.)
+            if col.cfg.strip_unmanned ~= false then for i = first, #col.units do col.units[i].unmanned = true end end
             -- A side join caps a yellow belt to one lane (7.5/s); upgrade the receiving scrap belt to red (15/s per lane) when unlocked.
             if turn ~= 0 and not K.locked("fast-transport-belt") then
               local fast = {}

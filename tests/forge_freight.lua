@@ -519,3 +519,9 @@ do   -- while the ship over home lacks solid fuel the chests rocket fuel is made
   aboard = 100; X.set_aside(home); assert(fuel.active)
   aboard, p.space_location = 0, nil; X.set_aside(home); assert(fuel.active, "under way it needs none from here")
 end
+do   -- lightning rods are made by hand where there are hands; with nobody there they come whole
+  C.PLANET.bare = {MADE = {["lightning-rod"] = {["stone-brick"] = 4}}, DUG = {}}
+  local col = {world = "bare", queue = {1}, active = {}, units = {{bom = {["lightning-rod"] = 1}, ents = {}}}, stock_seen = {}, hand = {c = {crafting_queue = {}}}}
+  local b = C.bill(col); assert(b["stone-brick"] == 4 and not b["lightning-rod"])
+  col.hand.away = true; b = C.bill(col); assert(b["lightning-rod"] == 1 and not b["stone-brick"])
+end
