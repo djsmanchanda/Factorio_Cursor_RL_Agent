@@ -264,7 +264,7 @@ local function couples(list)
     if r.n ~= "underground-belt" then plain[#plain + 1] = r
     elseif not seen[r] then
       local e = ent(r)
-      local far = e and e.neighbours
+      local far = e and e.underground_belt_neighbour
       local o = far and by[far.unit_number]
       seen[r] = true
       if o and not seen[o] then seen[o] = true; dives[#dives + 1] = r; dives[#dives + 1] = o else alone[#alone + 1] = r end
