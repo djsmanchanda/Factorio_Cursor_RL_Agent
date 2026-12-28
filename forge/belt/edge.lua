@@ -78,11 +78,8 @@ function M.arm(ents)
   if not hold(ents, put, 9) then return nil, "no room for cargo bays" end
   -- Two machines make all the shells, and an arm reaches into the hub only, never into a bay of a ship: three more that stood beside bays made not one piece in 800,000 ticks. So those two are as quick as
   -- they can be: the better modules, and a beacon where the nearer one is reached.
-  -- (With one beacon the hold had 583 of its shells when the last study was through and the guns were ready: 225 ticks each. A second one beside it, and one for the further machine where two accumulators stood.)
-  if not K.locked("beacon") then
-    for i = #ents, 1, -1 do local e = ents[i]; if e.n == "accumulator" and e.x == 3 and (e.y == 9 or e.y == 11) then table.remove(ents, i) end end
-    for _, q in ipairs{{8, 2}, {9, 5}, {1, 9}} do put("beacon", q[1], q[2], N, 3, 3, {mods = 2, module = FASTER}) end
-  end
+  -- (One, and no more: with three of them its turbines used up all the ice there is over home, everything went on by its panels alone, and a shell took 1,290 ticks and not 225.)
+  if not K.locked("beacon") then put("beacon", 8, 2, N, 3, 3, {mods = 2, module = FASTER}) end
   return ents
 end
 function M.plan()
@@ -418,6 +415,24 @@ function step.fly(st, X, o)
   st.miles.edge = game.tick - st.t0
   return "done"
 end
+-- Without steam the panels carry everything, slowly, the crushers that find ice as well, and it never comes back by itself: then the beacons are what can go. (Seen with two and three of them.)
+function M.shed(y)
+  if game.tick - (y.shed_t or 0) < 1800 then return false end
+  local weak, beacons = false, {}
+  for i, e in ipairs(y.ents) do
+    if e.n == "beacon" then beacons[#beacons + 1] = i
+    elseif e.n == "assembling-machine-3" and up(e) and e.e.status == defines.entity_status.low_power then weak = true end
+  end
+  y.weak = weak and (y.weak or 0) + 1 or nil
+  y.shed_t = game.tick
+  if #beacons == 0 or (y.weak or 0) < 4 then return false end
+  local i = beacons[#beacons]
+  local e = table.remove(y.ents, i)
+  if up(e) then e.e.order_deconstruction(y.p.force) elseif e.g and e.g.valid then e.g.destroy() end
+  y.weak = nil
+  E.log{event = "edge", step = "sheds", what = e.n, left = #beacons - 1}
+  return true
+end
 -- A ship of its own for the last journey, built and loaded in orbit over home while the last studies run. (The one ship there was supplied Aquilo until those were through. Only then was it rebuilt, with
 -- nine more bays, and took on four thousand magazines, thirteen hundred rockets and nine hundred shells that its two machines make at one in three hundred ticks: more than half a million ticks, with
 -- fifteen hundred blue chips in full chests for all that time.)
@@ -489,6 +504,7 @@ function M.yard(st, X)
   if next(miss) then list, ground = gross(v, X, miss), miss
   elseif y.step == "build" and open <= max(guns, 4) then y.step = "stock"; E.log{event = "edge", step = "stocks"} end
   if y.step == "stock" then
+    M.shed(y)
     local holds = function(n) return X.holds(v, n) end
     local want = {}
     for n, q in pairs(M.stores) do want[n] = q end

@@ -157,6 +157,20 @@ do   -- a bay that is gone keeps nobody from leaving, a gun does
   package.loaded.ship.reach = reach
 end
 print("edge journey: ok")
+do   -- a ship whose turbines stand still takes its beacons down, one after the other, and not for a moment's weakness
+  local was, gone = defines.entity_status, 0
+  defines.entity_status = {low_power = 7, working = 1}
+  local function thing(status) return {valid = true, status = status, order_deconstruction = function() gone = gone + 1 end} end
+  local am = {n = "assembling-machine-3", e = thing(7)}
+  local y = {p = {}, ents = {am, {n = "beacon", e = thing(7)}, {n = "beacon", e = thing(7)}}}
+  for _ = 1, 3 do game.tick = game.tick + 1800; assert(not M.shed(y)) end
+  am.e.status = 1; game.tick = game.tick + 1800; M.shed(y); am.e.status = 7
+  for _ = 1, 3 do game.tick = game.tick + 1800; assert(not M.shed(y)) end
+  game.tick = game.tick + 1800; assert(M.shed(y) and gone == 1 and #y.ents == 2)
+  for _ = 1, 4 do game.tick = game.tick + 1800; M.shed(y) end
+  assert(gone == 2 and #y.ents == 1 and not M.shed(y))
+  defines.entity_status = was
+end
 do   -- all stores together leave room in the hold for the materials of a batch (ten shells to a slot)
   M.tune(9)   -- (bullets are at the eighth level by then)
   local slots = 0
