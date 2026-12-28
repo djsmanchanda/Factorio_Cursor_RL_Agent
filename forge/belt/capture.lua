@@ -154,7 +154,18 @@ function STEP.find(st, h, A, j)
   say(j, "kit", {away = floor(dist(c.position, j.x, j.y))})
   return true
 end
+-- (Nothing of it before the rocket is there. For as long as he waited for these three things the whole game ran at a tenth of its pace, 160 seconds for 18,000 ticks and not 15, in every game: from the day a nest
+-- was chosen to the day it was his, and again from 3.0 million ticks on.)
+local function made(st, h, A)
+  local b = st.biolabs
+  return not b or b.rockets == nil or b.rockets > 0 or A.count(h, ROCKET) > 0
+end
 function STEP.kit(st, h, A, j)
+  j.ready = made(st, h, A)
+  if not j.ready then
+    if j.lack ~= ROCKET then j.lack = ROCKET; E.log{event = "capture", step = "lacks", what = ROCKET} end
+    return false
+  end
   C.unbelt(h)
   local ok, lack = fetch(st, h, A, {[GUN] = 1, [ROCKET] = 1, [FLUX] = 40})
   if ok then say(j, "walk"); return true end
@@ -211,6 +222,8 @@ function STEP.feed(st, h, A, j)
 end
 -- Everything is at home by itself. Called out again for food, or when the labs' other parts lie ready.
 function STEP.captive(st, h, A, j)
+  -- (Once every lab stands nobody wants its eggs, and nobody feeds it. Another one was looked for all the same.)
+  if not live(j.e) and not j.keep and not j.eggs then return false end
   if not live(j.e) then j.fails = 0; j.bad = {}; return drop(st, h, A, j, "went wild") end
   if j.eggs and j.eggs > 0 then
     local ok, lack = fetch(st, h, A, {[FLUX] = j.food_spare and min(40, j.food_spare) or 0})
@@ -251,6 +264,7 @@ function C.keeps(st)
   local j = st.capture
   if not j or j.step == "find" or j.step == "captive" and not j.eggs then return {} end
   if j.step == "captive" or j.step == "fetch" or j.step == "feed" then return {[FLUX] = 60} end
+  if j.step == "kit" and j.ready == false then return {} end
   return {[GUN] = 1, [ROCKET] = 1, [FLUX] = 40}
 end
 

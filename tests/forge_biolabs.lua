@@ -181,6 +181,14 @@ do
   end
   local function keeps(step, eggs) return Capture.keeps{capture = {step = step, eggs = eggs}} end
   assert(next(Capture.keeps{}) == nil and next(keeps("find")) == nil and next(keeps("captive")) == nil)
+  assert(next(Capture.keeps{capture = {step = "kit", ready = false}}) == nil, "nothing is carried before the rocket is there")
+  do
+    local w = {capture = {step = "captive", bad = {}}}
+    local c = {valid = true}
+    assert(Capture.tick(w, {c = c}, {}) == false and w.capture.step == "captive", "nobody wants another nest once every lab stands")
+    w = {capture = {step = "kit", bad = {}}, biolabs = {rockets = 0}}
+    assert(Capture.tick(w, {c = c}, {count = function() return 0 end}) == false and w.capture.ready == false and w.capture.lack == "capture-robot-rocket")
+  end
   for _, step in ipairs{"kit", "walk", "shoot"} do assert(keeps(step)["rocket-launcher"] == 1 and keeps(step)["capture-robot-rocket"] == 1 and keeps(step).bioflux == 40, step) end
   assert(keeps("captive", 60).bioflux == 60 and not keeps("captive", 60)["rocket-launcher"])
 end
