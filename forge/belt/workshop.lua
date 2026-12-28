@@ -310,6 +310,23 @@ function M.pair(st)
   st.benches = st.benches or {}
   st.benches[#st.benches + 1] = {give = {["rocket-part"] = 0}, silo = true, fill = fill}
 end
+-- And a third one for the burst of forty launches that every flight to Aquilo takes, when the chests are full of what rockets are made of. The orders of the ships find it by themselves; nobody loads it by
+-- hand, so nothing else has to know of it. (Two of them put up fifteen each in a hundred thousand ticks.)
+function M.burst(st)
+  if st.third or st.cfg.third_silo == false or not (st.crew_up and st.silo and st.silo.valid and st.twin and st.twin.e and st.twin.e.valid and inner(st)) then return end
+  local seen = st.stock_seen
+  if (seen["electric-engine-unit"] or 0) < 300 or (seen["processing-unit"] or 0) < 800 or (seen["steel-plate"] or 0) < 1200 then return end
+  T.survey(E.surface())
+  local mx, my = st.silo.position.x, st.silo.position.y
+  local F = D.find_block(st, 11, 9, 0, 0, mx, my, 90, function(F) local x, y = F:at(4, 4); return abs(x - mx) + abs(y - my) end)
+  E.log{event = "shop", item = "rocket-silo", nth = 3, why = not F and "no ground" or nil}
+  st.third = true
+  if not F then return end
+  local e, fill = M.twin(F)
+  E.cover(st, fill[2].x, fill[2].y, 20)
+  E.emit(st, "twin", e)
+  st.benches[#st.benches + 1] = {give = {["rocket-part"] = 0}, silo = true, fill = fill}
+end
 
 -- Once the labs know requester chests robots fill all of these, and take what comes out: plain chests until then, swapped like those of the mall (tiers.lua). (After the engineer
 -- had left, a rocket took thirty to eighty thousand ticks instead of five, with a hundred and fifty structures and four hundred blue chips in the chests of the taps.)
@@ -457,7 +474,7 @@ function M.open(st, promote)
     end
   end
   if not st.hand or not st.cfg.scratch.workshop or not st.miles.blue or game.tick % 300 >= st.cfg.plan_every then return end
-  widen(st); frames(st, promote); reds(st, promote); refine(st); M.pair(st)
+  widen(st); frames(st, promote); reds(st, promote); refine(st); M.pair(st); M.burst(st)
   if st.shop then return end
   local nets, fields = {}, {}
   for _, o in ipairs(st.D.oils or {}) do if o.drawn then nets[#nets + 1] = o.crude; fields[o.crude] = o; for _, j in ipairs(o.jacks) do nets[#nets + 1] = j.pipes; fields[j.pipes] = o end end end

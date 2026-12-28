@@ -204,7 +204,8 @@ do
   st3.units, st3.queue, st3.stock_seen["processing-unit"], held["speed-module"], held["productivity-module"] = {}, {}, 700, nil, 4
   l = go(); assert(l.area == R and l.step == "productivity-module-2")
   st3.units, st3.queue, st3.areas[R] = {}, {}, nil
-  st3.areas[C] = nil; st3.silos[2] = machine("rocket-silo", silo2, 60)
+  st3.silos[2] = machine("rocket-silo", {}, 60)
+  l = go(); assert(l.area == "silo" and l.step == "speed-module-2" and l.units == 1, "the second silo gets its own")
   assert(not go(), "silos have to be quick")
 end
 storage.F = nil

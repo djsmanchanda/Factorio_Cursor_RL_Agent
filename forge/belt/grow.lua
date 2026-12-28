@@ -489,7 +489,9 @@ local function silo_mods(st)
   if not st.hand or not st.crew_up or not (st.silo and st.silo.valid) or K.locked("speed-module") or st.cfg.silo_prod then return end
   -- (not after the last colony has its engineer, like all the others: four of them, for every load that goes there)
   local tier = not K.locked("speed-module-2") and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= 40 and 2 or 1
-  if (st.silo_mod_tier or 0) >= tier then return end
+  -- (and again for every silo that comes later: the second one stood after the modules had been handed out, had none in any game, and took nine thousand ticks for a rocket and not four)
+  local n = #(st.silos or {st.silo})
+  if (st.silo_mod_tier or 0) >= tier and (st.silo_mod_n or 1) >= n then return end
   local item, s, list = MODULE[tier], E.surface(), {}
   for _, silo in ipairs(st.silos or {st.silo}) do
     if silo and silo.valid and silo.get_module_inventory then
@@ -499,7 +501,7 @@ local function silo_mods(st)
       end
     end
   end
-  st.silo_mod_tier = tier
+  st.silo_mod_tier, st.silo_mod_n = tier, n
   if #list > 0 then
     E.modules(st, "up-speed", list, item)
     E.log{event = "grow", area = "silo", step = item, units = #list}
