@@ -42,9 +42,7 @@ local function learn(st)
         if WORKER[e.n] then
           local part = u.kind:match("%-(mine)$") or u.kind:match("%-(smelt)$")
           local a = e.recipe and area(st, u.kind .. "/" .. e.recipe, u.kind) or row
-          -- (machines that join a row whose others are better ones go before them: the first one says what the row still needs)
-          if a.step >= 2 and BETTER[e.n] and a.work[1] and a.work[1].n == BETTER[e.n] then a.step, a.full, a.mixed = 1, nil, nil; table.insert(a.work, 1, r)
-          else a.work[#a.work + 1] = r end
+          a.work[#a.work + 1] = r
           a.makes = part == "mine" and "ore " .. u.kind:sub(1, -6) or part == "smelt" and u.gives or e.recipe and prototypes.recipe[e.recipe].products[1].name or e.n == "pumpjack" and "crude-oil" or nil
         elseif e.n == "inserter" then row.arms[#row.arms + 1] = r
         elseif FAST[e.n] then r.lane = u.lane; row.belts[#row.belts + 1] = r end
@@ -141,7 +139,9 @@ local function makers(st, a, item)
     if lines[o.kind] then near[#near + 1] = o end
   end end
   if near[1] then return near end
-  for _, o in ipairs(all) do if o.kind:find("^c%-") and a.kind:find("^c%-") then near[#near + 1] = o end end
+  -- (the letter before the name says which bus)
+  local own = a.kind:match("^%a%-")
+  for _, o in ipairs(all) do if own and o.kind:sub(1, 2) == own then near[#near + 1] = o end end
   return near[1] and near or all
 end
 -- From a hungry area upstream to the one that sets the pace. Returns an area, or a lane whose belt is the limit.
@@ -237,6 +237,7 @@ end
 -- second takes five chips and a quarter of the pace.
 local YIELD = {"c-processing/processing-unit", "c-structure/low-density-structure", "c-utility/utility-science-pack", "c-advanced/advanced-circuit", "c-circuit/electronic-circuit",
   "c-circuit/copper-cable", "c-advanced/copper-cable"}
+for i = 1, #YIELD do if not YIELD[i]:find("utility") then YIELD[#YIELD + 1] = YIELD[i]:gsub("^c", "k") end end   -- (the bus for rockets has the same rows)
 -- Production science lives on two lines of steel that never rest: ten rails and a third of a furnace for every pack. Its rows stand still for four fifths of the time, so theirs are the better modules,
 -- as soon as there are chips to spare. (With speed modules in their place 580 packs in a hundred thousand ticks became 300.)
 local STEELY = {"purple/production-science-pack", "rail/rail", "furnace/electric-furnace", "rail/iron-stick"}
@@ -435,7 +436,7 @@ end
 -- the hauler waited seventy thousand ticks for a hundred cans, and the engineer on Vulcanus two hundred thousand for his ride.
 local PACK_PACE = {"green/logistic-science-pack", "blue/chemical-science-pack", "red/automation-science-pack", "engine/engine-unit", "advanced/advanced-circuit"}
 -- And blue chips, fifty to a rocket: eight plain machines gave a thousand in a hundred thousand ticks from the first launch to the fourth planet, never resting, and home had not one to spare.
-local PACE = {"c-rocketfuel/rocket-fuel", "c-processing/processing-unit", "c-structure/low-density-structure", "c-utility/utility-science-pack"}
+local PACE = {"c-rocketfuel/rocket-fuel", "c-processing/processing-unit", "c-structure/low-density-structure", "k-processing/processing-unit", "k-structure/low-density-structure", "c-utility/utility-science-pack"}
 -- (`fuel_fast`: everything the first rockets wait for. Fuel most of all: two refineries and five plants make fourteen cans a minute on the second bus where its silo takes thirty, and the bench
 -- five. Structures and chips lay by the hundred for four hundred thousand ticks while the engineer on Vulcanus waited for one load of a hundred cans.)
 local SHOP_FAST = {["electric-engine-unit"] = 1, ["processing-unit"] = 1, ["rocket-fuel"] = 2, ["solid-fuel-from-light-oil"] = 2, ["low-density-structure"] = 2, ["advanced-oil-processing"] = 2}
@@ -770,7 +771,7 @@ local function parts(st, open_line, power_up)
   local low = {}
   for item, key in pairs(PARTS) do
     local q = lying(st, item)
-    if q < 300 and st.areas[key] then low[#low + 1] = {q = q, item = item, a = st.areas[key]} end
+    for _, a in ipairs{st.areas[key] or false, st.areas[key:gsub("^c", "k")] or false} do if a and q < 300 then low[#low + 1] = {q = q, item = item, a = a} end end
   end
   table.sort(low, function(p, q) if p.q ~= q.q then return p.q < q.q end return p.item < q.item end)
   local spent = {}
@@ -960,7 +961,7 @@ function G.tick(st, open_line, power_up)
   E.log{event = "grow", step = "none", share = floor(now * 100) / 100, labs = floor(labs.busy * 100) / 100, miss = miss}
 end
 -- For the log: how busy the rows are that set the pace of rockets and packs, and what their idle machines wait for.
-local LINKS = {"c-processing/processing-unit", "c-structure/low-density-structure", "c-rocketfuel/rocket-fuel", "c-utility/utility-science-pack", "purple/production-science-pack", "c-military/military-science-pack",
+local LINKS = {"k-processing/processing-unit", "k-structure/low-density-structure", "k-circuit/electronic-circuit", "k-plastic/plastic-bar", "c-processing/processing-unit", "c-structure/low-density-structure", "c-rocketfuel/rocket-fuel", "c-utility/utility-science-pack", "purple/production-science-pack", "c-military/military-science-pack",
   "c-frame/flying-robot-frame", "c-battery/battery", "c-motor/electric-engine-unit", "c-engine/engine-unit", "c-plastic/plastic-bar", "c-fuel/advanced-oil-processing", "blue/chemical-science-pack", "lab"}
 function G.links(st)
   local o = {}

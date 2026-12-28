@@ -118,6 +118,16 @@ local function campus_plan(cfg)
   return {pre = "c-", rows = rows, silo = cfg.silo_rate, packs = PACKS2, rate = cfg.campus_rate, mall = mall, lanes = cfg.campus_lanes, spine = cfg.campus_spine, arm = 44, campus = true}
 end
 
+-- More of what every rocket is made of: a bus of its own, drawn when the inner planets are settled, on the ground that is left then. `rate`: blue chips and structures a second.
+-- (The second bus got 55 % of its size on one map: eight machines for blue chips that worked 93 to 99 % of the time from 3.0 to 6.2 million ticks, and every rocket waited for those. Drawn bigger from the
+-- start its site lay further off, and the first landing came 168,000 ticks later.) `cfg.block = false`: none.
+D.BLOCK = {0.6, 0.45, 0.3}   -- the first of these rates that finds ground
+local ROCKETS = {circuit = true, oil = true, advanced = true, acid = true, processing = true, structure = true}
+local function block_plan(cfg, rate)
+  local rows = {}
+  for _, r in ipairs(ROWS2) do if ROCKETS[r.key] then rows[#rows + 1] = r end end
+  return {pre = "k-", rows = rows, silo = 0, packs = {}, rate = {}, mall = {["processing-unit"] = rate, ["low-density-structure"] = rate}, lanes = cfg.campus_lanes, spine = cfg.campus_spine, arm = 44, campus = true, block = true}
+end
 -- Work backwards from the science rate to every supply lane and assembly row.
 -- A lane is one production area's output. It carries at most `cap` items a second and feeds at most `fan` different zones;
 -- when more zones want the item, another area with its own lane is drawn. The mall is a zone like any other.
@@ -2070,11 +2080,13 @@ local function attempt(st, site, P)
     local a, f = d.acid, d.fuel
     shut_way(st, ways, "acid water", a.F, a.o.water_goal[1] + 1, a.o.water_goal[2], 1, 0)
     shut_way(st, ways, "acid", a.F, a.o.acid_start[1] + 1, a.o.acid_start[2], 1, 0)
+    if f then
     -- lubricant leaves along the belt line, beyond the belt's end
     for p = 21, B.FUEL_W - 1 do st.occ[k2(f.F:tile(p, 21))] = nil end
     shut_way(st, ways, "lube", f.F, 25, 21, 1, 0)
     for q = 21, B.FUEL_W - 1 do local k = k2(f.F:tile(q, 21)); if not st.occ[k] then st.occ[k] = "way lube"; table.insert(ways.lube, k) end end
     for n, g in pairs{["fuel water"] = f.o.water_goal, ["fuel crude"] = f.o.crude_goal, light = f.o.light_start} do shut_way(st, ways, n, f.F, g[1] + 1, g[2], 1, 0) end
+    end
     for i, o in ipairs(d.oils) do
       shut_way(st, ways, "oil crude" .. i, o.F, o.o.crude_goal[1] + 1, o.o.crude_goal[2], 1, 0)
       if o.row.sulfur then shut_way(st, ways, "sulfur water" .. i, o.F, o.o.water_goal[1] + 1, o.o.water_goal[2], 1, 0) end
@@ -2247,7 +2259,7 @@ local function attempt(st, site, P)
   for q = #d.steam, 1, -1 do if d.steam[q].bad then table.remove(d.steam, q) end end
   if #d.steam == 0 and not P.campus then return nil, "steam" end
   -- the packs of this bus go to the labs of the first one, side by side into the far end of the lab row
-  if P.campus then
+  if P.campus and not P.block then
     lap("packs")
     local lab, n = st.D.lab, 0
     local len, h = B.row_len(lab.cells), floor(lab.F:dir(12) / 4) + 1
@@ -2636,27 +2648,48 @@ function D.campus(st)
   -- by the time it is built the labs have long done red undergrounds
   R.FAST_COST = st.cfg.red_hops and 12 or nil
   st.later = true
-  local rate, silo, spine = st.cfg.campus_rate, st.cfg.silo_rate, st.cfg.campus_spine
-  local function draw(share, parts)
+  local rate, silo = st.cfg.campus_rate, st.cfg.silo_rate
+  fitting(st, function(share)
     local spots = clusters(T.counter(st.occ))
-    st.cfg.campus_rate, st.cfg.silo_rate = {}, parts or silo * share
+    st.cfg.campus_rate, st.cfg.silo_rate = {}, silo * share
     for n, q in pairs(rate) do st.cfg.campus_rate[n] = q * share end
     local P = campus_plan(st.cfg)
     local sites = bus_sites(st, spots, P, {lx, ly, st.D.mall.x + floor(st.D.mall.w / 2), st.D.mall.y + floor(st.D.mall.h / 2)})
     E.log{event = "design", bus = P.pre, share = share, lanes = shape_of(demand(st, P)), sites = #sites, labs = {lx, ly}}
     st.D2 = settle(st, P, sites, 16)
     return st.D2
-  end
-  local big = st.cfg.space and st.cfg.campus_grow
-  if big then
-    st.cfg.campus_spine = big.spine
-    for _, q in ipairs(big.silo) do if draw(big.share, q) then st.D2.first = min(1, big.first / q); break end end
-    if not st.D2 then st.cfg.campus_spine = spine end
-  end
-  if not st.D2 then fitting(st, draw) end
+  end)
   st.later = nil
   st.hub = st.first_hub
   return st.D2
+end
+-- That bus for rockets. What stands by now without having been claimed (the feet of a camp, a chest put down by hand) keeps its ground while the site is looked for.
+function D.block(st)
+  local cfg, s, marks = st.cfg, E.surface(), {}
+  T.survey(s)
+  local MOVES = {character = true, ["construction-robot"] = true, ["logistic-robot"] = true, ["tile-ghost"] = true, ["item-request-proxy"] = true, car = true}
+  for _, e in pairs(s.find_entities_filtered{force = "player"}) do if not MOVES[e.type] then
+    local a = e.bounding_box
+    for x = floor(a.left_top.x + 0.01), ceil(a.right_bottom.x - 0.01) - 1 do for y = floor(a.left_top.y + 0.01), ceil(a.right_bottom.y - 0.01) - 1 do
+      local k = x * 4096 + y
+      if not st.occ[k] then st.occ[k] = "stands"; marks[#marks + 1] = k end
+    end end
+  end end
+  local hub, bus, at = st.hub, st.D, st.silo and st.silo.valid and st.silo.position or st.first_hub
+  R.FAST_COST = cfg.red_hops and 12 or nil
+  st.later = true
+  local got
+  for _, q in ipairs(cfg.block or D.BLOCK) do
+    local P, spots = block_plan(cfg, q), clusters(T.counter(st.occ))
+    local sites = bus_sites(st, spots, P, {at.x, at.y, at.x, at.y})
+    E.log{event = "design", bus = P.pre, share = q, lanes = shape_of(demand(st, P)), sites = #sites}
+    got = settle(st, P, sites, 10)
+    if got then got.block = q; break end
+  end
+  st.later = nil
+  st.hub, st.D = hub, bus
+  for _, k in ipairs(marks) do if st.occ[k] == "stands" then st.occ[k] = nil end end
+  return got
 end
 -- The same tools for the ground of other planets.
 D.find_strip, D.find_block, D.run_belt, D.unshut, D.shore, D.relay, D.jack_starts, D.span, D.PIPE_SPAN, D.sip, D.water, D.alone = find_strip, find_block, run_belt, unshut, shore, relay, jack_starts, span, PIPE_SPAN, sip, water, alone

@@ -1680,24 +1680,29 @@ local function more_oil(st)
   end
 end
 
--- What the second bus is drawn for beyond its beginning (`campus_grow`): once the inner planets are settled and nothing else is being built, rows, smelters and mines for the rest of the silos.
--- `now`: at once, for a drawing.
-local function enlarge(st, now)
-  local d = st.D2
-  if not d or not d.first or d.whole or not st.campus_t then return end
-  if not now then
-    if game.tick % 600 >= st.cfg.plan_every or not (st.miles and st.miles.space) or not G.settled(st) or G.building(st) then return end
-    for _, t in ipairs(st.trips or {}) do if t.step == "kit" then return end end
+-- The bus for rockets (`block`). Its taps are chests like any other: robots take from there what silos and ships ask for. They do not stand in for the taps of the second bus, whose stock decides what is built.
+local function rockets_bus(st)
+  if st.cfg.block == false or st.block_t or not st.campus_t or game.tick % 600 >= st.cfg.plan_every or not (st.miles and st.miles.space) or not st.trips or not G.settled(st) or #st.queue > 80 then return end
+  st.block_t = game.tick
+  local d, n = D.block(st), #st.units
+  if not d then E.log{event = "block", step = "no ground"}; return end
+  local bus = st.D
+  st.D, st.D3, st.slots = d, d, d.ports
+  st.designs[#st.designs + 1] = d
+  st.last = (st.last or #st.cfg.order) + 1
+  st.stage = 2 * E.LATER + st.last
+  local items = {}
+  for item in pairs(d.taps) do items[#items + 1] = item end
+  table.sort(items)
+  for _, item in ipairs(items) do
+    local t = d.taps[item]
+    for _, e in ipairs(t.ents) do e.tap, e.tapbelt = nil, nil end
+    require_(st, t.lane, t.lane.load)
+    add_tap(st, item)
   end
-  d.whole = true
-  T.survey(E.surface())
-  local bus, n = st.D, #st.units
-  st.D, st.slots, st.last = d, d.ports, (st.last or #st.cfg.order) + 1
-  st.stage = st.hand and 2 * E.LATER + st.last or nil
-  for _, l in pairs(d.silo.row.inp) do require_(st, l, l.zones.silo) end
   st.D, st.stage = bus, nil
   power_up(st)
-  E.log{event = "campus", step = "whole", first = d.first, units = #st.units - n}
+  E.log{event = "block", step = "drawn", rate = d.block, units = #st.units - n, short = d.short, dropped = d.dropped}
 end
 -- The second bus opens once the first one has reached its goal and the robots are free.
 local function expand(st)
@@ -1875,7 +1880,7 @@ local function plan(st)
   storage_room(st)
   hold_taps(st)
   study(st)
-  expand(st); enlarge(st)
+  expand(st); rockets_bus(st)
   S.tick(st, promote); S.grow(st, select(2, G.target(st)))
   PackBelt.tick(st)
   refill(st)
@@ -2800,7 +2805,7 @@ local function start()
   D.link(st)
   D.lap("release")
   if st.cfg.bench == "planets" then harbour(st) elseif st.cfg.bench then bench(st) else release(st) end
-  if (st.cfg.dump or 0) == 2 and st.D2 then open_campus(st); enlarge(st, true) end
+  if st.cfg.dump == 2 and st.D2 then open_campus(st) end
   D.lap(nil)
   if st.cfg.dump then
     local o = {}
