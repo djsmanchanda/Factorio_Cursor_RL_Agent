@@ -857,6 +857,8 @@ local function pace(st, open_line, power_up)
   chips_brisk(st)
   rockets_first(st)
   if arms(st, open_line, power_up) then return end
+  -- (No row is raised while a kit for one of the inner planets goes up: gears, red circuits and arms are the same ones. The rows can wait for a hundred thousand ticks, the planets cannot.)
+  if st.trips and st.cfg.kit_first ~= false and not settled(st) then for _, t in ipairs(st.trips) do if t.step == "kit" then return end end end
   -- (Sixty red circuits to spare, or four minutes since the last step: home had none at all from 1.3 to 3.1 million ticks in one game, and in all that time no row was raised. The chips stood at 1,460 in a
   -- hundred thousand ticks with every machine at work, and each of eighty-five rockets to Aquilo waited for them.)
   if (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 and not (st.trips and grown(st) and st.cfg.pace_poor ~= false and game.tick - (st.poor_t or -1e9) >= 14400) then return end

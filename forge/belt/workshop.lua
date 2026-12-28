@@ -210,7 +210,9 @@ function M.single(recipe, parts)
 end
 -- The first closed slot of a tap's chest, from when somebody at a bench wants what is in it by the hundred. (Plastic closed at two hundred bars, forty structures, and stood full for
 -- a hundred thousand ticks beside machines that wanted six hundred; green circuits at four hundred, twenty blue chips, while sixteen hundred were asked for.)
-local WIDE = {{"plastic-bar", 10, "low-density-structure"}, {"electronic-circuit", 7, "processing-unit"}}
+-- (And gears from the day the silo is known. The kit for Fulgora takes nine hundred, packed from what lies there: two hundred each time, and fifteen to twenty-seven thousand ticks till the next round. Three
+-- games loaded it for two hundred thousand ticks beside a chest that was full with two hundred and a row that stood behind it.)
+local WIDE = {{"plastic-bar", 10, "low-density-structure"}, {"electronic-circuit", 7, "processing-unit"}, {"iron-gear-wheel", 13, "rocket-silo"}}
 -- What rockets are made of, once every inner planet has sent packs: the ship to Aquilo takes forty launches in a burst and then none for seventy thousand ticks. (With eight launches in the chests the
 -- rows for them stood full in between, and the ship waited at home for more than a hundred thousand ticks each time.)
 local BANK = {{"processing-unit", 16}, {"low-density-structure", 31}, {"rocket-fuel", 48}}
