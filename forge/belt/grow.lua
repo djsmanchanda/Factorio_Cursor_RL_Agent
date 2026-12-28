@@ -535,7 +535,7 @@ local function beside(st, belts, give, chest)
         st.occ[a], st.occ[b] = "feeder", "feeder"
         local pole = E.spot(st, x, y, "medium-electric-pole", 3)
         st.occ[a], st.occ[b] = nil, nil
-        if pole then ents[3] = pole; return ents end
+        if pole then ents[3] = pole; return ents, e end
       end
     end end end
   end
@@ -594,33 +594,56 @@ end
 G.strong = strong
 -- The last four studies before the Edge take 5,500 packs of utility science and 3,500 of production science. Between the discovery of Aquilo and the first pack from there no study needs either one: the row
 -- for production packs stood still behind a full belt for a million ticks, long enough for five thousand of them, and then made two hundred in a hundred thousand while the labs waited for each.
--- So they are laid by: an arm takes them off the belt into a chest, and another puts them back on from a chest that asks for them. While the labs eat them all they only pass through.
+-- So they are laid by: an arm takes them off the belt into a chest, and another puts them back on from a chest that asks for them. It takes from a belt that stands full only (`gate`), and gives where the
+-- lane begins. (It took each one that came by, and gave behind the fork to the second row of labs: half of them had no production pack from three million ticks to three and a half.)
+local FULL = 4
+local function gate(st)
+  for _, q in ipairs(st.store_arms or {}) do
+    local arm, belt = q.arm.e, q.belt.e
+    if arm and arm.valid and belt and belt.valid and (q.on ~= belt.unit_number) then
+      local green, c = defines.wire_connector_id.circuit_green, belt.get_or_create_control_behavior()
+      c.read_contents, c.read_contents_mode = true, defines.control_behavior.transport_belt.content_read_mode.hold
+      belt.get_wire_connector(green, true).connect_to(arm.get_wire_connector(green, true))
+      local a = arm.get_or_create_control_behavior()
+      a.circuit_enable_disable = true
+      a.circuit_condition = {first_signal = {type = "item", name = q.item}, comparator = ">=", constant = FULL}
+      q.on = belt.unit_number
+      E.log{event = "grow", step = "store gate", part = q.item}
+    end
+  end
+end
+G.gate = gate
 STORE = {["utility-science-pack"] = 28, ["production-science-pack"] = 18}
 local function store(st)
   if st.cfg.pack_store == false or K.locked("requester-chest") or not (st.trips and settled(st)) then return end
   st.stored = st.stored or {}
   for item, slots in pairs(STORE) do if not st.stored[item] then
-    local belts
+    local belts, from
     for _, D in ipairs(st.designs or {}) do
       for _, x in pairs(D.exports or {}) do if x.item == item then belts = {}; for _, e in ipairs(x.run or {}) do belts[#belts + 1] = e end end end
-      for _, p in ipairs(D.rows or {}) do local l = p.spec and p.spec.product == item and p.drawn and p.row and p.row.out; if l and l.id then belts = belts or lane_belts(st, l.id) end end
+      for _, p in ipairs(D.rows or {}) do local l = p.spec and p.spec.product == item and p.drawn and p.row and p.row.out; if l and l.id and not belts then belts, from = lane_belts(st, l.id), p.F end end
     end
     if belts and #belts > 0 then
       st.stored[item] = true
-      local take = beside(st, belts, false, {n = "passive-provider-chest", bar = slots})
-      local give
-      if take then
-        -- (each is claimed before the next is looked for)
-        for _, e in ipairs(take) do st.occ[floor(e.x) * 4096 + floor(e.y)] = "feeder" end
-        give = beside(st, belts, true, {n = "requester-chest", ask = {[item] = 200}})
-        for _, e in ipairs(take) do st.occ[floor(e.x) * 4096 + floor(e.y)] = nil end
+      if from then
+        local x, y = from:at(0, 7)
+        table.sort(belts, function(a, b) return math.abs(a.x - x) + math.abs(a.y - y) < math.abs(b.x - x) + math.abs(b.y - y) end)
       end
+      local give, take, at = beside(st, belts, true, {n = "requester-chest", ask = {[item] = 200}}), nil, nil
       if give then
+        -- (each is claimed before the next is looked for)
+        for _, e in ipairs(give) do st.occ[floor(e.x) * 4096 + floor(e.y)] = "feeder" end
+        take, at = beside(st, belts, false, {n = "passive-provider-chest", bar = slots})
+        for _, e in ipairs(give) do st.occ[floor(e.x) * 4096 + floor(e.y)] = nil end
+      end
+      if take then
+        st.store_arms = st.store_arms or {}
+        table.insert(st.store_arms, {arm = take[1], belt = at, item = item})
         local n = #st.units
         for _, ents in ipairs{give, take} do E.cover(st, ents[2].x, ents[2].y, 23); E.emit(st, "feeder", ents) end
         forward(st, n)
       end
-      E.log{event = "grow", step = "store", part = item, why = not give and "no room" or nil, at = give and {take[2].x, take[2].y, give[2].x, give[2].y} or nil, belts = #belts}
+      E.log{event = "grow", step = "store", part = item, why = not take and "no room" or nil, at = take and {take[2].x, take[2].y, give[2].x, give[2].y} or nil, belts = #belts}
       return true
     end
   end end
@@ -710,6 +733,7 @@ local function pace(st, open_line, power_up)
   fuel_mods(st)
   silo_mods(st)
   if (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
+  gate(st)
   if strong(st, power_up) then return end
   parts(st, open_line, power_up)
   packs(st, open_line, power_up)

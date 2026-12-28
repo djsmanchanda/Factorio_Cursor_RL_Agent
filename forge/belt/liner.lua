@@ -331,7 +331,11 @@ local function serve(st, o, X)
   end
   -- (a thousand plates before anything else: the magazines take longest, and the silo picks as it likes among what stands on one list)
   if here == home() and X.holds(view, Ship.AMMO) + (X.holds(view, "iron-plate") - own) / 4 < 250 then list = {["iron-plate"] = list["iron-plate"]} end
-  order(st, view, o.out, busy(st) and {} or list, home(), nil, X)
+  -- (While the hauler loads the silos are its own, but for what this colony waits for. With one silo that was all of it. The ship to Aquilo lies here for a hundred and fifty thousand ticks a round, and four
+  -- times the rocket on Gleba got no chips: the labs stood beside twenty-six hundred packs.)
+  local mine = list
+  if busy(st) then mine = {}; if st.twin and st.twin.e and st.twin.e.valid then for n, q in pairs(o.list or {}) do mine[n] = q end end end
+  order(st, view, o.out, mine, home(), nil, X)
   -- (a hold that is all but full asks for no more: less than a rocket's smallest load never comes, and it waited its whole time for that)
   local held, there = X.holds(view, pack), pickup and 0 or science(st, view, t, X)
   -- (Gleba makes five hundred packs in the time of a flight there and back: an emptied chest is no reason to stay at home while the labs stand)
