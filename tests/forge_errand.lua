@@ -53,7 +53,7 @@ b2.has = 700; assert(H.share(two, a, 600, held) == 600 and H.share(two, b2, 600,
 b2.has = nil; assert(H.share(two, a, 600, held) == 600, "a chest that does not stand yet gets no share")
 assert(H.share(two, r2, 300, held) == 80 and H.share(two, r2, 30, held) == 30)
 -- a well far off that waits for three pipes: after five minutes worth more than a cell full of work round the corner
-assert(H.vital{kind = "c-crude"} and H.vital{kind = "jack"} and not H.vital{kind = "c-iron-mine"})
+assert(H.vital{kind = "c-crude"} and H.vital{kind = "jack"} and not H.vital{kind = "c-iron-mine"} and not H.vital{kind = "steam"} and H.vital({kind = "steam"}, true) and not H.vital({kind = "c-iron-mine"}, true))
 local far = 370 / 0.15
 assert(H.overdue(17000, far) == 0 and H.overdue(19000, far) / (far + 60) > 220 / (10 / 0.15 + 60))
 print("ok")

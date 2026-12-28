@@ -2319,6 +2319,7 @@ local function plan(st)
   local tight = st.held_t and game.tick - st.held_t > 1200
   -- (in a new game before it comes to that: a module takes ten to twenty thousand ticks to stand, and until then nothing else is begun)
   local soon = st.hand and st.lab_up and st.live_mw > 0.72 * generation(st)
+  st.thin = st.hand and (held or soon) and true or nil
   if (held and tight or soon) and game.tick - (st.promoted or -1e9) > 1800 then
     st.promoted = game.tick
     local first, on_way, sunny = {}, false, 0

@@ -466,7 +466,7 @@ function H.plan(st)
       -- (a camp that comes up one errand sooner has fifty robots building in the meantime, and a rocket that waits for its load keeps the next from being built)
       -- (so does all that was moved to the front of the queue because something waits for it: once marked on the ground it was one among a thousand pieces again, and the two machines
       -- for the blue chips of the silo stood sixty-seven thousand ticks after their technology, with four hundred red circuits and a thousand green ones lying ready)
-      local uhot, uvital = H.urgent(u), H.vital(u)
+      local uhot, uvital = H.urgent(u), H.vital(u, st.thin)
       local uroc = u.kind == "freight" or nil
       local upl = u.placed
       for i = n0 + 1, #todo do
@@ -1341,7 +1341,10 @@ end
 function H.waits(silo) return silo and silo.valid and silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready or false end
 function H.urgent(u) return u.kind == "camp" or u.kind == "freight" or u.kind == "pad" or u.first or nil end
 -- What the rest of the factory runs on: a well that is not joined up, or its pipe.
-function H.vital(u) return u.kind:find("crude$") ~= nil or u.kind:find("jack$") ~= nil end
+-- (`thin`: power is nearly used up. The next boilers stood in blueprints for a hundred and thirty thousand ticks on the far side of the base, their parts lying ready, while he built the second factory on the
+-- other: it held back every piece that takes power, and once somebody went there it had twice as much within three thousand ticks)
+local POWER = {steam = true, water = true, ["steam-belt"] = true, ["steam-mine"] = true}
+function H.vital(u, thin) return u.kind:find("crude$") ~= nil or u.kind:find("jack$") ~= nil or thin and POWER[u.kind] or false end
 -- What such a place is worth once its parts have lain in the bag for five minutes, `way` ticks off: more than anything that merely lies nearer. (Three pipes to a well three hundred and seventy
 -- tiles off were never worth the walk. Without its oil the workshop made no engine and no battery for four hundred thousand ticks, and there was not one robot.)
 function H.overdue(age, way) return age > 18000 and 6 * (way + 60) or 0 end
