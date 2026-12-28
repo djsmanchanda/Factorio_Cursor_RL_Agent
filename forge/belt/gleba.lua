@@ -299,13 +299,25 @@ function G.tend(col)
   -- now, not how fast. (Made by speed alone: 1,210 packs in a hundred thousand ticks, for a million and a half.)
   if col.yield_mod and not col.thrift_mod and col.cfg.gleba_thrift ~= false then
     local list = {}
-    for k, n in pairs{science = 3, egg1 = 2, egg2 = 2} do
+    for _, k in ipairs{"science", "egg1", "egg2"} do
       local m = col.role[k]
       local inv = m and m.valid and m.get_module_inventory()
-      if inv and inv.get_item_count("speed-module") == #inv then list[#list + 1] = {n = m.name, x = m.position.x, y = m.position.y, e = m, of = n} end
+      if inv and inv.get_item_count("speed-module") == #inv then list[#list + 1] = {n = m.name, x = m.position.x, y = m.position.y, e = m} end
     end
-    table.sort(list, function(a, b) return a.x < b.x end)
-    if #list == 3 then col.thrift_mod = true; E.modules(col, "yield", list, "productivity-module", nil, function(e) return e.of end) end
+    if #list == 3 then
+      col.thrift_mod = true
+      E.modules(col, "yield", list, "productivity-module", nil, function() return 2 end)
+    end
+  end
+  -- (and two of the better ones for speed beside them. With two of the first kind the three were just as slow as they had been short of food before: 1,180 packs)
+  if col.thrift_mod and not col.brisk_mod and not K.locked("speed-module-2") then
+    local list = {}
+    for _, k in ipairs{"science", "egg1", "egg2"} do
+      local m = col.role[k]
+      local inv = m and m.valid and m.get_module_inventory()
+      if inv and inv.get_item_count("productivity-module") >= 2 then list[#list + 1] = {n = m.name, x = m.position.x, y = m.position.y, e = m} end
+    end
+    if #list == 3 then col.brisk_mod = true; E.modules(col, "brisk", list, "speed-module-2", nil, function(e) return #e.e.get_module_inventory() - e.e.get_module_inventory().get_item_count("productivity-module") end) end
   end
   if game.tick % 3600 < col.cfg.plan_every then drain_branches(col) end
   for _, l in ipairs{col.queue, col.active} do for _, id in ipairs(l) do local u = col.units[id]; if u.kind == "light" or u.kind == "feed" or u.kind == "chamber" and not u.late then col.cold_t = nil; return end end end

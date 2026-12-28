@@ -555,7 +555,8 @@ local function request_modules(s, u)
       local free = {}
       for i = 1, #inv do
         local x = inv[i].valid_for_read and inv[i].name
-        if x ~= u.item then free[#free + 1] = {i, x, not x and 0 or x:find("%-%d$") and 2 or 1} end
+        -- (a lesser one of its own kind before any of another: two for productivity went out for two better ones for speed)
+        if x ~= u.item then free[#free + 1] = {i, x, not x and 0 or (x:find("%-%d$") and 2 or 1) + (x:match("^%a+") == u.item:match("^%a+") and 0 or 2)} end
       end
       table.sort(free, function(p, t) if p[3] ~= t[3] then return p[3] < t[3] end return p[1] < t[1] end)
       for k = 1, min(#free, max(0, q.slots - inv.get_item_count(u.item))) do
