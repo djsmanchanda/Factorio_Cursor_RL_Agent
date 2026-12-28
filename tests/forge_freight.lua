@@ -3,7 +3,7 @@ game, storage = {tick = 20000}, {}
 defines = {cargo_destination = {surface = 1}, inventory = {hub_main = 1, chest = 2, rocket_silo_rocket = 3}, rocket_silo_status = {rocket_ready = 7}}
 prototypes = {item = setmetatable({}, {__index = function() return {stack_size = 100, weight = 1000} end}), entity = {character = {}}}
 for _, n in ipairs{"terrain","router","space","blocks","frame","design","fleet","camp","handoff","ship","gleba","fulgora","aquilo","polar","nuclear","edge","exports"} do package.loaded[n] = {} end
-package.loaded.polar = {stores = {rocket = 1300, ["firearm-magazine"] = 2000, ["uranium-fuel-cell"] = 20}, spare = {["repair-pack"] = 20}}
+package.loaded.polar = {floor = function() return 1200 end, stores = {rocket = 1300, ["firearm-magazine"] = 2000, ["uranium-fuel-cell"] = 20}, spare = {["repair-pack"] = 20}}
 package.loaded.ship.AMMO, package.loaded.ship.SPARE = "firearm-magazine", {inserter = 2}
 local surface = {entity_prototype_collides = function() return false end, find_non_colliding_position = function(_, p) return {x=p[1], y=p[2]} end}
 local logs = {}

@@ -849,6 +849,11 @@ function ACT.build(st, h, q)
     g = E.ghost(s, e)
     if not g then return put_off(q, "stood on it", box) end
   end
+  -- (arms that stand before their machine lay things down where it belongs: ice and plates kept the second science plant on Aquilo off its ground for good)
+  for _, o in pairs(s.find_entities_filtered{name = "item-on-ground", area = box}) do
+    local k = o.valid and o.stack
+    if k and k.valid_for_read and h.c.insert{name = k.name, count = k.count} >= k.count then o.destroy() end
+  end
   local _, x = g.revive{raise_revive = false}
   if not x then return put_off(q, "blocked", box) end
   give(h, q.item, 1)
