@@ -354,7 +354,9 @@ end
 -- nine more bays, and took on four thousand magazines, thirteen hundred rockets and nine hundred shells that its two machines make at one in three hundred ticks: more than half a million ticks, with
 -- fifteen hundred blue chips in full chests for all that time.)
 -- It begins when Aquilo sends packs and home has chips to spare, and takes only silos nobody else is waiting for.
-M.SPARE = 500
+-- (`KEEP`: it stops loading below that many chips. Down to a hundred and fifty it took them all, the liner flew to Gleba four times without those for the rocket there, and the labs stood for four hundred and
+-- fifty thousand ticks with twenty-six hundred packs on the ground.)
+M.SPARE, M.KEEP = 600, 450
 local function learned() local t = E.force().technologies["physical-projectile-damage-7"]; if t and t.level then M.tune(t.level) end end
 local function armed(st) for _, t in ipairs(st.trips or {}) do if t.world == "aquilo" and t.col and t.col.armory then return t.col.armory.ready or false end end return not st.cfg.aquilo_armory end
 local function sends(st) for _, t in ipairs(st.trips or {}) do if t.world == "aquilo" then return t.col and t.col.stock_seen and (t.col.stock_seen["cryogenic-science-pack"] or 0) > 0 or false end end return false end
@@ -385,7 +387,7 @@ function M.yard(st, X)
     return
   end
   if y.step == "done" then return end
-  local can = M.rest(st) or (stock["processing-unit"] or 0) >= 150 and Yard.can(st, y)
+  local can = M.rest(st) or (stock["processing-unit"] or 0) >= M.KEEP and Yard.can(st, y)
   if y.step == "pack" then
     local want = S.bill(y.ents)
     want["space-platform-starter-pack"], want["space-platform-foundation"], want[M.GUN] = 1, 0, nil

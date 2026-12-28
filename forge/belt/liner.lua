@@ -322,6 +322,8 @@ local function serve(st, o, X)
   for n, q in pairs(o.list or {}) do if n ~= "iron-plate" then list[n] = (list[n] or 0) + q end end
   if growing and here == home() then for n, q in pairs(S.missing(o.p)) do list[n] = max(list[n] or 0, X.holds(view, n) + q) end end
   S.spare(o.ents, "iron-plate", o.list and o.list["iron-plate"] or 0)
+  -- (chips for the rocket of a colony before those for the next one here: the chests at the silos hand theirs over, see M.lends in workshop.lua)
+  if here == home() and o.list and (o.list["processing-unit"] or 0) - X.holds(view, "processing-unit") >= 30 then st.chips_t = game.tick end
   if here == home() then
     local want = S.missing(o.p)
     for n, q in pairs(list) do want[n] = (want[n] or 0) + max(0, q - X.holds(view, n)) end
