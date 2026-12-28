@@ -2427,9 +2427,9 @@ function X.set_aside(st)
   local net = s.find_logistic_network_by_position(st.silo.position, st.silo.force)
   if not net then return end
   local free = net.get_item_count(SOLID)
-  local hold = free < LOW or st.aside and free < ENOUGH or false
-  if hold == (st.aside or false) then return end
-  st.aside = hold
+  local hold = free < LOW or st.fuel_aside and free < ENOUGH or false
+  if hold == (st.fuel_aside or false) then return end
+  st.fuel_aside = hold
   local n = 0
   for _, c in pairs(s.find_entities_filtered{name = "requester-chest", force = "player"}) do
     local point = c.get_requester_point()
