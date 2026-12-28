@@ -220,9 +220,15 @@ P.least = {rocket = 1500, ["firearm-magazine"] = 2400}
 P.spare = {["transport-belt"] = 4, ["repair-pack"] = 20, ["space-platform-foundation"] = 10}
 -- (What the turbines need stays in the tank. It swallows twelve hundred pieces of ice before one is left in the hub: the hub alone said for good that there was no fuel.)
 function P.reach(p, roles) return Ship.reach(p, roles.water and math.max(0, roles.water.get_fluid_count("water") - 250) or 0) end
+-- (Seventeen round trips with the best explosives took 260 to 730 rockets, and the last three hundred cost thirty thousand ticks at home each time)
+P.ENOUGH = 1200
+function P.floor()
+  local t = E.force and E.force().technologies["stronger-explosives-5"]
+  return t and t.researched and P.ENOUGH or P.least.rocket
+end
 function P.ready(p, ents, roles)
   local hub = p.hub.get_inventory(defines.inventory.hub_main)
-  if hub.get_item_count("rocket") < P.least.rocket or hub.get_item_count(Ship.AMMO) < P.least[Ship.AMMO] or P.reach(p, roles) < 1500 then return false end
+  if hub.get_item_count("rocket") < P.floor() or hub.get_item_count(Ship.AMMO) < P.least[Ship.AMMO] or P.reach(p, roles) < 1500 then return false end
   local guns = 0
   for _, e in ipairs(ents) do
     if not (e.e and e.e.valid) then return false end

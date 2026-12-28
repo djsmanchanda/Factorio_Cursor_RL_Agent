@@ -623,8 +623,16 @@ end
 
 -- Only Nauvis goods go through the normal resupply route. The colony
 -- orders these in addition to its standing rocket-part buffer.
+-- (Once the first science plant works, holmium for two thousand packs lies there, not for five hundred: a plate makes five lithium and a round trip takes a hundred and twenty thousand ticks. On the bench
+-- one plant made nine hundred packs in a hundred thousand ticks, and then two made three hundred and fifty, standing still between the ships.)
+A.STEADY = {["holmium-plate"] = 300, ["solid-fuel"] = 60}
 function A.reserve(col)
-  return col.armory and col.armory.home or {}
+  local home, plant = col.armory and col.armory.home or {}, col.role and col.role[PACK]
+  if not (plant and plant.valid and (plant.products_finished or 0) > 0) then return home end
+  local all = {}
+  for n, q in pairs(home) do all[n] = q end
+  for n, q in pairs(A.STEADY) do all[n] = (all[n] or 0) + q end
+  return all
 end
 
 function A.tend(col)
