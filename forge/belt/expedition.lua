@@ -883,7 +883,7 @@ local function rows(sec, list, from, least, ahead, st)
       local free = hub(st).get_inventory(HUB).count_empty_stacks()
       miss = min(miss, max(1, free * size + (-holds(st, n)) % size))
     end
-    sec.set_slot(i, {value = {type = "item", name = n, quality = "normal"}, min = list[n], minimum_delivery_count = least or min(miss, max(1, floor(LIFT / prototypes.item[n].weight))), import_from = from})
+    sec.set_slot(i, {value = {type = "item", name = n, quality = "normal"}, min = list[n], minimum_delivery_count = type(least) == "table" and least[n] or type(least) == "number" and least or min(miss, max(1, floor(LIFT / prototypes.item[n].weight))), import_from = from})
   end
   return i
 end
@@ -1811,7 +1811,7 @@ local function return_load(st, t, pack, n)
   local science = not crew and n >= (starving and SMALL or 200)
   -- (an order of bioflux that has lain there for five minutes goes before even that, once: three urgent flights in a row left it behind, and the captured nest starved)
   local fed = not crew and Biolabs.overdue(st) and Biolabs.pick(st, t, holds, n)
-  if fed then return 0, fed end
+  if fed then return science and n + holds(st, pack) or 0, fed end   -- (and the packs with it, in a rocket of their own: one flight came home with forty-four pieces of it and none of a thousand packs)
   if science and starving and s.urgent_pack == pack then return n + holds(st, pack) end
   local export = Exports.pick(st, t, holds, game.tick) or Biolabs.pick(st, t, holds, n)
   return not export and science and n + holds(st, pack) or 0, export
@@ -2098,7 +2098,8 @@ local function line(st)
       s.there = game.tick
       s.goal, s.export = return_load(st, t, pack, n)
       if s.export then
-        orders(st, s, {[s.export.name] = s.export.target}, at, s.export.amount)
+        local both = s.goal > 0
+        orders(st, s, {[s.export.name] = s.export.target, [pack] = both and s.goal or nil}, at, both and {[s.export.name] = s.export.amount, [pack] = n} or s.export.amount)
         E.log{event = "export", step = "ordered", world = t.world, item = s.export.name, amount = s.export.amount}
       else
         orders(st, s, s.goal > 0 and {[pack] = s.goal} or {}, at, s.goal > 0 and n or nil)
@@ -2113,6 +2114,10 @@ local function line(st)
     local item = s.export and s.export.name or pack
     local sum = holds(st, item)
     local loaded = sum >= (s.export and s.export.target or s.goal)
+    if s.export and (s.goal or 0) > 0 then
+      loaded = loaded and got >= s.goal; sum = sum + got
+      if col_ready(t) then sum = sum + t.col.silo.get_inventory(defines.inventory.rocket_silo_rocket).get_item_count(pack) end
+    end
     if col_ready(t) then sum = sum + t.col.silo.rocket_parts + t.col.silo.get_inventory(defines.inventory.rocket_silo_rocket).get_item_count(item) end
     if not s.seen or s.seen.at ~= s.there or s.seen.n ~= sum then s.seen = {at = s.there, n = sum, t = game.tick} end
     local coming = not loaded and game.tick - s.seen.t < 6000 and stay < 60000

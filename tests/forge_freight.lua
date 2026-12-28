@@ -306,6 +306,14 @@ elseif case == "delivery" then
   local goal, export = load(st, farm, ag, 843)
   assert(goal == 843 and not export, "bring what the labs sent us for")
   assert(select(2, load(st, farm, ag, 49)) == fiber, "too few packs for the rocket")
+  -- Bioflux that has lain there for long goes up beside the packs, not in their place.
+  local flux, bio = {name = "bioflux", amount = 60, target = 60}, require("biolabs")
+  local was_over, was_pick = bio.overdue, bio.pick
+  bio.overdue, bio.pick = function() return true end, function() return flux end
+  farm.col.silo.rocket_silo_status, farm.col.silo.rocket_parts = 7, 50
+  goal, export = load(st, farm, ag, 843); assert(goal == 843 and export == flux, "both on one visit")
+  goal, export = load(st, farm, ag, 20); assert(goal == 0 and export == flux)
+  bio.overdue, bio.pick = was_over, was_pick
   cargo[ag] = 60
   assert(select(2, load(st, farm, ag, 843)) == fiber, "the liner already has the packs")
   cargo[ag] = nil
