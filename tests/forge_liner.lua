@@ -32,9 +32,14 @@ local hub = {get_item_count = function() return 0 end}
 st.liner.p.hub, st.liner.p.space_location = hub, {name = "nauvis"}
 L.tick(st, X)
 gone = {thruster = 1}
-L.tick(st, X); assert(st.liner.step == "build" and hub.request_missing_construction_materials == true, "the game asks for the missing parts")
+L.tick(st, X); assert(st.liner.step == "build" and hub.request_missing_construction_materials == false and asked.nauvis.thruster == 1, "its last part is ordered by name")
+st.ship.p.space_location, st.ship.to = {name = "nauvis"}, "vulcanus"
+L.tick(st, X); assert(not next(asked.nauvis), "one silo: the hauler's load goes first")
+st.twin = {e = {valid = true}}
+L.tick(st, X); assert(asked.nauvis.thruster == 1, "with a second silo it does not wait for that")
+st.twin, st.ship.p.space_location, st.ship.to = nil, nil, nil
 gone = {}
-L.tick(st, X); assert(st.liner.step == "run" and #st.liner.p.schedule.records == 2 and L.serves(st, st.trips[1]) and not L.serves(st, {}), "two stops for good")
+L.tick(st, X); assert(not next(asked.nauvis) and st.liner.step == "run" and #st.liner.p.schedule.records == 2 and L.serves(st, st.trips[1]) and not L.serves(st, {}), "two stops for good")
 -- every group of conditions looks at the magazines, but for the last way out
 for i, r in ipairs(st.liner.p.schedule.records) do
   local groups, ok = 1, {}

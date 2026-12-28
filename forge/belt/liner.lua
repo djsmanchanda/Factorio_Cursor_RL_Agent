@@ -388,7 +388,22 @@ function L.tick(st, X)
     local open, want = S.tend(o.p, o.ents), S.missing(o.p)
     if open > 0 and game.tick % 300 < 60 then S.lay(o.p, o.ents, o.tiles) end
     ground(st, want)
-    o.p.hub.request_missing_construction_materials = not busy(st)
+    -- (By itself the game sends full rockets only. The last parts lay at home for a million ticks in one game, and one ship flew alone to three planets; in the others this one took a hundred and ten to four
+    -- hundred and seventy thousand. Ordered by name, with a number that is enough, and not held back by the hauler once there is a second silo.)
+    o.p.hub.request_missing_construction_materials = false
+    o.out = o.out or {}
+    local view = {ship = o, silo = st.silo, silos = st.silos, cfg = st.cfg}
+    local two = st.twin and st.twin.e and st.twin.e.valid
+    if next(want) and st.silo.use_transitional_requests ~= false and (two or not busy(st)) then
+      o.all = want
+      if X.unstick then X.unstick(view, o, {}, 1) end
+      if game.tick >= (o.ord_t or 0) then
+        local list = {}
+        for n, q in pairs(want) do list[n] = q + X.holds(view, n) end
+        X.orders(view, o.out, list, home())
+        o.ord_t = game.tick + 7200
+      end
+    elseif o.ord_t then X.orders(view, o.out, {}, home()); o.ord_t, o.out.key = nil, nil end
     if open > 0 or next(want) then return end
     o.step, o.came = "run", game.tick
     schedule(o, st.trips[o.route], X)
