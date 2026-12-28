@@ -74,8 +74,17 @@ function M.arm(ents)
   -- every shot takes ten megajoules out of the net at once
   for x = 13, 15, 2 do for y = -9, -5, 2 do put("accumulator", x, y, N, 2, 2) end end
   if not hold(ents, put, 9) then return nil, "no room for cargo bays" end
+  -- Three more machines for ammunition, each beside a cargo bay, which gives and takes like the hub itself. (Twelve hundred and fifty shells take two machines four hundred and fifteen thousand ticks, with
+  -- the rockets and magazines six hundred thousand: that was all the ship waited for, with nine hundred chips lying at home and its guns ready.)
+  for _, q in ipairs(M.SHOPS) do
+    put("assembling-machine-3", q[1], q[2], N, 3, 3, {recipe = Ship.AMMO, mods = 4})
+    put("fast-inserter", q[3], q[4], q[7], 1, 1, {filter = "iron-plate", gate = "iron-plate", above = 0})
+    put("inserter", q[5], q[6], (q[7] + 8) % 16, 1, 1, {gate = Ship.AMMO, keep = 1000})
+  end
   return ents
 end
+-- the machine, the arm that feeds it, the one that takes from it, and where the bay lies as seen from the first
+M.SHOPS = {{8, 2, 11, 2, 11, 4, EA}, {17, 11, 16, 11, 16, 13, W}, {17, -6, 17, -3, 19, -3, SO}}
 function M.plan()
   local ents, why = Polar.plan(true, 5)
   if not ents then return nil, why end

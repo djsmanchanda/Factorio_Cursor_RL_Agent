@@ -31,7 +31,7 @@ assert(not tick(), "not while a colony is still to be founded"); st.trips[2].ste
 st.ship.to = "gleba"; assert(not tick(), "not in the middle of a delivery"); st.ship.to = nil
 assert(tick() and st.edge.step == "kit" and asked.from == "nauvis" and not st.ship.edge, "the parts come first, from home")
 assert(not asked.list[M.GUN], "railguns are not made at home")
-assert(asked.list["assembling-machine-3"] == 2 and asked.list["speed-module"] == 8, "both ammunition machines are refitted")
+assert(asked.list["assembling-machine-3"] == 5 and asked.list["speed-module"] == 20, "both ammunition machines are refitted, and three more come")
 assert(st.edge.kit["space-platform-foundation"] > 50)
 for n, q in pairs(st.edge.kit) do assert(q > 0, n); hub[n] = q end
 tick(); assert(st.edge.step == "stock" and st.ship.edge, "refit over home: only the new hull has room for the stores")
