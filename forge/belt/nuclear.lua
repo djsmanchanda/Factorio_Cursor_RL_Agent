@@ -1,6 +1,7 @@
 -- Path: forge/belt/nuclear.lua | Purpose: Pick a uranium strip on Nauvis, pipe acid through the drills and feed the nuclear kit workshop.
 local E, D, R, T = require("engine"), require("design"), require("router"), require("terrain")
 local frame = require("frame")
+local K = require("tech")
 local N = {}
 local floor, abs, min, ceil = math.floor, math.abs, math.min, math.ceil
 local ORE, ACID, CELL = "uranium-ore", "sulfuric-acid-barrel", "uranium-fuel-cell"
@@ -152,6 +153,19 @@ function N.tick(st)
     st.cells, why = N.draw(st, acid.pipes)
     st.next_uranium = game.tick + 36000
     E.log{event = "uranium", ok = not not st.cells, why = why}
+  end
+  -- Three pieces of uranium-235 in a hundred thousand ticks: fifteen go into the first biolabs, one into every ten cells, and the drills set the pace.
+  if st.cells and not st.cells_fast and st.cfg.uranium_fast ~= false and st.crew_up and st.silo and st.silo.valid and not K.locked("speed-module") then
+    local list, all = {}, true
+    for _, u in ipairs(st.units) do if u.kind == "uranium-mine" or u.kind == "uranium-processing" then
+      all = all and u.done ~= nil
+      for _, e in pairs(u.ents) do if (e.n == "electric-mining-drill" or e.n == "centrifuge") and e.e and e.e.valid then list[#list + 1] = {n = e.n, x = e.x, y = e.y, e = e.e} end end
+    end end
+    if all and #list > 0 then
+      st.cells_fast = true
+      E.modules(st, "up-speed", list, "speed-module")
+      E.log{event = "uranium", step = "modules", machines = #list}
+    end
   end
   if st.cells then
     local delivered = st.cells[1].m.e
