@@ -489,7 +489,7 @@ local function draw(col, center, wet)
   if s.count_tiles_filtered{area = {{x, y}, {x + 8, y + 8}}, collision_mask = "meltable", limit = 1} > 0 then return false, "pad on ice" end
   local camp = col.units[col.root]
   local silo = {base:ent("rocket-silo", 9, 1, N, 9, 9, {recipe = "rocket-part", role = "silo"}),
-    base:ent(ARM, 18, 7, EAST), base:ent(REQ, 19, 7, nil, 1, 1, {ask = {["rocket-fuel"] = 50, ["low-density-structure"] = 50, ["processing-unit"] = 50}})}
+    base:ent(ARM, 18, 7, EAST), base:ent(REQ, 19, 7, nil, 1, 1, {role = "launchFeed", ask = {["rocket-fuel"] = 50, ["low-density-structure"] = 50}})}   -- (chips later: `A.tend`)
   local power, works, ports, annexes = {}, {}, {}, {}
   local g = block(col, 14, 19, -5, -12, center, 0)
   if not g then return false, "no power site" end
@@ -796,6 +796,13 @@ function A.tend(col)
     col.venting = game.tick
     gas.order_deconstruction(f)
     E.log{event = "polar_vent", ammonia = gas.get_fluid_count("ammonia"), ice = col.stock_seen.ice or 0}
+  end
+  -- The first three plants before any rocket: twenty chips go into each of them. (The silo took all that lay there for a rocket that had nothing to carry yet. The base stood after a hundred and sixty
+  -- thousand ticks, and its plants waited a hundred and ninety thousand more for two ships with chips.)
+  local feed, maker = col.role.launchFeed, col.role[CRYO]
+  if feed and feed.valid and not col.feeds and (maker and maker.valid and maker.products_finished >= 3 or (col.stock_seen and col.stock_seen[PACK] or 0) > 0) then
+    col.feeds = true
+    E.ask(feed, {["rocket-fuel"] = 50, ["low-density-structure"] = 50, ["processing-unit"] = 50})
   end
   if not col.ice_mod and not K.locked("speed-module") and a_steam(col) then
     for _, e in ipairs(col.process or {}) do if e.process == ICE and e.e and e.e.valid then
