@@ -612,6 +612,11 @@ local function strong(st, power_up)
   elseif t.tap and not STORE[t.tap] then
     for _, a in pairs(u.ents) do if (a.n == "fast-inserter" or a.n == "inserter") and math.abs(a.x - t.x) + math.abs(a.y - t.y) < 1.5 then list[#list + 1] = a end end
   end end end end
+  -- (Quick arms from lab to lab, and where the belts of packs end. Utility packs, white ones and all from other planets go down the row from hand to hand, five and more kinds, through arms that turn
+  -- once in seventy ticks: with ten biolabs a third of the labs had no utility pack while nineteen hundred of them lay in the chest beside their belt.)
+  if st.cfg.lab_arms ~= false then for _, u in ipairs(st.units) do if u.done and not u.swap and not u.remove and (u.kind == "lab-chain" or u.kind:find("^bio") or u.kind == "outer" or u.kind:find("%-belt$")) then
+    for _, a in pairs(u.ents) do if a.n == "inserter" then mild[#mild + 1] = a end end
+  end end end
   if #mild > 0 then swap(st, "up-arms", mild, {["bulk-inserter"] = "fast-inserter", inserter = "fast-inserter"}) end
   if #list == 0 then return end
   local n = #st.units

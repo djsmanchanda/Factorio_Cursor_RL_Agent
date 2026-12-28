@@ -2373,7 +2373,8 @@ local function line(st)
         -- supply ship fetch its missing ingredients rather than orbit forever.
         -- (what has just been thrown off is in the air for a while, on nobody's list: twice the hauler left for parts of which the rocket was built a minute later)
         if open or not s.bare or s.bare[1] ~= s.there then s.bare = {s.there, game.tick} end
-        if not flee and (stay < 5400 or open or game.tick - s.bare[2] < 5400 or not next(Handoff.ride_gap(t.col, C.PLANET[t.world]))) then
+        -- (Fifty parts are a rocket: it stands in a minute. One ship left at the very tick they were complete, and the engineer waited 65,000 for the next.)
+        if not flee and (stay < 5400 or open or stay < 40000 and (t.col.silo.rocket_parts or 0) >= 50 or game.tick - s.bare[2] < 5400 or not next(Handoff.ride_gap(t.col, C.PLANET[t.world]))) then
           lift(st, t)
           return
         end
