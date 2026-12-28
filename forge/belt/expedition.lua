@@ -1910,6 +1910,20 @@ local function priority_route(st, due)
     s.route, s.urged, s.urgent_pack = cold, (s.urged or 0) + 1, X.starved(st, COLD) and COLD or nil
     return
   end
+  -- With no study at all in the labs the pack they stand without comes before everything, the engineer's wants on Aquilo too. (Four rounds went there one after the other for him, past twenty-five hundred
+  -- packs on Gleba, and the first of the last studies began five hundred thousand ticks after its packs were home.)
+  local f = E.force and E.force()
+  if f and f.technologies and not f.current_research and st.cfg.idle_first ~= false and (s.idled or 0) < 2 then
+    for i, q in ipairs(st.trips) do
+      local pack = q.step == "run" and q.col and C.PLANET[q.world].PACK
+      if pack and (q.col.stock_seen[pack] or 0) >= 200 and X.starved(st, pack) and due(q) then
+        s.route, s.idled, s.urgent_pack = i, (s.idled or 0) + 1, pack
+        E.log{event = "ship", step = "urged", to = q.world, packs = q.col.stock_seen[pack], why = "no study"}
+        return
+      end
+    end
+  end
+  s.idled = nil
   if st.cfg.crew_first ~= false then
     for i, q in ipairs(st.trips) do
       local h = q.step == "run" and q.col and q.col.hand

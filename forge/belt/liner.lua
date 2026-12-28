@@ -277,6 +277,29 @@ local function dispatch(st, o, view, X)
   return t
 end
 
+-- Its timetable lets it go after a hundred and twenty thousand ticks whatever happens, and once it stayed over Vulcanus for one and a half million: a rocket with a thousand packs stood loaded for it all
+-- the while and did not go up. Twenty-five hundred packs rotted on Gleba and every lab was without a study for five hundred thousand ticks. First that rocket is sent, then the ship.
+L.LOADED, L.STUCK = 30000, 130000
+local function free(st, o, t, view, X)
+  local here = at(o)
+  if not here or here == home() or not t or here ~= t.world or not o.since then return end
+  local stay, silo = game.tick - o.since, t.col and t.col.silo
+  if stay > L.LOADED and silo and silo.valid and silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready and not (t.col.hand and not t.col.hand.away) then
+    local inv = silo.get_inventory(defines.inventory.rocket_silo_rocket)
+    if not inv.is_empty() and game.tick - (o.sent or -1e9) > 6000 then
+      o.sent = game.tick
+      local sent = silo.launch_rocket({type = defines.cargo_destination.station, station = o.p.hub})
+      E.log{event = "liner", step = "sends", at = here, stay = stay, sent = sent, free = o.p.hub.get_inventory and o.p.hub.get_inventory(defines.inventory.hub_main).count_empty_stacks()}
+    end
+  end
+  if stay > L.STUCK then
+    o.since = game.tick
+    order(st, view, o.back, {}, t.world, nil, X)
+    schedule(o, t, X)   -- (its first stop is home)
+    E.log{event = "liner", step = "torn loose", at = here, stay = stay}
+  end
+end
+
 local function serve(st, o, X)
   local here, view = at(o), {ship = o, silo = st.silo, cfg = st.cfg}
   local t = st.trips[o.route]
@@ -290,7 +313,7 @@ local function serve(st, o, X)
   end
   if here ~= o.at then
     if o.multi and t and o.at == t.world and not here then o.inbound = true end
-    o.at = here
+    o.at, o.since = here, game.tick
     if here then E.log{event = "liner", step = "at", at = here, magazines = X.holds(view, Ship.AMMO), packs = o.had or 0} end
     if here == home() then
       if t and (o.had or 0) > 0 then t.first = t.first or game.tick end
@@ -298,6 +321,7 @@ local function serve(st, o, X)
       if o.multi then o.last, o.route = o.route, 0 end
     end
   end
+  free(st, o, t, view, X)
   -- (missing pieces are asked for at home only: over the colony that request would never be met)
   local growing = o.sunny and next(S.missing(o.p)) ~= nil
   o.p.hub.request_missing_construction_materials = here == home() and not busy(st) and not growing

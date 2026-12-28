@@ -261,4 +261,17 @@ v.col.stock_seen = {}
 o.last, o.route, o.urged = 2, 0, nil
 visit("nauvis")
 assert(L.serves(st, g) and not o.p.paused and asked.gleba[G] == 200)
+-- Stuck over a colony: the rocket that stands loaded for it goes up, and later the ship is torn loose.
+do
+  local t = v
+  st.ship, st.cfg, st.liner = ship("nauvis"), {}, o
+  st.trips = {v}; o.route, o.multi = 1, true
+  defines.cargo_destination = {station = 1}
+  local shot, rocket = 0, {is_empty = function() return false end}
+  t.col.hand, t.col.silo = nil, {valid = true, rocket_silo_status = 7, get_inventory = function() return rocket end, launch_rocket = function() shot = shot + 1; return true end}
+  o.p.space_location = {name = "vulcanus"}; visit("vulcanus"); assert(shot == 0)
+  visit("vulcanus", L.LOADED + 600); assert(shot == 1, "a loaded rocket is sent after ten minutes")
+  local plan = o.p.schedule
+  visit("vulcanus", 600 * math.ceil(L.STUCK / 600)); assert(o.p.schedule ~= plan and o.p.schedule.current == 1 and o.p.schedule.records[1].station == "nauvis", "torn loose")
+end
 print("ok")

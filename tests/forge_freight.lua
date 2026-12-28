@@ -361,6 +361,19 @@ elseif case == "delivery" then
   st.trips, st.outer_in[ag], st.bare[ag] = {lies("fulgora", EM, 0), farm}, 1, 0.8
   route(st, function() return true end)
   assert(st.ship.route == 2 and st.ship.urgent_pack == ag, "an export elsewhere cannot divert the flight")
+  -- with no study in any lab that pack goes before the engineer who wants something, twice in a row
+  do
+    local eng = package.loaded.engine; local was = eng.force
+    local busy = lies("vulcanus", V, 0); busy.col.hand, busy.col.want = {c = {valid = true}}, {pipe = 1}
+    local list, yes = st.trips, function() return true end
+    st.trips, st.ship.urged = {busy, farm}, 2
+    eng.force = function() return {technologies = {}, current_research = {}} end
+    route(st, yes); assert(st.ship.route == 1, "the engineer first while the labs have something")
+    eng.force = function() return {technologies = {}} end
+    route(st, yes); assert(st.ship.route == 2 and st.ship.urgent_pack == ag); route(st, yes); assert(st.ship.route == 2)
+    route(st, yes); assert(st.ship.route == 1, "then he has his turn")
+    eng.force, st.trips, st.ship.urged, st.ship.route, st.ship.idled, st.ship.urgent_pack = was, list, 1, 2, nil, ag
+  end
   farm.col.silo.rocket_parts = 50
   assert(X.hurry(st.ship, farm), "what lies ready there is fetched without waiting for the load")
   farm.col.silo.rocket_parts = 10; assert(not X.hurry(st.ship, farm), "its rocket has to be paid for")
