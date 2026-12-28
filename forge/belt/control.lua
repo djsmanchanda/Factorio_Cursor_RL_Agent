@@ -5,6 +5,7 @@ local Config = require("config")
 local Scout = require("scout")
 local Trace = require("tick_trace")
 local Biolabs = require("biolabs")
+local Nuclear = require("nuclear")
 local T = require("terrain")
 local E = require("engine")
 local B = require("blocks")
@@ -1157,7 +1158,7 @@ local function generation(st)
     for i = #l, 1, -1 do if l[i].valid then sun = sun + 1 else table.remove(l, i) end end
     -- a panel gives 42 kW over a day and a night
     -- (a boiler that drives the coal drills gives nothing to the rest: coalnet.lua)
-    st.gen = (st.hand and 0 or 10) + 1.8 * (n - (st.coal_own or 0)) + 0.042 * sun
+    st.gen = (st.hand and 0 or 10) + 1.8 * (n - (st.coal_own or 0)) + 0.042 * sun + Nuclear.power(st)
   end
   return st.gen
 end

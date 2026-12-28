@@ -125,7 +125,8 @@ end
 local max = math.max
 -- (Ten shells to a slot, a hundred of everything else. With twelve hundred and fifty of them asked for, 188 of 239 slots were ammunition and 47 what a freighter gathers on its way: the four that were
 -- left did not take the next two hundred and fifty explosives, and the ship stood over home for 1.6 million ticks.)
-M.stores = {[M.SHELL] = 1040, rocket = 1560, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 40, ["repair-pack"] = 50, ["cargo-bay"] = 3, ["space-platform-foundation"] = 100}   -- (the pad on Aquilo takes twenty of the cells for its own reactors; the bays stand furthest out and are what is shot off, and none is put back without the tiles below it)
+-- (Shells are what it waits for last, 270 ticks each. Five ships left Aquilo with 1,003 to 1,017 of them after 1,040 at home, used 754 to 800 and arrived with 217 to 249: a hundred and twenty fewer leave some seventy.)
+M.stores = {[M.SHELL] = 920, rocket = 1560, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 40, ["repair-pack"] = 50, ["cargo-bay"] = 3, ["space-platform-foundation"] = 100}   -- (the pad on Aquilo takes twenty of the cells for its own reactors; the bays stand furthest out and are what is shot off, and none is put back without the tiles below it)
 -- Allow for the first leg and the wait at Aquilo. Beyond it the measured burn is about 750 shells, 630 rockets and 5,100 magazines.
 -- (Two ships that arrived burned 765 and 786 shells, 874 and 1,088 rockets on the last leg. The four guns take some 170 shells out of the hold before it is counted, the way to Aquilo and the wait there five
 -- hundred rockets: one ship with a thousand shells had 810 left of the nine hundred asked for, and stood over Aquilo till the end of the game.)

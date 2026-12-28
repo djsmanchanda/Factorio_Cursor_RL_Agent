@@ -24,6 +24,7 @@ package.loaded.expedition = {OUTER = {}, tick = noop}
 package.loaded.pilot = {stands = noop}
 for _, m in ipairs{"terrain", "blocks", "design", "mrp", "grow", "fleet", "tiers", "starter", "workshop",
                     "camp", "hand", "ring", "ahead", "liner", "coalnet", "router"} do package.loaded[m] = {} end
+package.loaded.nuclear = {power = function() return 0 end}
 
 -- Expose local functions only in this harness. Count report invocations without polling the whole factory.
 local file = assert(io.open("control.lua"))

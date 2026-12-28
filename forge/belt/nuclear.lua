@@ -149,6 +149,120 @@ local function settled(st)
   return st.trips ~= nil
 end
 N.settled = settled
+
+---------------------------------------------------------------- power for home
+-- Two reactors side by side give a hundred and sixty megawatts. (From 2.7 million ticks on home was short of power in every look at it: 246 megawatts, a new solar field gives one, and the boilers that burn
+-- solid fuel wait for what the rockets leave. A hundred pieces stayed in the queue and the robots at six hundred, while a hundred pieces of uranium-235 and twenty-two thousand of the other lay in the chests.)
+-- Heat runs along y = 0 to both sides, exchangers stand above and below it, two turbines behind each. The water goes round the top. `(-14, 0)` is where it comes in. In one column of every quarter a substation
+-- stands in place of the second turbine: 28 of them take 163 megawatts.
+N.W, N.H, N.X, N.Y = 37, 27, -14, -14
+function N.pile(F)
+  local HEAT, S = "heat-pipe", 8
+  local reactors, heat, boil, spin, wires, pipes, fuel = {}, {}, {}, {}, {}, {}, {}
+  for i = 0, 1 do
+    local x = 5 * i
+    reactors[i + 1] = F:ent("nuclear-reactor", x, -2, nil, 5, 5)
+    fuel[#fuel + 1] = F:ent(REQ, x + 2, -4, nil, 1, 1, {ask = {[CELL] = 3}})
+    fuel[#fuel + 1] = F:ent(ARM, x + 2, -3, 0)
+    fuel[#fuel + 1] = F:ent(ARM, x + 4, -3, S)
+    fuel[#fuel + 1] = F:ent(BOX, x + 4, -4)
+  end
+  for _, x0 in ipairs{-12, 10} do
+    for x = x0, x0 + 11 do heat[#heat + 1] = F:ent(HEAT, x, 0) end
+    for c = 0, 3 do
+      local x, sub = x0 + 3 * c, x0 < 0 and c == 2 or x0 > 0 and c == 1
+      boil[#boil + 1] = F:ent("heat-exchanger", x, -2, 0, 3, 2)
+      boil[#boil + 1] = F:ent("heat-exchanger", x, 1, S, 3, 2)
+      spin[#spin + 1] = F:ent("steam-turbine", x, -7, 0, 3, 5)
+      spin[#spin + 1] = F:ent("steam-turbine", x, 3, 0, 3, 5)
+      if sub then
+        wires[#wires + 1] = F:ent("substation", x, -10, nil, 2, 2); wires[#wires + 1] = F:ent("substation", x, 8, nil, 2, 2)
+      else
+        spin[#spin + 1] = F:ent("steam-turbine", x, -12, 0, 3, 5)
+        spin[#spin + 1] = F:ent("steam-turbine", x, 8, 0, 3, 5)
+      end
+    end
+  end
+  wires[#wires + 1] = F:ent("substation", 5, -6, nil, 2, 2); wires[#wires + 1] = F:ent("substation", 5, 7, nil, 2, 2)
+  for y = -14, 1 do pipes[#pipes + 1] = F:ent("pipe", -13, y); pipes[#pipes + 1] = F:ent("pipe", 22, y) end
+  for x = -12, 21 do pipes[#pipes + 1] = F:ent("pipe", x, -14) end
+  return reactors, heat, boil, spin, wires, pipes, fuel
+end
+local function build(st)
+  if not T.ready() then T.survey(E.surface()) end
+  local base = st.ports[1]
+  local saved, tag = st.journal, st.tag
+  st.journal = {}
+  local pumps, coast = #st.pumps, {}
+  for i = 1, #T.water, 40 do local k = T.water[i]; local wx = floor(k / 4096 + 0.5); coast[#coast + 1] = {wx, k - wx * 4096} end
+  local F = D.find_block(st, N.W, N.H, N.X, N.Y, base.x, base.y, 200, function(F)
+    local x, y = F:at(N.X, 0)
+    local s = 1e9
+    for _, w in ipairs(coast) do local d = abs(w[1] - x) + abs(w[2] - y); if d < s then s = d end end
+    return 0.5 * (abs(x - base.x) + abs(y - base.y)) + s
+  end)
+  local run
+  if F then
+    local x, y = F:tile(N.X, 0)
+    E.set(st, "occ", key(x, y), nil)
+    run = D.water(st, "reactors", x, y)
+  end
+  if not run then
+    E.rollback(st, 0); st.journal, st.tag = saved, tag
+    while #st.pumps > pumps do table.remove(st.pumps) end
+    return nil, F and "no way for water" or "no ground"
+  end
+  st.journal, st.tag = saved, tag
+  local reactors, heat, boil, spin, wires, pipes, fuel = N.pile(F)
+  local n0 = #st.units
+  E.emit(st, "pile", wires)
+  E.emit(st, "pile", reactors, {nowire = true})
+  E.emit(st, "pile", boil, {nowire = true})
+  E.emit(st, "pile", heat, {nowire = true})
+  E.emit(st, "pile", pipes, {nowire = true})
+  E.emit(st, "pile-water", run, {nowire = true})
+  E.emit(st, "pile", spin, {nowire = true, size = 7})
+  E.emit(st, "pile", fuel, {nowire = true})
+  for _, e in ipairs(fuel) do if e.n == REQ or e.n == BOX then E.cover(st, e.x, e.y, 23) end end
+  -- (before what waits for power: it is what that waits for)
+  -- (`first`, with all they hang from: poles on the way to a roboport are built for nobody else. Without it the plant stood after 200,000 ticks and its chests for fuel outside the network of the robots.)
+  local new, first = {}, {}
+  local function need(id)
+    local u = st.units[id]
+    if u.done or new[id] then return end
+    new[id], u.first = true, true
+    for dep in pairs(u.deps or {}) do need(dep) end
+    local post = u.frame and st.posts and st.posts[u.frame]
+    if post and not post.active and post.unit then need(post.unit) end
+  end
+  for i = n0 + 1, #st.units do need(i) end
+  for _, id in ipairs(st.queue) do if new[id] then first[#first + 1] = id end end
+  for _, id in ipairs(st.queue) do if not new[id] then first[#first + 1] = id end end
+  st.queue, st._qord = first, (st._qord or 0) + 1
+  return {r = reactors, t = spin}
+end
+-- What it gives now, in megawatts: hot reactors, as far as there are turbines.
+function N.power(st)
+  local p = st.pile
+  if not p then return 0 end
+  local hot, turn = 0, 0
+  for _, e in ipairs(p.r) do local x = e.e; if x and x.valid and x.temperature >= 500 and x.burner and x.burner.remaining_burning_fuel > 0 then hot = hot + 1 end end
+  if hot == 0 then return 0 end
+  for _, e in ipairs(p.t) do if e.e and e.e.valid then turn = turn + 1 end end
+  return min(hot == 2 and 160 or 40, 5.82 * turn)
+end
+local function pile(st)
+  if st.pile or st.cfg.home_pile == false or game.tick < (st.next_pile or 0) or not st.cells or not st.block_t or not st.crew_up or not settled(st) then return end
+  if K.locked("nuclear-reactor") or K.locked("steam-turbine") or K.locked("heat-exchanger") or (st.stock_seen[CELL] or 0) < 20 then return end
+  -- (after the block of the second bus: both want the steel)
+  local left = 0
+  for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do if st.units[id].kind:find("^k%-") then left = left + 1 end end end
+  if left > 8 then return end
+  local why
+  st.pile, why = build(st)
+  st.next_pile = game.tick + 36000
+  E.log{event = "pile", ok = st.pile ~= nil, why = why, at = st.pile and {st.pile.r[1].x, st.pile.r[1].y} or nil}
+end
 function N.tick(st)
   if st.cfg.polar_pending or not st.robots_up then return end
   if not st.cells and game.tick >= (st.next_uranium or 0) then
@@ -174,6 +288,7 @@ function N.tick(st)
       E.log{event = "uranium", step = "modules", machines = #list}
     end
   end
+  pile(st)
   if st.cells then
     local delivered = st.cells[1].m.e
     local made = delivered and delivered.valid and delivered.products_finished or 0
