@@ -27,7 +27,8 @@ local function launch(col, net)
   local unpaid = max(0, M.COUNT * 50 - silo.rocket_parts - (ready and 50 or 0))
   local inside = silo.get_inventory(defines.inventory.crafter_input)
   for _, g in ipairs(prototypes.recipe["rocket-part"].ingredients) do
-    local q = unpaid * g.amount - inside.get_item_count(g.name) - net.get_item_count(g.name) - count(col.role.launchFeed, g.name)
+    -- (the network counts the chest at the silo already. Counted twice, three rockets passed for four: the ship for the Edge took three guns and hung over Aquilo for the last one)
+    local q = unpaid * g.amount - inside.get_item_count(g.name) - max(net.get_item_count(g.name), count(col.role.launchFeed, g.name))
     if q > 0 then gap[g.name] = q end
   end
   return ready and not next(gap), gap

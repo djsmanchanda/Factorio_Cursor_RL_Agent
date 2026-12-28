@@ -117,7 +117,7 @@ function M.tend(p, ents)
   return open, roles
 end
 local max = math.max
-M.stores = {[M.SHELL] = 900, rocket = 1300, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 18, ["repair-pack"] = 50}
+M.stores = {[M.SHELL] = 900, rocket = 1300, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 40, ["repair-pack"] = 50}   -- (the pad on Aquilo takes twenty of the cells for its own reactors)
 -- Allow for the first leg and the wait at Aquilo. Beyond it the measured burn is about 750 shells, 630 rockets and 5,100 magazines.
 M.need = {[M.SHELL] = 820, rocket = 800, [Ship.AMMO] = 6000, ["uranium-fuel-cell"] = 5, ["repair-pack"] = 20}
 -- Those were flown with the seventh level for bullets. Each one more saves a quarter of them (2,000 to Aquilo and back with the seventh, 1,450 with the eighth), and a rocket lifts a hundred.
@@ -244,6 +244,13 @@ end
 -- One way: the game is won when a platform comes to a halt there. Everything but the railguns comes from home, those are made on Aquilo.
 -- `X` lends what an expedition has: where the ship is, `fly`, `orders` for the hub, and what it `holds`. Returns true as long as the ship is taken.
 local step = {}
+-- What Aquilo lacks to send up the guns comes with the ship that fetches them; its pad takes it from orbit.
+local function gift(st, list)
+  for _, t in ipairs(st.trips or {}) do local a = t.world == "aquilo" and t.col and t.col.armory
+    for n, q in pairs(a and a.launch or {}) do if q > 0 then list[n] = (list[n] or 0) + q end end
+  end
+  return list
+end
 local function lack(st, X, want) local l; for n, q in pairs(want) do local k = q - X.holds(st, n); if k > 0 then l = l or {}; l[n] = q end end return l end
 local function at_home(st, X)
   local home = storage.world or "nauvis"
@@ -289,7 +296,7 @@ function step.stock(st, X, o)
   if next(miss) then return order(st, X, o, miss, home) end
   if open > guns then return end
   local busy = M.brew(s.p, s.ents, M.stores)
-  local list = lack(st, X, M.materials(M.stores, function(n) return X.holds(st, n) end)) or (busy or lack(st, X, M.stores)) and {}
+  local list = lack(st, X, gift(st, M.materials(M.stores, function(n) return X.holds(st, n) end))) or (busy or lack(st, X, M.stores)) and {}
   -- (and home makes what is on this list: it had neither cable nor magazines left after the first thousands, and nothing more came up)
   st.standing = {{"barrel", 4}, {"iron-stick", 64}}
   for n, q in pairs(list or {}) do st.standing[#st.standing + 1] = {n, q - X.holds(st, n)} end
@@ -415,6 +422,7 @@ function M.yard(st, X)
       local short = false
       for n, q in pairs(want) do short = short or n ~= "uranium-fuel-cell" and holds(n) < q end
       if short then full["uranium-fuel-cell"] = 6 end
+      if not short then gift(st, full) end
       list = lack(v, X, full)
       for n, q in pairs(list or {}) do ground[n] = q - holds(n) end
       if not list and not short and learnt and armed(st) then
