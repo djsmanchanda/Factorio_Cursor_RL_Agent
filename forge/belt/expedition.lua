@@ -352,6 +352,13 @@ end
 function X.cargo(st)
   local s = st.ship
   if not s or not (s.step == "build" or s.step == "ready") or not hub(st) then return end
+  -- Polar spends most of its magazines on the round trip. Give idle mall machines
+  -- the observed shortfall while it flies. At home the loading order takes over.
+  if s.polar and not s.edge and not at_home(st) then
+    local missing = Polar.stores[Ship.AMMO] - holds(st, Ship.AMMO)
+    if missing > 0 then return {quiet = true, {Ship.AMMO, missing}} end
+    return
+  end
   local t = first_trip(st)
   if not t or t.kit then return end
   local order, kit_items = kit_order(st, t)
@@ -2090,7 +2097,9 @@ local function line(st)
       local avail = min(demand(st, pack), t.col.stock_seen[pack] or 0)
       local spare_rocket = col_ready(t) and (t.col.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready
         or not next(Handoff.ride_gap(t.col, C.PLANET[t.world])))
-      if not t.first and not flee and fit and spare_rocket and avail >= 200
+      -- The passenger is aboard. A small first shipment can reach the labs
+      -- before the next freight round, even as the colony builds its next rocket.
+      if not t.first and not flee and fit and spare_rocket and avail >= SMALL
         and hub(st).get_inventory(HUB).count_empty_stacks() >= 5 then
         local base = holds(st, pack)
         s.post_lift = {t = game.tick, base = base, seen = base, seen_t = game.tick}
@@ -2130,6 +2139,10 @@ local function line(st)
     -- it leaves with a full load, or when nothing more comes, but not without magazines for the way
     local fit, flee = homeward(st)
     if flee or (not open and loaded and stay > 1800 or stay > 18000 and not coming) and (fit or stay > 60000 and X.fit(st, 250, 0.5) or stay > 240000) then
+      -- A supply pod can empty the hold before the colony can use its contents.
+      -- Give local work the same arrival window as a booked passenger's rocket.
+      local settling = stay < 5400 and not s.export and got == 0 and s.goal == 0
+        and t.col.handoff == "local work" and next(s.load or {})
       if s.export then
         E.log{event = "export", step = loaded and "loaded" or "retry", world = t.world, item = item, aboard = holds(st, item)}
         if loaded then
@@ -2153,7 +2166,7 @@ local function line(st)
         end
         E.log{event = "trip", world = t.world, step = "resupply pickup", parts = t.col.silo.rocket_parts}
       elseif not s.pick and not flee and stay < 18000 and t.col.hand and not t.col.hand.away and col_ready(t)
-        and #(t.col.queue or {}) <= 1 and not next(Handoff.ride_gap(t.col, C.PLANET[t.world])) then
+        and (settling or #(t.col.queue or {}) <= 1) and not next(Handoff.ride_gap(t.col, C.PLANET[t.world])) then
         -- Final supply visit just finished installing/funding the silo while the next planet is already discovered: hold briefly for pickup instead of a full empty round trip.
         local next_ready = false
         for _, q in ipairs(st.trips) do

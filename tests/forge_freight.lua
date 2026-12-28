@@ -179,6 +179,64 @@ elseif case == "handoff" then
   assert(transfer(st) and st.transfer and launches == 0, "local work still needs the engineer")
   ready, game.tick = true, game.tick + 60
   assert(transfer(st) and launches == 1, "the same pickup resumes when ready")
+elseif case == "unloading" then
+  local line = upvalue(X.tick, "line")
+  X.fit, X.BACK = function() return true end, 500
+  package.loaded.handoff.ride_gap = function() return {} end
+  package.loaded.engine.force = function() return {technologies={["planet-discovery-gleba"]={researched=true}}} end
+  hub.get_requester_point = function() return {add_section=function() return {index=1} end} end
+  st.silo = nil
+  t.step = "run"
+  t.col = {silo={valid=true, rocket_parts=50, get_inventory=function() return inventory({}) end},
+    hand={}, handoff="local work", queue={1,2,3}}
+  st.trips = {t, {world="gleba", step="find"}}
+  local function leaving(stay, cargo, low)
+    local s = {p={valid=true, hub=hub, space_location={name=t.world}}, route=1, there=game.tick-stay, goal=0, load=cargo}
+    st.ship = s
+    aboard["firearm-magazine"] = low and 390 or 750
+    if low then s.mags = {to=t.world, n=500, t=game.tick-3700} end
+    line(st)
+    return s.to == "nauvis"
+  end
+  local cargo = {[gear]=100}
+  assert(not leaving(1860, cargo), "let the pod reach the ground before judging the remaining local queue")
+  assert(leaving(5400, cargo), "do not wait for a long build")
+  assert(leaving(1860, {}), "no delivery to settle")
+  assert(leaving(3900, cargo, true), "a retreat takes precedence")
+  t.col.handoff = "power"
+  assert(leaving(1860, cargo), "power failure cannot be treated as local construction")
+elseif case == "first-return" then
+  local line, pack = upvalue(X.tick, "line"), "electromagnetic-science-pack"
+  X.fit, X.BACK = function() return true end, 500
+  local gap, request
+  package.loaded.handoff.ride_gap = function() return gap end
+  hub.get_requester_point = function()
+    return {add_section=function() return {index=1, set_slot=function(_, q) request=q end} end}
+  end
+  st.hand, st.silo = {c={surface=surface}}, nil
+  C.PLANET.fulgora = {PACK=pack}
+  t.world, t.step = "fulgora", "run"
+  t.col = {silo={valid=true,rocket_parts=8,get_inventory=function() return inventory({}) end}, hand={},stock_seen={}}
+  st.trips = {t}
+  local function pickup(n, missing, low)
+    request, gap = nil, missing or {}
+    t.col.stock_seen[pack] = n
+    local s = {p={valid=true,hub=hub,surface=surface,space_location={name=t.world}},route=1,pick=1,
+      there=game.tick-5000,up=game.tick-3600,goal=0,load={}}
+    st.ship = s
+    aboard["firearm-magazine"] = low and 390 or 750
+    if low then s.mags = {to=t.world, n=500, t=game.tick-3700} end
+    line(st)
+    assert(s.aboard, "passenger must already be on the ship")
+    return s.post_lift and request
+  end
+  assert(not pickup(49), "leave a trickle for the liner")
+  assert(not pickup(197, {["rocket-fuel"]=1}), "no funded second rocket")
+  assert(not pickup(197, nil, true), "leave if the ammunition is falling")
+  local q = pickup(197)
+  assert(q and q.value.name==pack and q.min==197 and q.minimum_delivery_count==197, "take a useful first batch after boarding")
+  assert(pickup(50).min==50 and pickup(300).minimum_delivery_count==200)
+  t.first=1; assert(not pickup(197), "later shipments follow normal dispatch")
 elseif case == "pickup" then
   local pocket, cargo, stock = {[gear]=98}, {[gear]=2,["processing-unit"]=47}, {[gear]=534}
   local inv = inventory(pocket)
@@ -385,6 +443,16 @@ elseif case == "hold" then
   aboard.rocket, aboard["firearm-magazine"], aboard["uranium-fuel-cell"], free = 600, 1000, 20, 25
   st.ship.polar = true
   assert(due(st, {world = "gleba"}) > due(st, {world = "aquilo"}) + 15)
+  -- While Polar is away the mall can use spare capacity for the next turnaround.
+  st.ship.step, st.ship.p.space_location = "ready", nil
+  local preview = X.cargo(st)
+  assert(preview and preview.quiet and #preview == 1 and preview[1][1] == "firearm-magazine" and preview[1][2] == 1000,
+    "forecast only the missing magazines in flight")
+  st.ship.p.space_location = {name="aquilo"}
+  aboard["firearm-magazine"] = 2000; assert(not X.cargo(st), "already stocked")
+  aboard["firearm-magazine"] = 1000; st.ship.edge = true; assert(not X.cargo(st), "Edge sets its own target")
+  st.ship.edge = nil; st.ship.p.space_location = {name="nauvis"}
+  assert(not X.cargo(st), "home loading owns the order")
   aboard.rocket = 1580; local small = upvalue(step.commission, "polar_stores")(st, {})
   assert(not small.explosives and not small["iron-plate"], "nothing to brew, nothing in the way")
   -- An order is not written anew before the silo had time to fill a rocket, and what lies at home stands in front.

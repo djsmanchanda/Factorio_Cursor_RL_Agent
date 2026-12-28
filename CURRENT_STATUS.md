@@ -577,3 +577,22 @@ Fixed and seen in a game: iron ore for the silo's concrete (plain-3820122461 ord
 that stopped the workshop's refinery, the limit on far building sites that slowed rich-4. Fixed, not yet seen in a full game: silo in the
 first landing kit, water of the workshop on plain-3923243918, supplies for the ship to Aquilo, biolab capture. All 205 fast tests pass.
 Games run on Miniship only. Nothing is pushed. Freeze a new mod copy for the next games.
+
+## 2026-12-28 05:02 IST — Forge supply pods and passenger pickup
+In rec28-kit-r4 the empty hauler left Fulgora at 2,119,920. The engineer was ready 2,100 ticks later and boarded at 2,177,700 on another visit.
+With the next planet researched and the ride funded, a supply visit can now allow local construction up to 5,400 ticks from arrival before flying back empty. Emergency retreat and boarding checks still apply.
+The departure test failed first, then 16 focused and all 205 fast tests passed. Timing requires a new game.
+
+## 2026-12-28 06:05 IST — Forge isolated accumulator quality trials
+All 32 lines in rec28-quality-r4 and rec28-quality-meter delivered 396 items each into grade-specific bins.
+Quality 2 reached 1,430 MJ 11,610 ticks sooner than Speed 1 with metered batteries and 41,235 ticks later at full supply.
+Seven focused and 205 fast tests passed. The separate test mod leaves normal layouts and running games unchanged.
+
+## 2026-12-28 06:06 IST — Forge Polar turnaround
+With credit for installed turrets, rec28-fiber-r4 landed on Aquilo at 3,932,880. Wave 1 and rec28-slots-r4 had no landing by 4.7M. No cryogenic packs were made.
+The first two return loads had their cargo aboard 79,200 and 54,780 ticks before departure while magazines remained below 2,400 in the last samples.
+The home mall now forecasts spent Polar magazines in flight. The regression failed first, then 15 focused and 205 fast tests passed. Measure turnaround in new games.
+
+## 2026-12-28 06:33 IST — Forge first shipment after passenger pickup
+In rec28-unload-r4 the engineer reached home 59,760 ticks earlier than in rec28-kit-r4. The hauler left empty with 197 packs observed just before departure. First electromagnetic science reached home 176,400 ticks later than the control and 132,000 later than Wave 1.
+The first shipment after boarding now accepts the existing small-load threshold of 50. The regression failed first, then 16 focused and 206 fast tests passed. Measure delivery and subsequent landings in a new game.
