@@ -432,9 +432,7 @@ end
 -- the hauler waited seventy thousand ticks for a hundred cans, and the engineer on Vulcanus two hundred thousand for his ride.
 local PACK_PACE = {"green/logistic-science-pack", "blue/chemical-science-pack", "red/automation-science-pack", "engine/engine-unit", "advanced/advanced-circuit"}
 -- And blue chips, fifty to a rocket: eight plain machines gave a thousand in a hundred thousand ticks from the first launch to the fourth planet, never resting, and home had not one to spare.
--- (Military packs too: two machines of the second kind made five hundred in a hundred thousand ticks from the day they stood, never idle, and nobody ever gave them anything. Captivity and the biolab take a
--- thousand each, and both waited for those with Gleba's packs lying ready.)
-local PACE = {"c-rocketfuel/rocket-fuel", "c-processing/processing-unit", "c-structure/low-density-structure", "c-military/military-science-pack", "c-utility/utility-science-pack"}
+local PACE = {"c-rocketfuel/rocket-fuel", "c-processing/processing-unit", "c-structure/low-density-structure", "c-utility/utility-science-pack"}
 -- (`fuel_fast`: everything the first rockets wait for. Fuel most of all: two refineries and five plants make fourteen cans a minute on the second bus where its silo takes thirty, and the bench
 -- five. Structures and chips lay by the hundred for four hundred thousand ticks while the engineer on Vulcanus waited for one load of a hundred cans.)
 local SHOP_FAST = {["electric-engine-unit"] = 1, ["processing-unit"] = 1, ["rocket-fuel"] = 2, ["solid-fuel-from-light-oil"] = 2, ["low-density-structure"] = 2, ["advanced-oil-processing"] = 2}
@@ -776,11 +774,33 @@ local function relieve(st)
   st.unfed[best.key .. bi] = game.tick   -- (it has all it may have, or there is no lane or no room for it: something else has its turn)
 end
 G.relieve = relieve
+-- Military packs: two machines of the second kind made five hundred in a hundred thousand ticks from the day they stood, never idle, and nobody ever gave them anything. Captivity and the biolab take a
+-- thousand each, and both waited for those with Gleba's packs lying ready. (On its own, not behind the sixty red circuits the others wait for: from 1.3 million ticks on the modules for the colonies took
+-- every one there was, and this row wants no more than that once.)
+local ARMS = "c-military/military-science-pack"
+local function arms(st, open_line, power_up)
+  local a = st.areas[ARMS]
+  if not a or #a.work == 0 or a.full or (a.busy or 0) < 0.9 or not (st.silo and st.silo.valid) or a.step >= 1 and K.locked("automation-3") or game.tick - (st.arms_t or -1e9) < 14400 then return end
+  st.arms_t = game.tick
+  local n = #st.units
+  local what = improve(st, a, open_line)
+  if not what then a.full = true; return end
+  -- (a few pieces, and studies wait for them: in front of the queue)
+  local new = {}
+  for i = #st.queue, 1, -1 do if st.queue[i] > n then table.insert(new, 1, table.remove(st.queue, i)) end end
+  for i, id in ipairs(new) do table.insert(st.queue, i, id) end
+  E.reorder(st)
+  E.log{event = "grow", area = a.key, busy = floor(a.busy * 100) / 100, step = what, pace = true, units = #st.units - n}
+  a.busy = 0.5 * a.busy
+  power_up(st)
+  return true
+end
 local function pace(st, open_line, power_up)
   if st.cfg.pace == false or not (st.hand and st.crew_up) or K.locked("speed-module") then return end
   if st.cfg.early_modules or st.cfg.fuel_fast then shop_engine_mods(st) end
   fuel_mods(st)
   silo_mods(st)
+  if arms(st, open_line, power_up) then return end
   if (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
   gate(st)
   if strong(st, power_up) or relieve(st) then return end
