@@ -2600,7 +2600,9 @@ local function harbour(st)
   end
   local list = {}
   for _, t in pairs(f.technologies) do if known(t) and not (st.cfg.guns and t.name:find("^physical%-projectile") and t.level > st.cfg.guns) then list[#list + 1] = t end end
-  for _ = 1, 40 do for _, t in ipairs(list) do if not t.researched then local open = true; for _, p in pairs(t.prerequisites) do open = open and p.researched end; if open then t.researched = true end end end end
+  -- (each once: a technology without an end is open again at its next level. Forty rounds of that gave the guns of the bench damage 740, and its ship to Aquilo flew on a tenth of the magazines)
+  local got = {}
+  for _ = 1, 40 do for _, t in ipairs(list) do if not t.researched and not got[t.name] then local open = true; for _, p in pairs(t.prerequisites) do open = open and p.researched end; if open then t.researched = true; got[t.name] = true end end end end
   -- (and all that the way to Aquilo teaches, when the game begins there. No connection leads to it from home: with neither Gleba nor Fulgora found the ship had its orders and lay still for good)
   if st.cfg.planets and st.cfg.planets[1] == "aquilo" then
     K.learnt()

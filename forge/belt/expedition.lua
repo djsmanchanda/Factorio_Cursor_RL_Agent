@@ -1940,6 +1940,9 @@ local function line(st)
     -- (Sent for a hundred cans of fuel, the ship left twice without them after twenty minutes, a hundred thousand ticks each time, and the engineer stood beside a silo that lacked nothing else)
     local ride = s.hauler and game.tick - s.load_t < 210000 and X.ride_lacks(t.col, s.load, held) or false
     if ride and ride["rocket-fuel"] then st.ride_fuel = game.tick end
+    -- (blue chips by the hundred for what a colony builds: the chests beside the silos hand theirs over, see M.lends in workshop.lua. The first plants of Aquilo wait for three hundred and sixty; home made
+    -- twelve hundred in a hundred thousand ticks, all of them went into rockets, and four flights in a row left without one)
+    if (s.load["processing-unit"] or 0) - (held["processing-unit"] or 0) >= 40 then st.chips_t = game.tick end
     if X.hurry(s, t) then full = true end
     -- What home has none of is not waited for once the rest is up, if that is at least half of the load.
     if not full and not s.mix and s.rounds > 0 and st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then

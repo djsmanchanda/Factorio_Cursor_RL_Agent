@@ -308,6 +308,13 @@ end
 -- Which benches work, and what the robots are asked for. A thousand plates are a thousand trips as long as a robot carries one thing: a bench gets what half of the idle ones can bring,
 -- and a tenth of a full chest in any case, as long as a quarter of a load stays where it lies. (Blue chips alone took the last green circuit from the mall, for a hundred thousand
 -- ticks.) The rocket does not wait.
+function M.lends(st)
+  local s, out = st.silo, {}
+  if not (st.ride_fuel or st.chips_t) then return out end
+  if not (s and s.valid and s.rocket_silo_status == defines.rocket_silo_status.rocket_ready) then return out end
+  for item, t in pairs{["rocket-fuel"] = st.ride_fuel or false, ["processing-unit"] = st.chips_t or false} do if t and game.tick - t < 1200 then out[item] = true end end
+  return out
+end
 function M.tend(st, net, requests, standing)
   if not st.benches then return end
   if not st.bench_chests then adopt(st) end
@@ -323,7 +330,7 @@ function M.tend(st, net, requests, standing)
     end
   end
   -- The chest beside the silo keeps two hundred cans, on nobody's list, while a ship waits for a hundred. With a rocket standing ready they go back to the others.
-  local lend = st.ride_fuel and game.tick - st.ride_fuel < 1200 and st.silo and st.silo.valid and st.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready or false
+  local lend = M.lends(st)
   if game.tick % 120 < st.cfg.plan_every then
     local list, at = {}, {}
     for _, b in ipairs(st.benches) do if not b.hamper then for _, f in ipairs(b.fill) do   -- (what the loop of the mall asks for is seen to there)
@@ -333,8 +340,8 @@ function M.tend(st, net, requests, standing)
         local a = at[x.unit_number]
         if not a then a = {x = x, e = f.ent, full = {}, hold = {}, by = {}, now = b.silo}; at[x.unit_number] = a; list[#list + 1] = a end
         a.hold[f.item] = max(a.hold[f.item] or 0, f.keep + 20)
-        if b.silo then x.get_requester_point().trash_not_requested = lend end
-        if b.on and not (b.silo and lend and f.item == "rocket-fuel") then a.full[f.item] = max(a.full[f.item] or 0, f.keep); a.by[f.item] = f end
+        if b.silo then x.get_requester_point().trash_not_requested = next(lend) ~= nil end
+        if b.on and not (b.silo and lend[f.item]) then a.full[f.item] = max(a.full[f.item] or 0, f.keep); a.by[f.item] = f end
       end
     end end end
     local carry = 1 + E.force().worker_robots_storage_bonus

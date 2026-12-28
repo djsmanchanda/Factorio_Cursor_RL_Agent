@@ -85,4 +85,15 @@ do
   y.stock_seen["refined-concrete"] = 100; W.refine(y); assert(set[2] == "concrete" and bench.cap == 1250 and bench.fill[1].item == "stone-brick")
   y.stock_seen["refined-concrete"] = 0; W.refine(y); assert(#set == 2, "robots see to more of them later")
 end
+-- What a ship waits for by the hundred the chests beside the silos hand over, as long as a rocket stands ready, and for a while only.
+do
+  local W, was, now = require("workshop"), defines, game.tick
+  defines = {rocket_silo_status = {rocket_ready = 7}}
+  local q = {silo = {valid = true, rocket_silo_status = 7}}
+  assert(not next(W.lends(q)))
+  q.chips_t = now; assert(W.lends(q)["processing-unit"] and not W.lends(q)["rocket-fuel"])
+  q.silo.rocket_silo_status = 0; assert(not next(W.lends(q)), "the next rocket is paid first")
+  q.silo.rocket_silo_status, q.chips_t = 7, now - 1200; assert(not next(W.lends(q)))
+  defines = was
+end
 print("ok")
