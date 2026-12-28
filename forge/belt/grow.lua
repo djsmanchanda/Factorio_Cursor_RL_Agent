@@ -600,15 +600,17 @@ local FULL = 4
 local function gate(st)
   for _, q in ipairs(st.store_arms or {}) do
     local arm, belt = q.arm.e, q.belt.e
-    if arm and arm.valid and belt and belt.valid and (q.on ~= belt.unit_number) then
+    -- (utility packs are blue chips and structures: only while there are enough of both for what flies)
+    local least = q.item == "utility-science-pack" and lying(st, "processing-unit") < 300 and 1000 or FULL
+    if arm and arm.valid and belt and belt.valid and (q.on ~= belt.unit_number or q.least ~= least) then
       local green, c = defines.wire_connector_id.circuit_green, belt.get_or_create_control_behavior()
       c.read_contents, c.read_contents_mode = true, defines.control_behavior.transport_belt.content_read_mode.hold
       belt.get_wire_connector(green, true).connect_to(arm.get_wire_connector(green, true))
       local a = arm.get_or_create_control_behavior()
       a.circuit_enable_disable = true
-      a.circuit_condition = {first_signal = {type = "item", name = q.item}, comparator = ">=", constant = FULL}
-      q.on = belt.unit_number
-      E.log{event = "grow", step = "store gate", part = q.item}
+      a.circuit_condition = {first_signal = {type = "item", name = q.item}, comparator = ">=", constant = least}
+      if q.on ~= belt.unit_number then E.log{event = "grow", step = "store gate", part = q.item} end
+      q.on, q.least = belt.unit_number, least
     end
   end
 end
@@ -620,13 +622,16 @@ local function store(st)
   for item, slots in pairs(STORE) do if not st.stored[item] then
     local belts, from
     for _, D in ipairs(st.designs or {}) do
-      for _, x in pairs(D.exports or {}) do if x.item == item then belts = {}; for _, e in ipairs(x.run or {}) do belts[#belts + 1] = e end end end
-      for _, p in ipairs(D.rows or {}) do local l = p.spec and p.spec.product == item and p.drawn and p.row and p.row.out; if l and l.id and not belts then belts, from = lane_belts(st, l.id), p.F end end
+      for _, x in pairs(D.exports or {}) do if x.item == item then
+        belts = {}; for _, e in ipairs(x.run or {}) do belts[#belts + 1] = e end
+        for _, p in ipairs(D.rows or {}) do if p.spec and p.spec.product == item and p.F and p.cells then from = {p.F:at(B.row_len(p.cells) - 1, 7)} end end
+      end end
+      for _, p in ipairs(D.rows or {}) do local l = p.spec and p.spec.product == item and p.drawn and p.row and p.row.out; if l and l.id and not belts then belts, from = lane_belts(st, l.id), {p.F:at(0, 7)} end end
     end
     if belts and #belts > 0 then
       st.stored[item] = true
       if from then
-        local x, y = from:at(0, 7)
+        local x, y = from[1], from[2]
         table.sort(belts, function(a, b) return math.abs(a.x - x) + math.abs(a.y - y) < math.abs(b.x - x) + math.abs(b.y - y) end)
       end
       local give, take, at = beside(st, belts, true, {n = "requester-chest", ask = {[item] = 200}}), nil, nil

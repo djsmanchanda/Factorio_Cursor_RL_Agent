@@ -1018,8 +1018,9 @@ function X.loading(st)
   end
   return false
 end
-function X.unstick(st, s, held)
-  local h, sent = hub(st), false
+-- (`small`: how many times as long next to nothing waits. Also: does any of them hold something of this ship's?)
+function X.unstick(st, s, held, small)
+  local h, sent, holding = hub(st), false, false
   s.quiet = s.quiet or {}
   for i, silo in ipairs(st.silos or X.silos(st)) do
     local pod = silo.valid and silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready and silo.get_inventory(defines.inventory.rocket_silo_rocket)
@@ -1030,15 +1031,16 @@ function X.unstick(st, s, held)
       lacks = lacks or (s.all[c.name] or 0) > (held[c.name] or 0)
     end
     local q = s.quiet[i]
+    holding = holding or sig ~= nil and own and lacks
     if not sig or not q or q[1] ~= sig then s.quiet[i] = sig and {sig, game.tick} or nil
-    elseif own and lacks and game.tick - q[2] >= (mass >= LIFT / 10 and 1 or 5) * X.QUIET and h.get_inventory(HUB).count_empty_stacks() >= 5 then
+    elseif own and lacks and game.tick - q[2] >= (mass >= LIFT / 10 and 1 or small or 5) * X.QUIET and h.get_inventory(HUB).count_empty_stacks() >= 5 then
       if silo.launch_rocket({type = defines.cargo_destination.station, station = h}) then
         s.quiet[i], s.shot, sent = nil, game.tick, true
         E.log{event = "ship", step = "sends", what = "as it is", silo = i, load = sig}
       end
     end
   end
-  return sent
+  return sent, holding
 end
 X.Yard = PolarYard
 X.orders, X.holds, X.where, X.fly = orders, holds, where, fly   -- (for the liner and the last journey)

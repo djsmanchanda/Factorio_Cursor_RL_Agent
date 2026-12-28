@@ -86,6 +86,16 @@ local function publish(st, want)
 end
 
 Y.publish = publish
+-- The same for every silo but the first one, which `push` sees to. (The last turret, one machine, two guns and seven panels lay in the second and the third till the loan was over and went back to the stores,
+-- for half a million ticks: Aquilo was found with an unfinished ship overhead, and all its stores came up after that.)
+local function others(st, X, y, list, held)
+  if not X.unstick or not (st.silos and #st.silos > 1) then return end
+  local rest = {}
+  for _, s in ipairs(st.silos) do if s ~= st.silo then rest[#rest + 1] = s end end
+  y.all = list
+  local _, holding = X.unstick({ship = y, silo = st.silo, silos = rest, cfg = st.cfg}, y, held, 1)
+  if holding and y.lease then y.lease = max(y.lease, game.tick + Y.IDLE + 60) end
+end
 -- Drop any off-world exports left in a retired Hauler's hub down to Nauvis pad after swapping ships.
 function Y.drain_old(st, ship)
   local s, pad = ship or st.retired_hauler or st.ship, st.pad
@@ -176,7 +186,7 @@ function Y.tick(st, X)
     local want = S.missing(y.p)
     publish(st, can and want or nil)
     y.p.hub.request_missing_construction_materials = can
-    if can then push(st, y, want) end
+    if can then push(st, y, want); others(st, X, y, want, {}) end
     if open == 0 and not next(want) then
       y.step, y.ord_t = "arm", 0
       E.log{event = "polar_yard", step = "arm"}
@@ -209,6 +219,7 @@ function Y.tick(st, X)
     if can then
       local open_ = {}
       for n, q in pairs(y.list or {}) do open_[n] = q - holds(y, n) end
+      others(st, X, y, open_, {})
       if push(st, y, open_) then return end
     end
     -- Order ammunition ingredients and stores on a calm cadence without colliding with Hauler flights.

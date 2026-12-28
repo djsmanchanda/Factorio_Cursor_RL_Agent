@@ -243,8 +243,9 @@ do
     local wire = {connect_to = function() wired = wired + 1 end}
     q.arm.e = {valid = true, get_wire_connector = function() return wire end, get_or_create_control_behavior = function() return ab end}
     q.belt.e.get_wire_connector, q.belt.e.get_or_create_control_behavior, q.belt.e.unit_number = q.arm.e.get_wire_connector, function() return bb end, 7
-    G.gate(st); G.gate(st)
-    assert(wired == 1 and bb.read_contents and ab.circuit_enable_disable and ab.circuit_condition.comparator == ">=" and ab.circuit_condition.first_signal.name == "utility-science-pack")
+    st.stock_seen = {["processing-unit"] = 400}; G.gate(st); G.gate(st)
+    assert(wired == 1 and ab.circuit_condition.constant == 4 and bb.read_contents and ab.circuit_enable_disable and ab.circuit_condition.comparator == ">=" and ab.circuit_condition.first_signal.name == "utility-science-pack")
+    st.stock_seen = {["processing-unit"] = 100}; G.gate(st); assert(ab.circuit_condition.constant == 1000, "chips are scarce")
   end
   -- The arms of a feeder and of the tap behind it become strong ones, those of the stores for packs stay.
   local was_up, asked, up = E.upgrade, nil, nil
