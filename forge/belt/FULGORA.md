@@ -16,6 +16,29 @@ A day is 10,800 ticks. During storms the nominal rate is one strike per chunk pe
 
 Budget 8 MW average for 110 seconds without a strike. At 5 MJ and 300 kW each, 176 accumulators store 880 MJ and can discharge at 52.8 MW. Four simultaneously active plants alone draw 8 MW. The bank covers typical duty, with possible slowdown through a long lull. The 20% sun is unnecessary.
 
+### Separate quality experiment
+
+The production line feeds ordinary accumulators to science. Keep it normal. The disposable
+`tests/test_forge_quality.py` fixture has its own surface, plants, supplies and power. Each plant
+has an independent filtered inserter and chest for each of normal, uncommon and rare. An item
+in the wrong bin fails the run. The target is 1,430 MJ, the shortfall after the 110 normal
+accumulators in the kit for a 396-unit red-belt bank. The game measured 5, 10 and 15 MJ per tier.
+
+On 28 December 2026, `rec28-quality-r4` and `rec28-quality-meter` measured mean ticks to deliver
+that capacity to chests, sampled every 30 ticks. Each arm used four separate electromagnetic
+plants, each with five matching modules or none. These are four lines in one game per condition.
+
+| Supply per plant | Empty | Speed 1 | Quality 1 | Quality 2 |
+|---|---:|---:|---:|---:|
+| All inputs available at start | 57,450 | 28,800 | 72,345 | 70,035 |
+| Five batteries every 600 ticks | 114,450 | 114,300 | 107,197.5 | 102,690 |
+
+All 32 plants delivered 396 items each from 264 crafts. With metered batteries, Quality 2
+reached the target with 256.25 items on average. Its 11,610-tick gain over Speed 1 excludes
+research, module supplies, buildings, discharge limits and competition for science ingredients.
+This measures storage delivered in a fixture. A separate layout and a matched full game would
+be needed to measure an expedition benefit.
+
 ## Keep the scrap moving
 
 Survey both three and seven end sinks. When both layouts fit, choose seven only with at least ten drills, no reduction in the main drill count and no loss of the optional second line. Keep the only viable layout if one survey fails.

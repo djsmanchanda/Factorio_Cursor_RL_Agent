@@ -572,3 +572,8 @@ The platform now keeps orders for researched modules while their machines are gh
 In rec28-kit-r4 the empty hauler left Fulgora at 2,119,920. The engineer was ready 2,100 ticks later and boarded at 2,177,700 on another visit.
 With the next planet researched and the ride funded, a supply visit can now allow local construction up to 5,400 ticks from arrival before flying back empty. Emergency retreat and boarding checks still apply.
 The departure test failed first, then 16 focused and all 205 fast tests passed. Timing requires a new game.
+
+## 2026-12-28 06:05 IST — Forge isolated accumulator quality trials
+All 32 lines in rec28-quality-r4 and rec28-quality-meter delivered 396 items each into grade-specific bins.
+Quality 2 reached 1,430 MJ 11,610 ticks sooner than Speed 1 with metered batteries and 41,235 ticks later at full supply.
+Seven focused and 205 fast tests passed. The separate test mod leaves normal layouts and running games unchanged.
