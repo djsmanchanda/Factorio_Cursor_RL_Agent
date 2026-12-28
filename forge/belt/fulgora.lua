@@ -732,7 +732,10 @@ local function modules(col, bank_ready)
   -- so even 10-11 drill islands saturate the belt and drains never back up.
   if mature and (not col.cfg or col.cfg.fulgora_drill_speed ~= false) and col.units then
     -- (the simple ones first: home had 340 of them when it had made 15 of the better, and a hundred and ten of those came 450,000 ticks after the bank stood)
-    local stier = packs.products_finished >= F.PROVEN and not K.locked("speed-module-2") and 2 or not K.locked("speed-module") and 1 or 0
+    -- (and those only out of a full chest at home: a hundred and seventy-seven of them are 4,400 red circuits and 900 chips. Home had no red one to spare for one and a half million ticks, its own chip
+    -- machines waited for sixteen simple modules all that time, and every rocket waits for chips)
+    local rich = storage and storage.F and storage.F.stock_seen and (storage.F.stock_seen["processing-unit"] or 0) >= 1000 or col.cfg and col.cfg.fulgora_rich == true
+    local stier = rich and packs.products_finished >= F.PROVEN and not K.locked("speed-module-2") and 2 or not K.locked("speed-module") and 1 or 0
     if stier > 0 then
       local swant = stier == 2 and "speed-module-2" or "speed-module"
       local dry = defines and defines.entity_status and defines.entity_status.no_minable_resources

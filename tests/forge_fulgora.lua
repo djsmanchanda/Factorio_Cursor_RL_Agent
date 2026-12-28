@@ -188,6 +188,7 @@ do
   assert(fast and fast.n == 1 and fast.item == "speed-module-2", "tier-2 speed upgrade once mature")
   assert(scrap_mod and scrap_mod.n == 3 and scrap_mod.item == "speed-module", "simple modules on live drills + drain/recover recyclers: home has them long before the better ones")
   scrap_mod = nil; tend(); assert(not scrap_mod, "each drill/recycler upgraded once per tier")
+  storage = storage or {}; storage.F = {stock_seen = {["processing-unit"] = 1200}}   -- (only out of a full chest at home)
   col.role["electromagnetic-science-pack"].products_finished = 600; tend()
   assert(scrap_mod and scrap_mod.n == 3 and scrap_mod.item == "speed-module-2", "the better ones once a thousand packs are made")
   -- On the wide line the plants that everything waits for hold a speed module among the others.

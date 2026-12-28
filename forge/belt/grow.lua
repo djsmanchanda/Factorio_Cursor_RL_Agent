@@ -642,6 +642,14 @@ G.gate = gate
 STORE = {["utility-science-pack"] = 28, ["production-science-pack"] = 18}
 -- With three silos it is parts that rockets wait for, not silos: chips and structures go as fast as they are made. Two of the four slots for productivity then, a ninth less of everything in each rocket,
 -- and each silo still takes no more than seven thousand ticks for one.
+-- The two slots for speed in the chip machines take the better kind once all inner planets are settled: sixteen modules for a seventh more of what everything waits for.
+local function chips_brisk(st)
+  local a = st.areas["c-processing/processing-unit"]
+  if st.chips_brisk or st.cfg.chips_brisk == false or not a or not a.mixed or #a.work == 0 or a.busy < 0.95 or K.locked("speed-module-2") or not settled(st) then return end
+  st.chips_brisk = true
+  E.modules(st, "brisk", a.work, "speed-module-2", nil, function() return 2 end)
+  E.log{event = "grow", area = a.key, step = "better half for speed", units = #a.work}
+end
 local function silo_yield(st)
   if st.silo_yield or st.cfg.silo_yield == false or st.cfg.silo_prod or #(st.silos or {}) < 3 or K.locked("productivity-module-2") or not settled(st) or (st.silo_mod_tier or 0) < 2 then return end
   local list = {}
@@ -775,7 +783,9 @@ local function relieve(st)
   if st.cfg.relieve == false or K.locked("requester-chest") or not (st.miles and st.miles.space) or game.tick - (st.relief_t or -1e9) < 3600 then return end
   local best, bq, bi
   for key, a in pairs(st.areas) do if #a.work > 0 and a.kind ~= "lab" then for item, q in pairs(a.miss or {}) do
-    if q > 0.2 and not item:find("%-plate$") and item ~= "stone-brick" and item ~= "coal" and (st.stock_seen and st.stock_seen[item] or 0) >= ENOUGH and not (st.unfed and (st.unfed[key .. item] == true or game.tick - (st.unfed[key .. item] or -1e9) < 20000))
+    -- (Coal once the inner planets are settled, when no furnace at home burns any: the plants for plastic stood two fifths of their time for want of it, structures half of theirs for want of plastic, and
+    -- five hundred and fifty pieces lay at the tap from the first day to the last.)
+    if q > 0.2 and not item:find("%-plate$") and item ~= "stone-brick" and (item ~= "coal" or st.trips and settled(st)) and (st.stock_seen and st.stock_seen[item] or 0) >= ENOUGH and not (st.unfed and (st.unfed[key .. item] == true or game.tick - (st.unfed[key .. item] or -1e9) < 20000))
       and (not best or q > bq or q == bq and key .. item < best.key .. bi) then best, bq, bi = a, q, item end
   end end end
   if not best then return end
@@ -842,9 +852,13 @@ local function pace(st, open_line, power_up)
   fuel_mods(st)
   silo_mods(st)
   silo_yield(st)
+  chips_brisk(st)
   rockets_first(st)
   if arms(st, open_line, power_up) then return end
-  if (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
+  -- (Sixty red circuits to spare, or four minutes since the last step: home had none at all from 1.3 to 3.1 million ticks in one game, and in all that time no row was raised. The chips stood at 1,460 in a
+  -- hundred thousand ticks with every machine at work, and each of eighty-five rockets to Aquilo waited for them.)
+  if (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 and not (st.trips and grown(st) and st.cfg.pace_poor ~= false and game.tick - (st.poor_t or -1e9) >= 14400) then return end
+  if (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then st.poor_t = game.tick end
   gate(st)
   if strong(st, power_up) or relieve(st) then return end
   parts(st, open_line, power_up)
