@@ -344,6 +344,8 @@ local function progress(st, b, needs, left, pressed)
   end
   if not known("captivity") then
     if not known("uranium-processing") then return "uranium processing" end
+    -- (the launcher needs nothing new: ordered with the rocket it came sixty-five thousand ticks after it)
+    if count("rocket-launcher") == 0 and (st.wip["rocket-launcher"] or 0) == 0 and E.force().recipes["rocket-launcher"] and E.force().recipes["rocket-launcher"].enabled then needs[#needs + 1] = {{"rocket-launcher", 1}, quiet = true} end
     b.goal = "captivity"
     if st.hand and not st.hand.away then Capture.start(st) end                 -- (looks for a nest meanwhile)
     return "research captivity"

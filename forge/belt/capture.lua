@@ -158,7 +158,8 @@ function STEP.kit(st, h, A, j)
   C.unbelt(h)
   local ok, lack = fetch(st, h, A, {[GUN] = 1, [ROCKET] = 1, [FLUX] = 40})
   if ok then say(j, "walk"); return true end
-  j.lack = lack
+  -- (for the log: what he waits for)
+  if lack and lack ~= "nothing yet" and lack ~= j.lack then j.lack = lack; E.log{event = "capture", step = "lacks", what = lack} end
   return lack == nil
 end
 function STEP.walk(st, h, A, j)
