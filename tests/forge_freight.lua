@@ -389,6 +389,15 @@ elseif case == "delivery" then
   assert(st.ship.route == 2 and not st.ship.urgent_pack)
   goal, export = load(st, farm, ag, 843)
   assert(goal == 0 and not export, "the engineer needs the rocket")
+  assert(not X.rots(st, farm))
+  -- Labs that were without them not long ago: fiber goes beside the packs, and it does not matter that the liner has some.
+  st.ship.pick, st.bare_t = nil, {[ag] = game.tick - 30000}
+  assert(X.rots(st, farm) and not X.rots(st, lies("fulgora", EM, 900)))
+  goal, export = load(st, farm, ag, 843); assert(goal == 843 and export == fiber)
+  goal, export = load(st, farm, ag, 40); assert(goal == 0 and export == fiber, "too few for a rocket of their own")
+  cargo[ag] = 500; st.ship.urged = nil
+  route(st, function() return true end); assert(st.ship.route == 2 and st.ship.urgent_pack == ag); cargo[ag] = nil
+  st.bare_t[ag] = game.tick - 50000; assert(not X.rots(st, farm), "they have had enough for a while")
   -- What comes down over home is counted once, whatever stays in the hold.
   local receive = upvalue(X.tick, "receive")
   st.liner, st.ship.p.space_location = nil, nil

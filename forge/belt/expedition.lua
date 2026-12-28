@@ -1557,6 +1557,14 @@ function X.starved(st, pack)
   local coming = holds(st, pack) + (o and o.p and o.p.valid and holds({ship = o}, pack) or 0)
   return coming < SMALL
 end
+-- Gleba's packs rot from the hour they are made, and the labs stood without any for two thirds of the way to Aquilo while six to twelve hundred lay there: of 12,700 packs that arrived two and a half
+-- did the work of one. So while labs ran out of them not long ago both ships go there, one behind the other, each with what there is. (Not to a colony whose rocket waits for the engineer.)
+local AGRI = "agricultural-science-pack"
+function X.rots(st, t)
+  local s = st.ship
+  return t.world == "gleba" and t.first and t.col and t.col.silo and t.col.silo.valid and not (s and s.pick and st.trips[s.pick] == t)
+    and st.bare_t and game.tick - (st.bare_t[AGRI] or -1e9) < 40000 or false
+end
 -- What has really come down: whatever leaves the hold of a ship over home. Production and loads say little, as packs travel to and fro in a full hold.
 local function receive(st)
   local home = storage.world or "nauvis"
@@ -1806,7 +1814,7 @@ local function priority_route(st, due)
   if (s.urged or 0) < 2 then
     for i, q in ipairs(st.trips) do
       local pack = q.step == "run" and q.col and C.PLANET[q.world].PACK
-      if pack and (q.col.stock_seen[pack] or 0) >= SMALL and X.starved(st, pack) and due(q) then
+      if pack and (q.col.stock_seen[pack] or 0) >= SMALL and (X.starved(st, pack) or X.rots(st, q) and q.col.stock_seen[pack] >= 200) and due(q) then
         s.route, s.urged, s.urgent_pack = i, (s.urged or 0) + 1, pack
         E.log{event = "ship", step = "urged", to = q.world, packs = q.col.stock_seen[pack]}
         return
@@ -1836,6 +1844,8 @@ local function return_load(st, t, pack, n)
   if fed then return science and n + holds(st, pack) or 0, fed end   -- (and the packs with it, in a rocket of their own: one flight came home with forty-four pieces of it and none of a thousand packs)
   if science and starving and s.urgent_pack == pack then return n + holds(st, pack) end
   local export = Exports.pick(st, t, holds, game.tick) or Biolabs.pick(st, t, holds, n)
+  -- (the only rocket went up with eighty pieces of carbon fiber, 890 packs stayed behind, and the next ones reached the labs a hundred and eleven thousand ticks after the last)
+  if export and science and X.rots(st, t) then return n + holds(st, pack), export end
   return not export and science and n + holds(st, pack) or 0, export
 end
 local function line(st)
@@ -1857,7 +1867,7 @@ local function line(st)
     if not t then
       -- the colony that waits for something, or has packs to give
       -- (a colony with a freighter of its own needs the hauler only to fetch the engineer)
-      local function due(q) return q.step == "run" and game.tick >= (q.retry or 0) and not Liner.serves(st, q) and worth(st, q) end
+      local function due(q) return q.step == "run" and game.tick >= (q.retry or 0) and (not Liner.serves(st, q) or X.rots(st, q)) and worth(st, q) end
       for i, q in ipairs(st.trips) do if i ~= s.last and due(q) then s.route = i end end
       priority_route(st, due)
       if not s.route and st.trips[s.last or 0] and due(st.trips[s.last]) then s.route = s.last end

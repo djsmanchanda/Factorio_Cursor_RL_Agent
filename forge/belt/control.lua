@@ -1277,6 +1277,7 @@ local function study(st)
       local bare = 0
       for i = 1, valid_n do if list[i].get_item_count(n) == 0 then bare = bare + 1 end end
       st.bare[n] = valid_n > 0 and bare / valid_n or nil
+      if (st.bare[n] or 0) >= 0.3 then st.bare_t = st.bare_t or {}; st.bare_t[n] = game.tick end
     end
     for name, n in pairs(st.stalled_for or {}) do if (st.bare[n] or 1) < 0.3 then st.stalled[name], st.stalled_for[name] = nil, nil end end
     if f.current_research and parched(f.current_research) then resume = f.current_research.name; f.research_queue = {}; st.study_i, st.study_wait = nil, nil end

@@ -145,9 +145,10 @@ end
 
 -- Round robin over colonies with work. A failed load takes a turn too.
 -- Neither a continuously hungry colony nor an empty silo can pin the route.
-local function available(st, i)
+-- (`X.rots`: packs that spoil are fetched by both ships in turn)
+local function available(st, i, X)
   local t = st.trips[i]
-  return running(t) and t.col.pad and t.col.pad.valid and not taken(st, i)
+  return running(t) and t.col.pad and t.col.pad.valid and (not taken(st, i) or X.rots and X.rots(st, t))
 end
 local function armory_pick(st, view, t, X)
   if not Exports.liner_pick then return nil end
@@ -183,14 +184,14 @@ local function due(st, view, t, X)
 end
 local URGED = 3
 local function next_stop(st, o, view, X)
-  local function open(i) return available(st, i) and (o.retry ~= i or game.tick >= o.retry_t) end
+  local function open(i) return available(st, i, X) and (o.retry ~= i or game.tick >= o.retry_t) end
   -- First where the pack comes from that the labs stand without, three times out of four: a flight takes sixty thousand ticks and the labs are through with a load in thirty. Of two such
   -- colonies the one it did not just come from. (Every second flight only: a pack was on average half rotten when it reached a lab.)
   if (o.urged or 0) < URGED then
     local pick
     for i, t in ipairs(st.trips) do
       local pack = C.PLANET[t.world] and C.PLANET[t.world].PACK
-      if pack and open(i) and X.starved(st, pack) and (science(st, view, t, X) >= SMALL or t.world == "gleba" and t.first and t.col.silo and t.col.silo.valid)
+      if pack and open(i) and (X.starved(st, pack) or X.rots and X.rots(st, t)) and (science(st, view, t, X) >= SMALL or t.world == "gleba" and t.first and t.col.silo and t.col.silo.valid)
         and (not pick or pick == o.last) then pick = i end
     end
     if pick then
@@ -220,7 +221,7 @@ local function dispatch(st, o, view, X)
     if o.p.paused and game.tick - o.came >= 60000 then
       o.retry, o.retry_t = i, game.tick + 3600
       o.last, i = i, 0
-    elseif not available(st, i) then
+    elseif not available(st, i, X) then
       o.last, i = i, 0
     end
   end
@@ -281,7 +282,7 @@ local function serve(st, o, X)
   end
   if not t then return end
   local pack = C.PLANET[t.world].PACK
-  local pickup = st.ship and st.ship.pick == o.route or o.multi and taken(st, o.route)
+  local pickup = st.ship and st.ship.pick == o.route or o.multi and taken(st, o.route) and not (X.rots and X.rots(st, t))
   if here == t.world or o.inbound then
     if pickup or o.inbound then order(st, view, o.back, {}, t.world, nil, X) end
     return

@@ -295,6 +295,18 @@ function G.tend(col)
     for _, k in ipairs{"flux", "rich"} do local m = col.role[k]; if m and m.valid then list[#list + 1] = {n = m.name, x = m.position.x, y = m.position.y, e = m} end end
     if #list == 2 then col.yield_mod = true; E.modules(col, "yield", list, "productivity-module") end
   end
+  -- The river carries no more nutrients than it does, and the second egg chamber went without for half of the time while science waited for eggs for more than half: what both make of the same counts
+  -- now, not how fast. (Made by speed alone: 1,210 packs in a hundred thousand ticks, for a million and a half.)
+  if col.yield_mod and not col.thrift_mod and col.cfg.gleba_thrift ~= false then
+    local list = {}
+    for k, n in pairs{science = 3, egg1 = 2, egg2 = 2} do
+      local m = col.role[k]
+      local inv = m and m.valid and m.get_module_inventory()
+      if inv and inv.get_item_count("speed-module") == #inv then list[#list + 1] = {n = m.name, x = m.position.x, y = m.position.y, e = m, of = n} end
+    end
+    table.sort(list, function(a, b) return a.x < b.x end)
+    if #list == 3 then col.thrift_mod = true; E.modules(col, "yield", list, "productivity-module", nil, function(e) return e.of end) end
+  end
   if game.tick % 3600 < col.cfg.plan_every then drain_branches(col) end
   for _, l in ipairs{col.queue, col.active} do for _, id in ipairs(l) do local u = col.units[id]; if u.kind == "light" or u.kind == "feed" or u.kind == "chamber" and not u.late then col.cold_t = nil; return end end end
   local out = {}
