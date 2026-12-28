@@ -733,6 +733,24 @@ local function parts(st, open_line, power_up)
   end end
   for _, l in ipairs(low) do if raise(st, l.a, l.item, spent, open_line, power_up) then st.parts_t = game.tick; return end end
 end
+-- Any row that stands still for want of something that lies in the chests by the hundred gets a feeder for it. (Utility science lacked structures for four fifths of a million ticks, with twenty-five hundred
+-- of them at home: the arm of the tap takes them off the belt before it comes to that row. Structures lacked plastic for half of it, beside a chest that was full.)
+-- Plates are for what is built, and those belts are wide.
+local ENOUGH = 400
+local function relieve(st)
+  if st.cfg.relieve == false or K.locked("requester-chest") or not (st.miles and st.miles.space) or game.tick - (st.relief_t or -1e9) < 3600 then return end
+  local best, bq, bi
+  for key, a in pairs(st.areas) do if #a.work > 0 and a.kind ~= "lab" then for item, q in pairs(a.miss or {}) do
+    if q > 0.2 and not item:find("%-plate$") and item ~= "stone-brick" and item ~= "coal" and (st.stock_seen and st.stock_seen[item] or 0) >= ENOUGH and not (st.unfed and st.unfed[key .. item])
+      and (not best or q > bq or q == bq and key .. item < best.key .. bi) then best, bq, bi = a, q, item end
+  end end end
+  if not best then return end
+  st.relief_t = game.tick
+  if feeder(st, best, bi) then return true end
+  st.unfed = st.unfed or {}
+  st.unfed[best.key .. bi] = true   -- (it has one already, or there is no lane or no room for it)
+end
+G.relieve = relieve
 local function pace(st, open_line, power_up)
   if st.cfg.pace == false or not (st.hand and st.crew_up) or K.locked("speed-module") then return end
   if st.cfg.early_modules or st.cfg.fuel_fast then shop_engine_mods(st) end
@@ -740,7 +758,7 @@ local function pace(st, open_line, power_up)
   silo_mods(st)
   if (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
   gate(st)
-  if strong(st, power_up) then return end
+  if strong(st, power_up) or relieve(st) then return end
   parts(st, open_line, power_up)
   packs(st, open_line, power_up)
   if game.tick - (st.pace_t or -1e9) < 7200 then return end

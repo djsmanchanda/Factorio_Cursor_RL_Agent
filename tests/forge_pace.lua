@@ -258,6 +258,21 @@ do
   assert(G.strong(st, function() end) and #up == 2 and asked["electronic-circuit"] == 800 and st.units[1].ents[1].n == "bulk-inserter" and st.units[3].ents[1].n == "bulk-inserter")
   assert(st.units[2].ents[1].n == "fast-inserter" and not G.strong(st, function() end), "once"); game.tick = game.tick + 7200; assert(not G.strong(st, function() end), "all of them are strong")
   E.upgrade = was_up
+  -- A row that starves beside a full chest gets a feeder, once for each lane.
+  do
+    out = {}
+    local lane = {id = "low-density-structure@1,1"}
+    local ents = {}
+    for x = 1, 6 do st.occ[x * 4096 + 25] = "belt"; ents[x] = {x = x + 0.5, y = 25.5, e = {valid = true, type = "transport-belt", direction = 4}} end
+    st.designs = {{rows = {{key = "c-utility", drawn = 1, row = {inp = {B = lane}}}}}}
+    st.units, st.fed, st.unfed, st.relief_t = {{kind = "lane", lane = lane.id, done = true, ents = ents}}, {}, nil, nil
+    st.areas = {u = {key = "c-utility/utility-science-pack", kind = "c-utility", work = {1}, miss = {["low-density-structure"] = 0.8, ["iron-plate"] = 0.9}}}
+    st.stock_seen = {["low-density-structure"] = 300, ["iron-plate"] = 9000}
+    assert(not G.relieve(st), "too few of them")
+    st.stock_seen["low-density-structure"] = 2500
+    assert(G.relieve(st) and #out == 1 and out[1][2].ask["low-density-structure"] == 200)
+    game.tick = game.tick + 3600; assert(not G.relieve(st) and #out == 1)
+  end
   E.emit, E.cover, E.reorder, E.spot, E.free, E.buildable, E.surface, E.log, T.ready = (table.unpack or unpack)(kept, 1, 9)
 end
 -- Two more refineries stand in the bay beside the first two and touch the rows of the right fluid only.
