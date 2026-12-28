@@ -697,8 +697,9 @@ local function silo_beacons(st)
       if pole then
         got = got + 1
         E.MW.beacon = 0.48
-        E.cover(st, b.x, b.y, 20)
+        -- (its ground is taken before a roboport looks for some: one was drawn right under the first of these, and never stood)
         E.emit(st, "silo-beacon", {b, pole})
+        E.cover(st, b.x, b.y, 20)
         rows[#rows + 1] = b
       end
     end
