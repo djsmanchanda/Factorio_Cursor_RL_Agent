@@ -126,11 +126,12 @@ function M.tend(p, ents)
   return open, roles
 end
 local max = math.max
-M.stores = {[M.SHELL] = 1250, rocket = 1700, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 40, ["repair-pack"] = 50}   -- (the pad on Aquilo takes twenty of the cells for its own reactors)
+-- (Ten shells to a slot, a hundred of everything else: twelve hundred and fifty of them left three of the two hundred and forty-four slots for what the rest is made of.)
+M.stores = {[M.SHELL] = 1100, rocket = 1600, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 40, ["repair-pack"] = 50}   -- (the pad on Aquilo takes twenty of the cells for its own reactors)
 -- Allow for the first leg and the wait at Aquilo. Beyond it the measured burn is about 750 shells, 630 rockets and 5,100 magazines.
 -- (Two ships that arrived burned 765 and 786 shells, 874 and 1,088 rockets on the last leg. The four guns take some 170 shells out of the hold before it is counted, the way to Aquilo and the wait there five
 -- hundred rockets: one ship with a thousand shells had 810 left of the nine hundred asked for, and stood over Aquilo till the end of the game.)
-M.need = {[M.SHELL] = 850, rocket = 1050, [Ship.AMMO] = 6000, ["uranium-fuel-cell"] = 5, ["repair-pack"] = 20}
+M.need = {[M.SHELL] = 830, rocket = 1050, [Ship.AMMO] = 6000, ["uranium-fuel-cell"] = 5, ["repair-pack"] = 20}
 -- Those were flown with the seventh level for bullets. Each one more saves a quarter of them (2,000 to Aquilo and back with the seventh, 1,450 with the eighth), and a rocket lifts a hundred.
 -- `level`: the next one to learn.
 -- (With 5,800 and the eighth level two ships left Aquilo with 4,900: one arrived with 456, the other with none, and with 161 and 78 shells.)

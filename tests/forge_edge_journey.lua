@@ -138,3 +138,10 @@ do
   plat.valid = false; go(); assert(made == 1, "it has arrived"); yard.miles.edge = nil; go(); assert(made == 2 and yard.edge_lost == 1, "a lost one is built again")
 end
 print("edge journey: ok")
+do   -- all stores together leave room in the hold for the materials of a batch (ten shells to a slot)
+  M.tune(9)   -- (bullets are at the eighth level by then)
+  local slots = 0
+  for n, q in pairs(M.stores) do slots = slots + math.ceil(q / (n == M.SHELL and 10 or 100)) end
+  local batch = math.ceil(5 * M.BATCH / 100) + math.ceil(10 * M.BATCH / 200) + math.ceil(2 * M.BATCH / 50)
+  assert(slots + batch <= 244 - 8, "the hold is too small: " .. slots .. " + " .. batch)
+end
