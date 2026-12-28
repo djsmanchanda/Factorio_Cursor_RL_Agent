@@ -1487,7 +1487,7 @@ function step.land(st, t)
     -- character was replaced by the real passenger at the pod's position.
     local h = t.col.hand
     h.c, h.away, h.walk_to, h.there = c, nil, nil, nil
-    t.revisit, t.col.rescue, t.col.departed, t.down, t.step = nil, nil, nil, nil, "settle"
+    t.revisit, t.col.rescue, t.col.departed, t.col.stay_t, t.down, t.step = nil, nil, nil, nil, nil, "settle"
     t.col.flow.last, t.col.repaired = game.tick, true
     st.ship.route, st.ship.there, st.ship.load = nil, nil, nil
     E.log{event = "trip", world = t.world, step = "returned"}

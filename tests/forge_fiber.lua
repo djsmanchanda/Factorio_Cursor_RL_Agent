@@ -77,6 +77,13 @@ elseif arg[1] == "late" then
   fiber.tend(col); assert(#col.queue == n, "science first")
   col.hand.away, col.role.science.products_finished = true, 1
   fiber.tend(col); assert(#col.queue == n and not col.crew_for, "nobody is there, and nobody waits for it yet")
+  -- With every other colony standing and nothing to do at home he goes back at once, not only when Aquilo is found.
+  local was, home, techs, left, t0 = storage.F, {hand = {}, trips = {{world = "gleba", step = "run", col = col}, {world = "aquilo", step = "find"}}}, E.force().technologies, col.departed, game.tick
+  local known = techs["carbon-fiber"]; techs["carbon-fiber"] = {researched = true}
+  storage.F, col.departed, game.tick = home, 0, 60001
+  assert(fiber.idle(col)); home.trips[3] = {world = "fulgora", step = "find"}; assert(not fiber.idle(col), "one planet is still to come")
+  home.trips[3], home.hand.away = nil, true; assert(not fiber.idle(col))
+  storage.F, techs["carbon-fiber"], col.departed, game.tick = was, known, left, t0
   game.forces.player.technologies["planet-discovery-aquilo"] = {researched = true}
   fiber.tend(col); assert(col.crew_for == "carbon-fiber", "now somebody has to come back")
   col.hand.away = nil

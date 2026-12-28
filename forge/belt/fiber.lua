@@ -54,7 +54,9 @@ function M.draw(col, F)
   local n0 = #col.units
   E.add(col, {kind = "chamber", ents = {chamber}, frame = "p0", deps = deps, late = true})
   E.emit(col, "fiber", shop.parts, {nowire = true})
-  for i = n0 + 1, #col.units do col.units[i].aside = true end
+  -- (`stay`: but for a while he does. The ship for Aquilo is built of this fiber. One left Gleba with the chamber still waiting for its egg; it stood there for 900,000 ticks, and he came back
+  -- for it when Aquilo was found: the landing came 658,000 ticks after that. Where he happened to stay 20,000 longer the ship lay ready.)
+  for i = n0 + 1, #col.units do col.units[i].aside, col.units[i].stay = true, true end
   if col.landed then
     col.index = nil  -- the damage lookup may already exist on an older save
     for _, e in ipairs(shop.parts) do if e.n:find("%-chest$") then E.cover(col, e.x, e.y, 23) end end
@@ -136,6 +138,14 @@ local function due(col)
   return live(m) and m.products_finished > 0
 end
 
+-- He has been gone from here for a while, every colony before Aquilo stands, and he is at home: nothing better to do than to finish the chamber.
+function M.idle(col)
+  local st = storage.F
+  local tech = E.force().technologies[FIBER]
+  if not (st and st.trips and st.hand and not st.hand.away and tech and tech.researched and col.departed and game.tick - col.departed > 60000) then return false end
+  for _, t in ipairs(st.trips) do if t.world ~= "aquilo" and (t.step ~= "run" or t.col and t.col.hand and not t.col.hand.away) then return false end end
+  return true
+end
 function M.tend(col)
   local on = enabled(col)
   if on and col.fiber and col.fiber.parts and col.landed and due(col) and col.hand and not col.hand.away then M.draw(col) end
@@ -144,7 +154,7 @@ function M.tend(col)
   local way = E.force and E.force().technologies and E.force().technologies["planet-discovery-aquilo"]
   local shop, r = col.fiber, col.role
   local lacks = on and not (shop and (shop.done or shop.blocked)) and not live(r.fiber)
-  col.crew_for = lacks and way and way.researched and "carbon-fiber" or nil
+  col.crew_for = lacks and way and (way.researched or M.idle(col)) and "carbon-fiber" or nil
   if not shop or shop.blocked or shop.done then return end
   local mash, fuel
   if on then mash, fuel = feed(col, r.fiber) end

@@ -41,13 +41,20 @@ local function same(surface, net, x)
   local n = live(x) and surface.find_logistic_network_by_position(x.position, "player")
   return n and n.network_id == net.network_id
 end
-local function remote(col, net, surface)
+H.STAY = 40000   -- how long a ready rocket waits for a piece that he should finish but the colony can do without (`stay`)
+local function remote(col, net, surface, now)
   local need = {}
   for _,list in ipairs{col.queue,col.active} do
     for _,id in ipairs(list) do
       local u = col.units[id]
       -- (what is `aside` he may leave undone, unless he came back for just that)
-      if u.aside and not col.crew_for then goto next end
+      if u.aside and not col.crew_for then
+        if u.stay then
+          col.stay_t = col.stay_t or now
+          if now - col.stay_t < H.STAY then return false end
+        end
+        goto next
+      end
       -- Never strand gathering, a recipe change, terrain work or a hand load.
       if u.act or u.tiles or u.remove or u.takes or u.fold or u.swap then return false end
       for _,l in pairs(u.loads or {}) do if l.q > 0 then return false end end
@@ -100,7 +107,7 @@ function H.ready(col, P, now)
     not same(surface, net, silo) or not same(surface, net, col.role.packs) then return false,"network" end
   local port = surface.find_entity("roboport",{col.base.x,col.base.y})
   if #col.dark > 0 or not live(port) or port.energy <= 0 or silo.energy <= 0 then return false,"power" end
-  if not remote(col,net,surface) then return false,"local work" end
+  if not remote(col,net,surface,now) then return false,"local work" end
   -- The ready passenger rocket is already on its launch pad. The next one is for
   -- the packs, and a ship brings what it takes whether anybody stands there or not.
   -- (Waiting for that: the first rocket of three colonies in four left with a few

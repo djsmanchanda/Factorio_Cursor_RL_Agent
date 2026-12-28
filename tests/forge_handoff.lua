@@ -22,6 +22,9 @@ col.flow.good = 1000; col.dark = {1}; assert(why() == "power")
 -- A piece that is `aside` does not keep him, unless he has come back for it.
 col.dark, col.units, col.queue = {}, {{aside = true, extra = {egg = 1}, ents = {}}}, {1}
 assert(why() == "go")
+-- Unless it is worth a while of waiting beside the rocket.
+col.units[1].stay = true; assert(why() == "local work"); col.stay_t = col.stay_t - H.STAY; assert(why() == "go", "but not for ever")
+col.units[1].stay = nil
 col.stock_seen = {}
 col.units[1].aside = nil; assert(why() == "local work"); col.units[1].aside = true
 -- What a demolisher broke is mended by robots as soon as the part comes; other pieces without their parts still need him.
