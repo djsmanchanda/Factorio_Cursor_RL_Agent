@@ -58,7 +58,7 @@ end
 Y._spare_rocket = spare_rocket
 -- (With chips by the thousand and a second silo nobody has to yield: cable for the last shells lay at home for three hundred thousand ticks, beside three finished rockets and fifteen hundred chips.)
 Y.PLENTY = 900
-local function plenty(st) return st.silos and #st.silos > 1 and st.silo and st.silo.valid and st.silo.use_transitional_requests and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= Y.PLENTY or false end
+local function plenty(st) return st.silos and #st.silos > 1 and st.silo and st.silo.valid and st.silo.use_transitional_requests and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= (st.block_t and 400 or Y.PLENTY) or false end   -- (with a bus of their own for chips and structures four hundred are a sign of full chests)
 function Y.can(st, y) return plenty(st) or idle_silo(st) or spare_rocket(st, y) end
 -- A silo sends a rocket off by itself only when it is full. Seventy repair packs and a few tiles lay in one until the loan was over, went back to the stores, and came again: the ship for Aquilo
 -- hung over home for four hundred and eighty thousand ticks with nine hundred rockets for it in the chests, and not one on board. What lies in the rocket for half a minute, with nothing added to

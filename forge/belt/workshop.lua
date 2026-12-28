@@ -319,7 +319,8 @@ function M.burst(st)
   local more = st.third and st.block_t and (st.burst_n or 1) < 3 and game.tick - (st.burst_t or st.block_t) > 36000 and #(st.silos or {}) >= 2 + (st.burst_n or 1)
   if st.third and not more or st.cfg.third_silo == false or not (st.crew_up and st.silo and st.silo.valid and st.twin and st.twin.e and st.twin.e.valid and inner(st)) then return end
   local seen = st.stock_seen
-  if (seen["electric-engine-unit"] or 0) < 300 or (seen["processing-unit"] or 0) < 800 or (seen["steel-plate"] or 0) < 1200 then return end
+  -- (the chest for steel holds a thousand: twelve hundred were never there, and fifty-seven rockets for the landing on Aquilo went up from three silos)
+  if (seen["electric-engine-unit"] or 0) < 300 or (seen["processing-unit"] or 0) < (more and 400 or 800) or (seen["steel-plate"] or 0) < (more and 900 or 1200) then return end
   T.survey(E.surface())
   local mx, my = st.silo.position.x, st.silo.position.y
   local F = D.find_block(st, 11, 9, 0, 0, mx, my, 90, function(F) local x, y = F:at(4, 4); return abs(x - mx) + abs(y - my) end)

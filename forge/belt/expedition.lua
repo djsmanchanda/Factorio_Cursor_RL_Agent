@@ -2526,6 +2526,7 @@ function X.tick(st)
   if not st.trips then st.trips = {}; for i, w in ipairs(st.cfg.planets) do st.trips[i] = {world = w, step = "find"} end end
   import(st)
   Exports.receive(st)
+  if Exports.leave then Exports.leave(st) end
   import_late(st)
   X.move_over(st)
   if game.tick % 60 < st.cfg.plan_every and (st.liner or st.ship and st.ship.step == "ready") then

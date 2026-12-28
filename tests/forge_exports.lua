@@ -132,6 +132,20 @@ do
   st3.stock_seen['holmium-plate'] = 250; assert(not M.pressing(st3, f3, none), 'home has some for the next flight')
   st3.stock_seen['holmium-plate'] = nil; a3.col.want['holmium-plate'] = 200; assert(not M.pressing(st3, f3, none), 'it is not that short')
 end
+-- What the ship to Aquilo is loading or has aboard the pad below it does not ask for; when it has left it asks again.
+do
+  local slots, aboard, over = {}, {}, 'nauvis'
+  local pad = {valid = true, get_requester_point = function() return {sections = {{set_slot = function(i, v) slots[i] = v.min end, clear_slot = function(i) slots[i] = nil end}}} end}
+  local hub = {valid = true, get_inventory = function() return {get_item_count = function(n) return aboard[n] or 0 end} end}
+  local t = {world = 'aquilo', step = 'kit', kit = {[sc] = 60}}
+  local st5 = {export_pad_ver = 2, export_pad = pad, pad = pad, trips = {t}, ship = {polar = true, load = {}, p = setmetatable({valid = true, hub = hub}, {__index = function(_, k) return k == 'space_location' and over and {name = over} or nil end})}}
+  local was = game; game = {tick = 0}; defines = defines or {}; defines.inventory = defines.inventory or {}; defines.inventory.hub_main = defines.inventory.hub_main or 1
+  M.leave(st5); assert(not slots[10] and slots[11] == 1200 and slots[6] == 500, 'superconductors of the kit stay aboard')
+  t.step, aboard[fiber] = 'run', 17; M.leave(st5); assert(slots[10] == 560 and not slots[6], 'and fiber for the guns')
+  over = 'aquilo'; M.leave(st5); assert(slots[6] == 500)
+  over, st5.ship.polar = 'nauvis', nil; M.leave(st5); assert(slots[6] == 500, 'an ordinary ship brings it home')
+  game = was
+end
 -- The guns are ready, the ship for the Edge lacks two turrets and home has one: twenty pieces are fetched for the other, and none once it stands.
 do
   local g4, a4 = trip('gleba'), trip('aquilo')

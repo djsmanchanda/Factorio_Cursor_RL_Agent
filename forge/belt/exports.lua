@@ -59,6 +59,29 @@ function M.receive(st)
   st.export_pad, st.export_pad_ver = st.pad, want_ver
 end
 
+-- The pad takes what it asks for out of every ship overhead. What the one to Aquilo is loading, or has aboard, it therefore does not ask for. (Sixty superconductors for the landing went up and came straight down
+-- again, as five hundred and sixty were to lie at home: 42,000 ticks, till the liner brought more. And Aquilo waited for superconductors, fiber and tungsten for its guns for 400,000, with hundreds at home.)
+local SLOTS = {{6, fiber, 500}, {8, "tungsten-carbide", 320}, {9, "tungsten-plate", 150}, {10, "superconductor", 560}, {11, "holmium-plate", 1200}, {12, "electromagnetic-plant", 1}}
+function M.leave(st)
+  if (st.export_pad_ver or 1) < 2 or not st.export_pad or st.export_pad ~= st.pad or not st.pad.valid or game.tick % 60 >= 30 then return end
+  local s, loc = st.ship, storage.world or "nauvis"
+  local p = s and s.p and s.p.valid and s.p
+  local near = s and s.polar and p and p.hub and p.hub.valid and (not p.space_location or p.space_location.name == loc)
+  local inv = near and p.hub.get_inventory(defines.inventory.hub_main)
+  local kit
+  for _, t in ipairs(st.trips or {}) do if t.world == "aquilo" and t.step == "kit" then kit = t.kit end end
+  st.pad_leaves = st.pad_leaves or {}
+  local sec = st.pad.get_requester_point().sections[1]
+  for _, q in ipairs(SLOTS) do
+    local i, n, want = q[1], q[2], q[3]
+    if near and (inv.get_item_count(n) > 0 or kit and (kit[n] or 0) > 0 or s.load and (s.load[n] or 0) > 0) then want = 0 end
+    if sec and st.pad_leaves[n] ~= want then
+      st.pad_leaves[n] = want
+      if want > 0 then sec.set_slot(i, {value = {type = "item", name = n, quality = "normal"}, min = want, import_from = loc}) else sec.clear_slot(i) end
+    end
+  end
+end
+
 local function home(st,n)
   local stock = (st.stock_seen or {})[n] or 0
   if st.pad and st.pad.valid then
