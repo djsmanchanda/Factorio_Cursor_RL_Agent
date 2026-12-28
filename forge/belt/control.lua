@@ -1736,7 +1736,7 @@ local function expand(st)
   open_campus(st)
 end
 local function TILES(u) return u.bom["space-platform-foundation"] or u.bom["space-platform-starter-pack"] end
-local STEADY = {cargo = true, robots = true, hangar = true, solar = true, steam = true, port = true, retire = true, ["steam-mine"] = true}
+local STEADY = {biolab = true, cargo = true, robots = true, hangar = true, solar = true, steam = true, port = true, retire = true, ["steam-mine"] = true}
 -- Move pieces to the front of the queue together with everything they wait for: poles they hang from and roboports that reach them.
 function promote(st, ids)
   local take = {}
@@ -1995,7 +1995,9 @@ local function plan(st)
   -- machines that stand idle now will run later: hold back at the usual share of everything switched on, whatever flows today
   if #st.queue == 0 then st.settled = true end
   st.live_mw = max(live(st), (st.hand and 0 or 5) + (st.settled and st.cfg.duty_late or st.cfg.duty) * (st.full_mw or 0))
-  local seen, cap = 0, generation(st) * st.cfg.power_ceiling
+  -- (With the buses for rockets there is more counted than used, 266 megawatts for 170 to 245: their machines rest on full belts. They alone were let through at first, up to a quarter more; that put the sum
+  -- above the ceiling of everything else, and four biolabs lay in a chest from 2.54 to 2.97 million ticks.)
+  local seen, cap = 0, generation(st) * st.cfg.power_ceiling * ((st.fuel_bus or st.block_t) and 1.25 or 1)
   -- pieces that wait for the labs let others pass, but only those of the next step: the further ahead robots build, the later the
   -- first step is done. The reach grows while there is nothing left to study, since then the way to the next pack lies further back.
   local wall, clear
@@ -2300,9 +2302,7 @@ local function plan(st)
       if u.bom["electric-furnace"] and (bare[ukind:match("^(.*)%-smelt$") or ""] or 1e9) <= ustage then ready = false end
       if ok and later_utility and ukind:find("^c%-utility") then ready = false end
       if ukind == "retire" and game.tick - (st.tapped[u.tag] or -1e9) > 1200 then ready = false end
-      -- (The bus for rockets may take a quarter more: 432 robots slept beside half of it for 400,000 ticks, with 170 to 245 megawatts in use out of 312, as 266 were counted. The fields that would have ended
-      -- it lay where only an engineer comes, and he was on Aquilo.)
-      if u.mw > 0.2 and not STEADY[ukind] and st.live_mw + u.mw > (ukind:sub(1, 2) == "k-" and 1.25 * cap or cap) and u.mw > 0.2 and game.tick - st.t0 > 5400 then ready = false; held = held or i end
+      if u.mw > 0.2 and not STEADY[ukind] and st.live_mw + u.mw > cap and u.mw > 0.2 and game.tick - st.t0 > 5400 then ready = false; held = held or i end
       -- with every robot out, one more open piece only holds up those before it
       if (st.robots_out and #active - gone >= st.cfg.crew or st.hand and #active - gone >= open_cap and not rich) and not u.vital and not u.poles then ready = false end
       if ok and ready and not Fleet.can_open(st, u, rich and bulk_cap or open_cap) then ready = false end
