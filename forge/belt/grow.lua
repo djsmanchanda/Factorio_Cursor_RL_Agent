@@ -495,6 +495,12 @@ end
 -- second bus had one line that never rested. Its drills and the pumps for its plastic had never been given a module.)
 -- The second kind of speed modules is left out: five chips each.
 local PARTS = {["processing-unit"] = "c-processing/processing-unit", ["low-density-structure"] = "c-structure/low-density-structure", ["rocket-fuel"] = "c-rocketfuel/rocket-fuel"}
+-- What lies there for the next launch: in the chest of the bus, that is. (The count of everything has the two hundred cans in it that the arm beside the silo keeps for itself. It never fell below three
+-- hundred while the other chest stood empty for a million ticks.)
+local function lying(st, item)
+  local c = st.tap_chest and st.tap_chest[item]
+  return c and c.valid and c.get_item_count(item) or st.stock_seen and st.stock_seen[item] or 0
+end
 local function refineries(st, power_up)
   for _, D in ipairs(st.designs or {}) do local f = D.fuel
     if f and f.drawn and f.F and f.o and not f.more then
@@ -513,11 +519,11 @@ local function refineries(st, power_up)
   end
 end
 local function parts(st, open_line, power_up)
-  if st.trips and settled(st) and (st.stock_seen and st.stock_seen["rocket-fuel"] or 0) < 300 and refineries(st, power_up) then return end
+  if st.trips and settled(st) and lying(st, "rocket-fuel") < 300 and refineries(st, power_up) then return end
   if not (st.trips and settled(st)) or game.tick - (st.parts_t or -1e9) < 7200 then return end
   local low = {}
   for item, key in pairs(PARTS) do
-    local q = st.stock_seen and st.stock_seen[item] or 0
+    local q = lying(st, item)
     if q < 300 and st.areas[key] then low[#low + 1] = {q = q, item = item, a = st.areas[key]} end
   end
   table.sort(low, function(p, q) if p.q ~= q.q then return p.q < q.q end return p.item < q.item end)
