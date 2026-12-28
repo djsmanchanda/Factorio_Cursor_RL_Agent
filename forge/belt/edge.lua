@@ -471,6 +471,9 @@ function M.yard(st, X)
     return
   end
   if not y.p.hub then return end
+  -- (Its hub asks for tiles and parts by itself unless told not to, whatever our own list says: every rocket of three silos went up with fifty tiles for it, fourteen and more one after the other, while this yard thought
+  -- it had stepped aside for the ship to Aquilo. That one hung over home for 258,000 ticks.)
+  if y.p.hub.request_missing_construction_materials then y.p.hub.request_missing_construction_materials = false end
   if y.step == "hub" then
     S.lay(y.p, y.ents, y.tiles)
     y.step = "build"
