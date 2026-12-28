@@ -121,12 +121,15 @@ end
 -- More of what every rocket is made of: a bus of its own, drawn when the inner planets are settled, on the ground that is left then. `rate`: blue chips and structures a second.
 -- (The second bus got 55 % of its size on one map: eight machines for blue chips that worked 93 to 99 % of the time from 3.0 to 6.2 million ticks, and every rocket waited for those. Drawn bigger from the
 -- start its site lay further off, and the first landing came 168,000 ticks later.) `cfg.block = false`: none.
-D.BLOCK = {0.6, 0.45, 0.3}   -- the first of these rates that finds ground
+-- (`fuel`: with a refinery and a row for rocket fuel of its own. The second bus makes 1,150 cans in a hundred thousand ticks, twenty-three rockets, whatever else there is: from 4.5 to 5.8 million not one lay
+-- to spare beside 1,900 chips, and the ship for the Edge waited 300,000 ticks for forty-seven of them. Without it where there is no oil or no ground.)
+D.BLOCK = {{0.6, fuel = true}, {0.45, fuel = true}, {0.6}, {0.45}, {0.3}}   -- the first of these that finds ground
 local ROCKETS = {circuit = true, oil = true, advanced = true, acid = true, processing = true, structure = true}
-local function block_plan(cfg, rate)
+local FUEL = {fuel = true, rocketfuel = true}
+local function block_plan(cfg, rate, fuel)
   local rows = {}
-  for _, r in ipairs(ROWS2) do if ROCKETS[r.key] then rows[#rows + 1] = r end end
-  return {pre = "k-", rows = rows, silo = 0, packs = {}, rate = {}, mall = {["processing-unit"] = rate, ["low-density-structure"] = rate}, lanes = cfg.campus_lanes, spine = cfg.campus_spine, arm = 44, campus = true, block = true}
+  for _, r in ipairs(ROWS2) do if ROCKETS[r.key] or fuel and FUEL[r.key] then rows[#rows + 1] = r end end
+  return {pre = "k-", rows = rows, silo = 0, packs = {}, rate = {}, mall = {["processing-unit"] = rate, ["low-density-structure"] = rate, ["rocket-fuel"] = fuel and rate or nil}, lanes = cfg.campus_lanes, spine = cfg.campus_spine, arm = 44, campus = true, block = true}
 end
 -- Work backwards from the science rate to every supply lane and assembly row.
 -- A lane is one production area's output. It carries at most `cap` items a second and feeds at most `fan` different zones;
@@ -224,7 +227,7 @@ local function demand(st, P)
       local q = fluids["sulfuric-acid"] or 0
       rows[i][1] = {inp = {X = want("iron-plate", "acid", q / 50), Z = want("sulfur", "acid", q / 10)}, side = 1}
     elseif r.key == "fuel" then
-      local l = want("solid-fuel", "burn", 1)
+      local l = want("solid-fuel", "burn", P.block and 0.01 or 1)
       rows[i][1] = {out = l, inp = {}, side = 1}
     elseif r.export then
       local q = P.rate[r.product]
@@ -2093,7 +2096,7 @@ local function attempt(st, site, P)
     end
   end
   -- surplus solid fuel leaves the far end of the bus for a steam block, so the refineries never stop on a full belt
-  local burn = dem.lanes["solid-fuel"] and dem.lanes["solid-fuel"][1]
+  local burn = not P.block and dem.lanes["solid-fuel"] and dem.lanes["solid-fuel"][1]
   if burn then burn.last = max(burn.last or 0, (b.deep or 0) + 1) end
 
   -- lanes exist only as columns so far: put them on the grid, or later runs would cut straight through them
@@ -2680,11 +2683,11 @@ function D.block(st)
   st.later = true
   local got
   for _, q in ipairs(cfg.block or D.BLOCK) do
-    local P, spots = block_plan(cfg, q), clusters(T.counter(st.occ))
+    local P, spots = block_plan(cfg, q[1], q.fuel), clusters(T.counter(st.occ))
     local sites = bus_sites(st, spots, P, {at.x, at.y, at.x, at.y})
-    E.log{event = "design", bus = P.pre, share = q, lanes = shape_of(demand(st, P)), sites = #sites}
+    E.log{event = "design", bus = P.pre, share = q[1], fuel = q.fuel, lanes = shape_of(demand(st, P)), sites = #sites}
     got = settle(st, P, sites, 10)
-    if got then got.block = q; break end
+    if got then got.block, got.fueled = q[1], q.fuel; break end
   end
   st.later = nil
   st.hub, st.D = hub, bus

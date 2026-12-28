@@ -437,7 +437,7 @@ end
 -- the hauler waited seventy thousand ticks for a hundred cans, and the engineer on Vulcanus two hundred thousand for his ride.
 local PACK_PACE = {"green/logistic-science-pack", "blue/chemical-science-pack", "red/automation-science-pack", "engine/engine-unit", "advanced/advanced-circuit"}
 -- And blue chips, fifty to a rocket: eight plain machines gave a thousand in a hundred thousand ticks from the first launch to the fourth planet, never resting, and home had not one to spare.
-local PACE = {"c-rocketfuel/rocket-fuel", "c-processing/processing-unit", "c-structure/low-density-structure", "k-processing/processing-unit", "k-structure/low-density-structure", "c-utility/utility-science-pack"}
+local PACE = {"c-rocketfuel/rocket-fuel", "c-processing/processing-unit", "c-structure/low-density-structure", "k-rocketfuel/rocket-fuel", "k-processing/processing-unit", "k-structure/low-density-structure", "c-utility/utility-science-pack"}
 -- (`fuel_fast`: everything the first rockets wait for. Fuel most of all: two refineries and five plants make fourteen cans a minute on the second bus where its silo takes thirty, and the bench
 -- five. Structures and chips lay by the hundred for four hundred thousand ticks while the engineer on Vulcanus waited for one load of a hundred cans.)
 local SHOP_FAST = {["electric-engine-unit"] = 1, ["processing-unit"] = 1, ["rocket-fuel"] = 2, ["solid-fuel-from-light-oil"] = 2, ["low-density-structure"] = 2, ["advanced-oil-processing"] = 2}
@@ -658,6 +658,16 @@ local function chips_brisk(st)
   E.log{event = "grow", area = a.key, step = "better half for speed", units = #a.work}
 end
 local function silo_yield(st)
+  -- (With five of them all four slots: a rocket takes twelve thousand ticks in each, that is still forty in a hundred thousand, and a quarter less of everything.)
+  if st.silo_yield == true and #(st.silos or {}) >= 5 and st.cfg.silo_yield ~= false then
+    local all = {}
+    for _, silo in ipairs(st.silos) do if silo.valid then all[#all + 1] = {n = silo.name, x = silo.position.x, y = silo.position.y, e = silo} end end
+    if #all < 5 then return end
+    st.silo_yield = #all
+    E.modules(st, "yield", all, "productivity-module-2")
+    E.log{event = "grow", area = "silo", step = "productivity-module-2", units = #all, slots = "all"}
+    return
+  end
   if st.silo_yield or st.cfg.silo_yield == false or st.cfg.silo_prod or #(st.silos or {}) < 3 or K.locked("productivity-module-2") or not settled(st) or (st.silo_mod_tier or 0) < 2 then return end
   local list = {}
   for _, silo in ipairs(st.silos) do if silo.valid and silo.get_module_inventory then list[#list + 1] = {n = silo.name, x = silo.position.x, y = silo.position.y, e = silo} end end
@@ -962,7 +972,7 @@ function G.tick(st, open_line, power_up)
   E.log{event = "grow", step = "none", share = floor(now * 100) / 100, labs = floor(labs.busy * 100) / 100, miss = miss}
 end
 -- For the log: how busy the rows are that set the pace of rockets and packs, and what their idle machines wait for.
-local LINKS = {"k-processing/processing-unit", "k-structure/low-density-structure", "k-circuit/electronic-circuit", "k-plastic/plastic-bar", "c-processing/processing-unit", "c-structure/low-density-structure", "c-rocketfuel/rocket-fuel", "c-utility/utility-science-pack", "purple/production-science-pack", "c-military/military-science-pack",
+local LINKS = {"k-rocketfuel/rocket-fuel", "k-processing/processing-unit", "k-structure/low-density-structure", "k-circuit/electronic-circuit", "k-plastic/plastic-bar", "c-processing/processing-unit", "c-structure/low-density-structure", "c-rocketfuel/rocket-fuel", "c-utility/utility-science-pack", "purple/production-science-pack", "c-military/military-science-pack",
   "c-frame/flying-robot-frame", "c-battery/battery", "c-motor/electric-engine-unit", "c-engine/engine-unit", "c-plastic/plastic-bar", "c-fuel/advanced-oil-processing", "blue/chemical-science-pack", "lab"}
 function G.links(st)
   local o = {}

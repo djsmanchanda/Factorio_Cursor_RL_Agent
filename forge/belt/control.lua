@@ -777,6 +777,7 @@ function open_fluid(st, name, p)
     E.emit(st, pre .. "fuel", f.water, {nowire = true, size = 20})
     E.emit(st, pre .. "fuel", f.o.pipes, {nowire = true, size = 60}); E.emit(st, pre .. "fuel", f.o.machines, {size = 40})
     local s = d.burn
+    if s then
     E.emit(st, "steam-belt", s.run, {nowire = true, size = 40})
     E.emit(st, "water", s.water, {nowire = true, size = 20})
     E.emit(st, "steam-belt", B.steam_head(s.F))
@@ -788,6 +789,7 @@ function open_fluid(st, name, p)
       E.emit(st, "burn", B.steam_module(s.F, m), {size = 60})
     end
     st.stage = now_
+    end
   end
   -- once only: a pipe ordered twice stands, but joins nothing
   if d.nets[name] then E.emit(st, pre .. "pipe", d.nets[name], {nowire = true, size = 30}); d.nets[name] = false end
@@ -1702,7 +1704,7 @@ local function rockets_bus(st)
   end
   st.D, st.stage = bus, nil
   power_up(st)
-  E.log{event = "block", step = "drawn", rate = d.block, units = #st.units - n, short = d.short, dropped = d.dropped}
+  E.log{event = "block", step = "drawn", rate = d.block, fuel = d.fueled, units = #st.units - n, short = d.short, dropped = d.dropped}
 end
 -- The second bus opens once the first one has reached its goal and the robots are free.
 local function expand(st)

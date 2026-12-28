@@ -1054,8 +1054,10 @@ function X.unstick(st, s, held, small)
   s.quiet = s.quiet or {}
   for i, silo in ipairs(st.silos or X.silos(st)) do
     local pod = silo.valid and silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready and silo.get_inventory(defines.inventory.rocket_silo_rocket)
-    local sig, lacks, own, mass = nil, false, true, 0
+    local sig, lacks, own, mass, few = nil, false, true, 0, 1
     for _, c in pairs(pod and pod.get_contents() or {}) do
+      -- (one or two cells for the reactor, as they come from the centrifuge, are heavy and a rocket each: ten of those in 300,000 ticks burned a fifth of all the fuel there was)
+      few = not sig and c.name == "uranium-fuel-cell" and c.count < 10 and 10 or 1
       sig = (sig or "") .. c.name .. c.count .. ";"
       own, mass = own and s.all[c.name] ~= nil, mass + c.count * prototypes.item[c.name].weight
       lacks = lacks or (s.all[c.name] or 0) > (held[c.name] or 0)
@@ -1063,7 +1065,7 @@ function X.unstick(st, s, held, small)
     local q = s.quiet[i]
     holding = holding or sig ~= nil and own and lacks
     if not sig or not q or q[1] ~= sig then s.quiet[i] = sig and {sig, game.tick} or nil
-    elseif own and lacks and game.tick - q[2] >= (mass >= LIFT / 10 and 1 or small or 5) * X.QUIET and h.get_inventory(HUB).count_empty_stacks() >= 5 then
+    elseif own and lacks and game.tick - q[2] >= (mass >= LIFT / 10 and few or small or 5) * X.QUIET and h.get_inventory(HUB).count_empty_stacks() >= 5 then
       if silo.launch_rocket({type = defines.cargo_destination.station, station = h}) then
         s.quiet[i], s.shot, sent = nil, game.tick, true
         E.log{event = "ship", step = "sends", what = "as it is", silo = i, load = sig}
@@ -2135,6 +2137,8 @@ local function line(st)
     -- (blue chips by the hundred for what a colony builds: the chests beside the silos hand theirs over, see M.lends in workshop.lua. The first plants of Aquilo wait for three hundred and sixty; home made
     -- twelve hundred in a hundred thousand ticks, all of them went into rockets, and four flights in a row left without one)
     if (s.load["processing-unit"] or 0) - (held["processing-unit"] or 0) >= 40 then st.chips_t = game.tick end
+    -- (cans for the rockets of Aquilo as well: two hundred were on the list for 700,000 ticks, five flights left without one, and the silos at home kept as many in the chests beside them)
+    if t.world == "aquilo" and (s.load["rocket-fuel"] or 0) - (held["rocket-fuel"] or 0) >= 40 then st.ride_fuel = game.tick end
     if X.hurry(s, t) then full = true end
     -- What home has none of is not waited for once the rest is up, if that is at least half of the load.
     if not full and not s.mix and s.rounds > 0 and st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
