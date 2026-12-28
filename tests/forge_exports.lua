@@ -102,7 +102,7 @@ do
   v.col.stock_seen['tungsten-carbide'] = 120
   local p1 = M.liner_pick(st2, v, function() return 0 end)
   assert(p1 and p1.name == 'tungsten-carbide' and p1.amount == 120, 'liner must pick up tungsten-carbide for Aquilo armory')
-  st2.stock_seen['tungsten-carbide'] = 280
+  st2.stock_seen['tungsten-carbide'] = 320
   v.col.stock_seen['tungsten-plate'] = 120
   local p2 = M.liner_pick(st2, v, function() return 0 end)
   assert(p2 and p2.name == 'tungsten-plate' and p2.amount == 120, 'liner must pick up tungsten-plate for Aquilo armory')
@@ -118,6 +118,6 @@ do
   st2.pad = {name = 'cargo-landing-pad', valid = true, position = {x = 1, y = 2},
     get_requester_point = function() return {sections = {{set_slot = function(i, val) slots[i] = val end}}} end}
   M.receive(st2)
-  assert(slots[6].min == 430 and slots[8].value.name == 'tungsten-carbide' and slots[12].value.name == 'electromagnetic-plant', 'armory pad slots registered')
+  assert(slots[6].min == 500 and slots[8].value.name == 'tungsten-carbide' and slots[12].value.name == 'electromagnetic-plant', 'armory pad slots registered')
 end
 print('ok')

@@ -8,9 +8,9 @@ local goods = {
 }
 -- Full Aquilo armory + cryogenic pack exports collected by the liner in parallel with polar runs and landed at Nauvis.
 M.ARMORY = {
-  vulcanus = {{"tungsten-carbide", 280}, {"tungsten-plate", 120}},
+  vulcanus = {{"tungsten-carbide", 320}, {"tungsten-plate", 150}},
   fulgora = {{"electromagnetic-plant", 1}, {"superconductor", 560}, {"holmium-plate", 1200}},
-  gleba = {{fiber, 430}},
+  gleba = {{fiber, 500}},
 }
 -- An itinerary with Aquilo collects them unless told otherwise: without the fiber no ship leaves for
 -- it, and nothing at home can make that. What a game says itself counts, either way.
@@ -41,9 +41,9 @@ function M.receive(st)
   local point = st.pad.get_requester_point()
   local sec = point.sections[1] or point.add_section()
   local loc = storage.world or "nauvis"
-  sec.set_slot(6, {value={type="item",name=fiber,quality="normal"}, min=armory and 430 or 80, import_from=loc})
+  sec.set_slot(6, {value={type="item",name=fiber,quality="normal"}, min=armory and 500 or 80, import_from=loc})
   if armory then
-    local extra = {{"tungsten-carbide", 280}, {"tungsten-plate", 120}, {"superconductor", 560}, {"holmium-plate", 1200}, {"electromagnetic-plant", 1}}
+    local extra = {{"tungsten-carbide", 320}, {"tungsten-plate", 150}, {"superconductor", 560}, {"holmium-plate", 1200}, {"electromagnetic-plant", 1}}
     for i, item in ipairs(extra) do
       sec.set_slot(7 + i, {value={type="item",name=item[1],quality="normal"}, min=item[2], import_from=loc})
     end

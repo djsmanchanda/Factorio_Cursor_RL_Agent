@@ -125,6 +125,7 @@ function M.tend(col)
   -- processors have been carried away or consumed by the gun plant.
   local stats = E.force().get_item_production_statistics(col.silo.surface)
   local made = stats.get_input_count(M.CHIP)
+  local packs = stats.get_input_count("cryogenic-science-pack") or 0
   local guns = stats.get_input_count(M.GUN)
   local target = 0
   for _, g in ipairs(prototypes.recipe[M.GUN].ingredients) do
@@ -153,20 +154,23 @@ function M.tend(col)
     if nauvis.pad and nauvis.pad.valid then
       q = max(q, nauvis.pad.get_inventory(defines.inventory.cargo_landing_pad_main).get_item_count(n))
     end
-    return q > 0
+    -- (and what the ship over Aquilo has aboard: a hundred and twenty plates of tungsten hung there for fifty thousand ticks, nobody asked for them as home had none left, and they flew back)
+    local ship = nauvis.ship and nauvis.ship.p
+    return q > 0 or live(ship) and live(ship.hub) and count(ship.hub, n) > 0 or false
   end
   for n, q in pairs(imports) do
     local gap = q - net.get_item_count(n)
     imports[n] = gap > 0 and gap or nil
   end
-  if extra or scale_n > 0 then
+  if extra or scale_n > 0 or packs >= 300 then
     for n, q in pairs(imports) do
       if n == "refined-concrete" or n == "processing-unit" then
         if live(chip) or scale_n > 0 then a.home[n] = min(40, q) end
       -- (what only guns are made of stays at home until the labs know how: tungsten and fiber flew three times while holmium for the packs was left behind)
-      elseif nauvis_has(n) and (extra or n == "superconductor") then
-        local cap_n = n == M.EMP and 1 or 200
-        a.home[n] = min(cap_n, q)
+      -- (or until a few hundred packs are made: the study of processors is one flight away then. And a tenth more than it takes: three pieces of carbide and eighteen of fiber were short after one
+      -- flight, and the next came three hundred thousand ticks later)
+      elseif nauvis_has(n) and (extra or n == "superconductor" or packs >= 300) then
+        a.home[n] = n == M.EMP and 1 or min(400, ceil(1.1 * q) + 10)
       end
     end
   end

@@ -1008,22 +1008,23 @@ local function any(st, f) for _, silo in ipairs(X.silos(st)) do if f(silo) then 
 function X.ours(asked, held, count) local left = (asked or 0) - (held or 0); return left > 0 and count >= left end
 -- A rocket for the ship to Aquilo that holds the same for half a minute goes up as it is, if it holds anything the ship still lacks. The engine fills it for the order of the moment: with a hundred and
 -- twenty-nine chips and plates in it the second silo stood for fifty thousand ticks before a hundred and ten plates of holmium that home did not have, and the third loaded and unloaded a thousand plates of
--- iron for thirty thousand. (Of 170,000 ticks that the ship lay over home on every round.) Robots on their way to it do not count: three plates were always coming.
+-- iron for thirty thousand. (Of 170,000 ticks that the ship lay over home on every round.) Robots on their way to it do not count: three plates were always coming. Next to nothing waits
+-- five times as long: one went up with a single cell of fuel.
 X.QUIET = 1800
 function X.unstick(st, s, held)
   local h, sent = hub(st), false
   s.quiet = s.quiet or {}
   for i, silo in ipairs(st.silos or X.silos(st)) do
     local pod = silo.valid and silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready and silo.get_inventory(defines.inventory.rocket_silo_rocket)
-    local sig, lacks, own = nil, false, true
+    local sig, lacks, own, mass = nil, false, true, 0
     for _, c in pairs(pod and pod.get_contents() or {}) do
       sig = (sig or "") .. c.name .. c.count .. ";"
-      own = own and s.all[c.name] ~= nil
+      own, mass = own and s.all[c.name] ~= nil, mass + c.count * prototypes.item[c.name].weight
       lacks = lacks or (s.all[c.name] or 0) > (held[c.name] or 0)
     end
     local q = s.quiet[i]
     if not sig or not q or q[1] ~= sig then s.quiet[i] = sig and {sig, game.tick} or nil
-    elseif own and lacks and game.tick - q[2] >= X.QUIET and h.get_inventory(HUB).count_empty_stacks() >= 5 then
+    elseif own and lacks and game.tick - q[2] >= (mass >= LIFT / 10 and 1 or 5) * X.QUIET and h.get_inventory(HUB).count_empty_stacks() >= 5 then
       if silo.launch_rocket({type = defines.cargo_destination.station, station = h}) then
         s.quiet[i], s.shot, sent = nil, game.tick, true
         E.log{event = "ship", step = "sends", what = "as it is", silo = i, load = sig}
@@ -1871,10 +1872,23 @@ end
 local function col_ready(t) return t.col.silo and t.col.silo.valid end
 -- A pickup or a stranded engineer takes priority. Give the labs at most two
 -- consecutive urgent trips, then leave a turn for normal freight and exports.
+-- (Five flights in a row took better modules to Fulgora, a quarter of a million ticks, while the last study of all waited for the packs that lay on Aquilo. The liner sees to the inner planets.)
+function X.final(st)
+  local s, f = st.ship, E.force and E.force()
+  local t = f and f.technologies and f.technologies["stellar-discovery-solar-system-edge"]
+  return s and s.polar and st.liner and t and not t.researched and (st.received and st.received[COLD] or 0) > 0 or false
+end
+function X.cold(st) for i, q in ipairs(st.trips or {}) do if q.world == "aquilo" and q.step == "run" and q.col and q.col.stock_seen and q.col.stock_seen[COLD] then return i end end end
 local function priority_route(st, due)
   local s = st.ship
   s.urgent_pack = nil
   if s.pick then s.route = s.pick; return end
+  -- Aquilo's packs before anything else while the last studies run, as long as a load of them lies there.
+  local cold = X.final(st) and X.cold(st)
+  if cold and (st.trips[cold].col.stock_seen[COLD] >= 500 or X.starved(st, COLD) and st.trips[cold].col.stock_seen[COLD] >= 200) and due(st.trips[cold]) and (s.urged or 0) < 2 then
+    s.route, s.urged, s.urgent_pack = cold, (s.urged or 0) + 1, X.starved(st, COLD) and COLD or nil
+    return
+  end
   if st.cfg.crew_first ~= false then
     for i, q in ipairs(st.trips) do
       local h = q.step == "run" and q.col and q.col.hand
@@ -1940,7 +1954,11 @@ local function line(st)
     if not t then
       -- the colony that waits for something, or has packs to give
       -- (a colony with a freighter of its own needs the hauler only to fetch the engineer)
-      local function due(q) return q.step == "run" and game.tick >= (q.retry or 0) and (not Liner.serves(st, q) or X.rots(st, q)) and worth(st, q) end
+      local final = X.final(st)
+      local function due(q)
+        local pack = final and q.world ~= "aquilo" and q.step == "run" and q.col and C.PLANET[q.world].PACK
+        if pack and not s.pick and not (X.starved(st, pack) and (q.col.stock_seen[pack] or 0) >= SMALL) then return false end
+        return q.step == "run" and game.tick >= (q.retry or 0) and (not Liner.serves(st, q) or X.rots(st, q)) and worth(st, q) end
       for i, q in ipairs(st.trips) do if i ~= s.last and due(q) then s.route = i end end
       priority_route(st, due)
       if not s.route and st.trips[s.last or 0] and due(st.trips[s.last]) then s.route = s.last end
@@ -2189,7 +2207,7 @@ local function line(st)
       if sum ~= s.post_lift.seen then s.post_lift.seen, s.post_lift.seen_t = sum, game.tick end
       -- Do not abort an actively loading science rocket at 24k ticks (e.g. 860/1000 packs); extend up to 48k while packs keep arriving.
       local cap_t = (in_rocket > 0 and game.tick - s.post_lift.seen_t < 2400) and 48000 or 24000
-      local done_lift = flee or got_now > s.post_lift.base or game.tick - s.post_lift.t > cap_t or game.tick - s.post_lift.seen_t > 6000
+      local done_lift = flee or got_now >= (s.post_lift.goal or s.post_lift.base + 1) or game.tick - s.post_lift.t > cap_t or game.tick - s.post_lift.seen_t > 6000
       if not done_lift then return end
       if got_now > 0 then t.first = t.first or game.tick end
       E.log{event = "ship", step = "brings", from = t.world, pack = pack, n = got_now}
@@ -2205,10 +2223,11 @@ local function line(st)
         or not next(Handoff.ride_gap(t.col, C.PLANET[t.world])))
       -- The passenger is aboard. A small first shipment can reach the labs
       -- before the next freight round, even as the colony builds its next rocket.
-      if not t.first and not flee and fit and spare_rocket and avail >= SMALL
+      -- (Aquilo's packs always: a flight that fetched only the engineer left eighteen hundred there, and the labs stood without for a hundred and seventy thousand ticks)
+      if (not t.first or pack == COLD and avail >= 200) and not flee and fit and spare_rocket and avail >= SMALL
         and hub(st).get_inventory(HUB).count_empty_stacks() >= 5 then
         local base = holds(st, pack)
-        s.post_lift = {t = game.tick, base = base, seen = base, seen_t = game.tick}
+        s.post_lift = {t = game.tick, base = base, seen = base, seen_t = game.tick, goal = pack == COLD and base + avail or nil}
         orders(st, s, {[pack] = base + avail}, at, min(avail, 200))
         return
       end

@@ -413,6 +413,17 @@ elseif case == "delivery" then
     assert(not X.eats(st) and not X.rots(st, farm) and not X.starved(st, ag))
     st.trips[3] = {world = "aquilo", col = {stock_seen = {["cryogenic-science-pack"] = 10}}}
     assert(X.eats(st) and X.rots(st, farm) and X.starved(st, ag)); st.trips[3], st.bare_t = nil, nil
+    -- While the last studies run Aquilo's own packs go first, twice at most, then the others.
+    local cp, edge = "cryogenic-science-pack", {researched = false}
+    E.force = function() return {technologies = {["planet-discovery-aquilo"] = found, ["stellar-discovery-solar-system-edge"] = edge}} end
+    st.ship.polar, st.ship.urged, st.received = true, nil, {[cp] = 700}
+    st.trips[3] = {world = "aquilo", step = "run", first = 1, col = {want = {}, stock_seen = {[cp] = 1800}, silo = {valid = true}}}
+    farm.first, st.trips[2] = 1, farm
+    assert(X.final(st) and X.cold(st) == 3)
+    for _ = 1, 2 do st.ship.route = nil; route(st, function() return true end); assert(st.ship.route == 3) end
+    st.ship.route = nil; route(st, function() return true end); assert(st.ship.route ~= 3)
+    edge.researched = true; assert(not X.final(st))
+    st.trips[3], st.ship.polar, st.ship.urged, st.received = nil, nil, nil, nil
     E.force, lying[EM] = was, 0
   end
   -- What comes down over home is counted once, whatever stays in the hold.
