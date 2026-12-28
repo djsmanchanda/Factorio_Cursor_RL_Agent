@@ -52,7 +52,7 @@ local function check(nuclear)
       end
     end
   end
-  assert((roles.reactor ~= nil) == nuclear and bays == (nuclear and Ship.BAYS + 6 or 0))
+  assert((roles.reactor ~= nil) == nuclear and bays == (nuclear and Ship.BAYS + 4 or 0))
   if nuclear then
     assert(roles.water and roles.melt and roles.feed and roles.boiler and roles.turbine0)
     local inv = {get_item_count = function() return 3200 end}

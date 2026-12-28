@@ -56,11 +56,12 @@ local function fission(ents, advance)
       local e = ents[i]
       local w, h = E.size(e.n, e.d)
       local ore = e.y >= 1 and e.y < 13 and e.x >= 9 and e.x < 16 or e.y >= 1 and e.y < 5 and e.x >= 4 and e.x < 9
-      if ore or e.x + w / 2 > 4 and e.x - w / 2 < 12 and e.y + h / 2 > 2 and e.y - h / 2 < 6 then table.remove(ents, i) end
+      if ore or e.x + w / 2 > 4 and e.x - w / 2 < 12 and e.y + h / 2 > 2 and e.y - h / 2 < 14 then table.remove(ents, i) end
     end
     put("cargo-bay", 4, 2, N); put("cargo-bay", 8, 2, N)
-    -- (and three more behind them: what the works out there are made of filled three flights of a hundred and seventy thousand ticks each)
-    for x = 12, 16, 4 do for y = 2, 10, 4 do put("cargo-bay", x, y, N) end end
+    -- (and four more astern of them, where panels and accumulators stood: what the works out there are made of filled three flights of a hundred and seventy thousand ticks each. No wider than that: with a
+    -- column of three to starboard, out in front of nobody's guns, the ship was lost on its first way out, and the engineer with it)
+    for x = 4, 8, 4 do for y = 6, 10, 4 do put("cargo-bay", x, y, N) end end
     -- (Its last machine makes most of the rockets, see `brew` in expedition.lua: the better kind with modules is three times as fast.)
     if not K.locked("automation-3") then for _, e in ipairs(ents) do if e.recipe == Ship.AMMO then e.n, e.mods = "assembling-machine-3", 4 end end end
   end

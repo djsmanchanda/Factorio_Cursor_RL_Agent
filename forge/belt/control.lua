@@ -1333,8 +1333,7 @@ local function study(st)
   end
   -- Utility packs come slowest of all, and the way to Aquilo takes five thousand of them. Until it is found nothing else gets any, but for what the first ships need.
   -- (Damage-7, health and lasers took thirteen hundred before: a third of a million ticks of what the factory makes.)
-  -- The same for production packs. (Kovarex took fifteen hundred of those in the middle of the last study, whenever that waited for a load from Gleba, and then it waited for them: found at 3,530,000 and
-  -- not at 3,420,000, twice.)
+  -- The same for production packs, of which two lines of steel make six hundred in a hundred thousand ticks.
   local far = st.cfg.utility_far ~= false and st.hand and f.technologies["planet-discovery-aquilo"]
   if far then
     local bound = false
