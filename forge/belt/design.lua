@@ -2618,14 +2618,18 @@ function D.campus(st)
   st.D.labs = {}
   for _, p in ipairs(st.D.rows) do if p.key == "lab" then lab = lab or p; table.insert(st.D.labs, p) end end
   st.D.lab = lab
-  -- The free side of the lab rows belongs to the biolabs (biolabs.lua), four tiles deep, before the first belt of the second bus looks for its way. (The one for utility packs took it over its whole
+  -- The free side of the lab rows belongs to the biolabs (biolabs.lua), ten tiles deep where there is room and four elsewhere, before the first belt of the second bus looks for its way. (The one for utility packs took it over its whole
   -- length, fifty tiles beside the labs, and a game that had the packs, the uranium and the engineer for them found no place for one.)
   if st.cfg.biolabs and st.cfg.biolabs_keep ~= false then for _, p in ipairs(st.D.labs) do if p.row.joint and p.row.joint.D then
-    local x, y, w, h = p.F:rect(3, 9, 4 * (p.cells - 2) + 6, 4)
-    local keys, taken = {}, 0
-    for ix = x, x + w - 1 do for iy = y, y + h - 1 do local k = ix * 4096 + iy; if st.occ[k] then taken = taken + 1 else keys[#keys + 1] = k end end end
-    if taken <= 0.1 * w * h then for _, k in ipairs(keys) do st.occ[k] = "biolabs" end end
-    E.log{event = "biolabs", step = "ground", taken = taken, kept = taken <= 0.1 * w * h and #keys or 0}
+    for _, deep in ipairs{10, 4} do
+      local x, y, w, h = p.F:rect(3, 9, 4 * (p.cells - 2) + 6, deep)
+      local keys, taken = {}, 0
+      for ix = x, x + w - 1 do for iy = y, y + h - 1 do local k = ix * 4096 + iy; if st.occ[k] then taken = taken + 1 else keys[#keys + 1] = k end end end
+      local kept = taken <= 0.1 * w * h
+      if kept then for _, k in ipairs(keys) do st.occ[k] = "biolabs" end end
+      E.log{event = "biolabs", step = "ground", deep = deep, taken = taken, kept = kept and #keys or 0}
+      if kept then break end
+    end
   end end end
   local lx, ly = lab.F:tile(B.row_len(lab.cells) + B.FEED, 4)
   st.first_hub = st.hub

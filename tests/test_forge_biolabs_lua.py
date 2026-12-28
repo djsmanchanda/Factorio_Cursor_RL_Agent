@@ -8,7 +8,7 @@ def test_biolabs(tmp_path):
     check = load("check_plan")
     check.SIZE["biolab"], check.SIZE["beacon"] = (5, 5), (3, 3)
     drawings = run_lua("forge_biolabs.lua", required=True).split("end\n")
-    assert len(drawings) == 9
+    assert len(drawings) == 17
     for drawing in drawings[:-1]:
         entities = []
         for line in drawing.splitlines():

@@ -113,7 +113,10 @@ end
 --   gap  between two labs, three tiles wide, a = p + 3 of the lower one: beacon 3x3 from (a, 8), which reaches both; chest (a+1, 11) with an arm to either side
 --        and a pole (a+1, 12). Beacons at both ends too, so every lab stands in the reach of two.
 -- The row's own medium poles (4i+5, 5) reach q = 8, hence the labs, the long arms and the beacons.
-function B.layout(F, drawn, cells, n, from)
+-- `deep`: a second lab behind each of these, 5x5 from (p-2, 14). An arm at q = 13 hands it what the first one holds, on the side of the pole (a+1, 12), which is as far as its power goes. A beacon at
+-- (a, 14) beside that pole reaches four labs. (Five alone do sixteen hundred units in a hundred thousand ticks with modules and beacons, and nine hundred before: Gleba sent more than they could eat.)
+B.DEEP, B.FLAT = 10, 4
+function B.layout(F, drawn, cells, n, from, deep)
   local labs, gaps = {}, {}
   local top = from or (min(drawn or 0, cells - 1) - 1)
   for i = top, 1, -2 do
@@ -134,6 +137,11 @@ function B.layout(F, drawn, cells, n, from)
     end
     gaps[#gaps + 1] = g
   end
+  for j = 1, deep and #labs or 0 do
+    local p = labs[j].p
+    labs[#labs + 1] = {p = p, i = labs[j].i, second = true, F:ent(LAB, p - 2, 14, 0, 5, 5), F:ent("fast-inserter", j % 2 == 0 and p + 1 or p - 1, 13, 0)}
+  end
+  for k = 1, deep and #gaps - 1 or 0, 2 do gaps[#gaps + 1] = {after = k, second = true, F:ent(BEACON, labs[1].p + 3 - 8 * k, 14, nil, 3, 3)} end
   return labs, gaps
 end
 local function bio_rect_free(st, x, y, w, h)
@@ -172,7 +180,7 @@ local function site(st)
     local F = row.F
     local top = min(row.drawn or 0, row.cells - 1) - 1
     for n = want, 1, -1 do
-      if best and n <= #best.labs then break end
+      if best and n <= best.n then break end
       for from = top, 1, -1 do
         local labs = B.layout(F, row.drawn, row.cells, n, from)
         if #labs < n then break end
@@ -185,7 +193,12 @@ local function site(st)
             and surface.can_place_entity{name = LAB, position = {q[1].x, q[1].y}, force = E.force(), build_check_type = gplace}
             and surface.can_place_entity{name = q[2].n, position = {q[2].x, q[2].y}, direction = q[2].d, force = E.force(), build_check_type = gplace}
         end
-        if ok then local l, g = B.layout(F, row.drawn, row.cells, n, from); best = {row = row, F = F, labs = l, gaps = g}; break end
+        if ok then
+          local deep = st.cfg.biolabs_deep ~= false and bio_rect_free(st, F:rect(lo, 9, hi - lo + 1, B.DEEP)) and E.buildable(F:rect(lo, 8, hi - lo + 1, B.DEEP + 1))
+          local l, g = B.layout(F, row.drawn, row.cells, n, from, deep)
+          best = {row = row, F = F, labs = l, gaps = g, n = n, deep = deep}
+          break
+        end
       end
     end
   end end
@@ -236,11 +249,11 @@ local function steer(st, b)
   if not st.bio_on then
     -- (Without waiting for modules: half the packs and half as much again for them are there from the first day. Five labs stood at 2.70 million ticks, their twenty modules came at 2.87, and for all that
     -- time the ordinary labs ate what Gleba sent. And with nothing to study none of them works, which is no sign of anything.)
-    if n >= min(MIN_LABS, #st.bio_row.labs) and 2 * fed >= n and (work >= 1 or not E.force().current_research) and not st.blackout and valve(st, false) then
+    if n >= min(MIN_LABS, #st.bio_row.labs) and 2 * fed >= min(n, st.bio_row.n or n) and (work >= 1 or not E.force().current_research) and not st.blackout and valve(st, false) then
       st.bio_on, st._labs = game.tick, nil
       E.log{event = "biolabs", step = "only", labs = n, modules = full}
     end
-  elseif n < max(1, floor(#st.bio_row.labs / 2)) or st.blackout then
+  elseif n < max(1, floor((st.bio_row.n or #st.bio_row.labs) / 2)) or st.blackout then
     st.bio_dark = st.bio_dark or game.tick
     if game.tick - st.bio_dark > 3600 and valve(st, true) then
       st.bio_on, st.bio_dark, st._labs = nil, nil, nil
@@ -343,10 +356,10 @@ local function progress(st, b, needs, left, pressed)
     if game.tick < (b.look or 0) then return "no free joint lab row" end
     local r = site(st)
     if not r then b.look = game.tick + 36000; return "no free joint lab row" end
-    E.claim_rect(st, r.F:rect(r.labs[#r.labs].p - 5, 9, r.labs[1].p - r.labs[#r.labs].p + 11, 4))
+    E.claim_rect(st, r.F:rect(r.labs[#r.labs].p - 5, 9, r.labs[1].p - r.labs[#r.labs].p + 11, r.deep and B.DEEP or B.FLAT))
     st.bio_row = r
     E.log{event = "biolabs", step = "site", labs = #r.labs, beacons = #r.gaps, poles = sturdy(st, r)}
-    if #r.labs < target(st) then st.cfg.biolabs_count = #r.labs end
+    st.cfg.biolabs_count = #r.labs
   end
   if not known("captivity") then
     if not known("uranium-processing") then return "uranium processing" end
@@ -383,10 +396,10 @@ local function progress(st, b, needs, left, pressed)
   -- What does not age is laid in while that is studied: eggs come last, for as many labs as the rest is there for.
   if b.rockets < 2 * rest and b.bioflux >= 20 + food(st) then order(ROCKET, min(2 * rest, floor((b.bioflux - food(st)) / 20))) end   -- (never of the nest's own food)
   if count("lab") < rest then order("lab", rest) end
-  if count(PROD) < 4 * rest then order(PROD, 4 * rest) end
+  if count(PROD) < 4 * min(rest, 5) then order(PROD, 4 * min(rest, 5)) end
   if not known(LAB) then return "research biolab" end
   -- (home keeps fifty cells and no more: the ore for the others counts, one piece of uranium-235 for ten. Waited for as cells they never came, with ninety-two pieces lying there)
-  if b.cells + 10 * max(0, b.uranium - 3 * rest) < 100 then return "reserve nuclear fuel" end
+  if b.cells + 10 * max(0, b.uranium - 3 * min(rest, 5)) < 100 then return "reserve nuclear fuel" end
   local n = min(rest, floor(b.rockets / 2), floor(b.uranium / 3), floor(count("refined-concrete") / 25), count("lab"), 10)
   b.ready = n
   if n == 0 then
