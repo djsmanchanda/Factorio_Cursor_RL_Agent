@@ -1238,9 +1238,10 @@ function step.kit(st, t)
     t.progress = t.least and game.tick or max(st.ship.sent or 0, t.kit_t or game.tick)
     t.least = missing
   end
-  -- (for what only the silo takes nobody waits that long: it can come on the next flight)
-  local late = next(lack) ~= nil
-  for n, d in pairs(lack) do late = late and d <= (t.extra and t.extra[n] or 0) end
+  -- (for what only the silo takes, or what is laid by out there, nobody waits that long: it can come on the next flight. The ship to Aquilo stood ready for a hundred thousand ticks for want of the
+  -- hundred plates of holmium its science will take half a million ticks later)
+  local late, by = next(lack) ~= nil, C.PLANET[t.world] and C.PLANET[t.world].SPARE or {}
+  for n, d in pairs(lack) do late = late and d <= max(t.extra and t.extra[n] or 0, by[n] or 0) end
   local expired = game.tick - t.progress >= (late and 1 or 4) * REPACK
   if pending(st) > 0 then
     if X.busy(st) then check_load(st, t, expired); return end
