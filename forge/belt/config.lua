@@ -198,7 +198,7 @@ M.defaults = {
   engine_reserve = true,                   -- electric engines for the silo before robots
   hopper_keep = 200,                       -- of each rocket part in the chest beside the silo
   parts_first = false,                     -- the rows for structures and rocket fuel before military science
-  bullet_level = 9,                        -- up to this level bullets come before the endless goal once Aquilo is found
+  bullets_to = 8,                          -- up to this level bullets come before the endless goal once Aquilo is found
   ship_panels = true,                      -- fourteen more solar panels on both supply ships once the inner planets have sent packs
   yield = true,                            -- productivity modules in every row of the second bus between ore and rocket, once the inner planets are settled
   silo_prod = false,                       -- productivity modules in the silos at home, not speed
@@ -282,13 +282,13 @@ end
 function M.past_goal(t, goals)
   return t.name ~= goals[#goals] and t.level > t.prototype.level
 end
--- Between the discovery of Aquilo and its first pack the labs only have the endless goal to fill the time. Two more levels for bullets come first there: each makes a magazine do half as much again.
+-- Between the discovery of Aquilo and its first pack the labs only have the endless goal to fill the time. One more level for bullets comes first there: it makes a magazine do half as much again. (The one after it took four thousand utility packs, and the last studies waited for those.)
 -- (Four levels of mining productivity went into those seven hundred thousand ticks, while every round trip to Aquilo took 2,200 magazines, most of them a hundred to a rocket: twenty-two launches.)
 M.BULLETS = "physical-projectile-damage-7"
 function M.bullets(st, goals, techs)
   local t, way = techs[M.BULLETS], techs["planet-discovery-aquilo"]
   -- (until Aquilo's own packs come. From then on every study that is left takes utility packs, and the tenth level had burned eight thousand of them)
-  if goals[#goals] == M.BULLETS or (st.received and st.received["cryogenic-science-pack"] or 0) > 0 or not (t and way and way.researched) or t.level <= t.prototype.level or t.level > (st.cfg.bullet_level or 9) then return goals end
+  if goals[#goals] == M.BULLETS or (st.received and st.received["cryogenic-science-pack"] or 0) > 0 or not (t and way and way.researched) or t.level <= t.prototype.level or t.level > (st.cfg.bullets_to or 8) then return goals end
   local memo = st.bullet_goals
   if not (memo and memo.of == goals) then
     memo = {of = goals, list = {}}

@@ -209,6 +209,33 @@ do
   assert(not go(), "silos have to be quick")
 end
 storage.F = nil
+-- What no study takes yet is laid by beside its belt: a chest that is filled from it and one that gives back. The poles stand on neither.
+do
+  local E, T = package.loaded.engine, require("terrain")
+  local kept = {E.emit, E.cover, E.reorder, E.spot, E.free, E.buildable, E.surface, E.log, T.ready}
+  local out, said = {}, nil
+  T.ready = function() return true end
+  E.surface = function() return {count_entities_filtered = function() return 0 end} end
+  E.cover, E.reorder, E.log = function() end, function() end, function(q) said = q end
+  E.emit = function(_, key, ents) assert(key == "feeder"); out[#out + 1] = ents end
+  E.buildable = function() return true end
+  E.free = function(st, ents) for _, e in ipairs(ents) do if st.occ[math.floor(e.x) * 4096 + math.floor(e.y)] then return false end end return true end
+  E.spot = function(st, x, y, n, r)
+    for d = 0, r do local e = {n = n, x = math.floor(x) + d + 0.5, y = math.floor(y) + 0.5}; if E.free(st, {e}) then return e end end
+  end
+  local st, run = {cfg = {}, trips = {}, occ = {}, units = {}, queue = {}}, {}
+  for x = 1, 6 do st.occ[x * 4096 + 5] = "belt"; run[x] = {x = x + 0.5, y = 5.5, e = {valid = true, type = "transport-belt", direction = 4}} end
+  st.designs = {{exports = {{item = "utility-science-pack", run = run}}, rows = {}}}
+  assert(G.store(st) and not said.why and #out == 2)
+  local at = {}
+  for _, ents in ipairs(out) do for _, e in ipairs(ents) do local k = math.floor(e.x) * 4096 + math.floor(e.y); assert(not at[k] and not st.occ[k], "one place each"); at[k] = true end end
+  local give, take = out[1], out[2]
+  assert(give[2].n == "requester-chest" and give[2].ask["utility-science-pack"] == 200 and take[2].n == "passive-provider-chest" and take[2].bar == 28)
+  local DY = {[0] = -1, [8] = 1}
+  assert(give[1].y + DY[give[1].d] == give[2].y and take[1].y - DY[take[1].d] == take[2].y, "one takes from its chest, the other fills it")
+  out = {}; assert(not G.store(st) and #out == 0, "once")
+  E.emit, E.cover, E.reorder, E.spot, E.free, E.buildable, E.surface, E.log, T.ready = (table.unpack or unpack)(kept, 1, 9)
+end
 -- Two more refineries stand in the bay beside the first two and touch the rows of the right fluid only.
 do
   local B = require("blocks")

@@ -11,6 +11,9 @@ local HEAT, ROD, PLATE = "heat-pipe", "uranium-fuel-cell", "lithium-plate"
 local A = {PACK = PACK, LOAD = 1000, FLOW = {"lithium", PLATE}, DIG = {}, GATHER = {}, DUG = {[ICE] = true, [CRYO] = true, ice = true}}
 A.MADE = {["rocket-silo"] = {["steel-plate"] = 1000, concrete = 1000, pipe = 100, ["processing-unit"] = 200, ["electric-engine-unit"] = 200}}
 A.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-fuel"] = 100}
+-- (parts for one more rocket a visit once its packs go home: those take as many as it needs)
+local MORE = {["processing-unit"] = 150, ["low-density-structure"] = 150, ["rocket-fuel"] = 150}
+function A.stock(col) return col.stock_seen and (col.stock_seen[PACK] or 0) > 0 and MORE or A.STOCK end
 A.SPARE = {[ROD] = 20, ["holmium-plate"] = 100, ["solid-fuel"] = 40}
 -- (Two plates of iron short, the engineer stood beside a cold reactor for three hundred thousand ticks. The next ship knew of nothing else he lacked, and brought those two plates.)
 A.MARGIN = {["iron-plate"] = 100, pipe = 40, ["steel-plate"] = 20}

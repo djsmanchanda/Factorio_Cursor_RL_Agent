@@ -795,6 +795,7 @@ end
 -- Whatever the hub brings goes down to the pad near the labs.
 -- (a whole rocket of each: with four hundred the rest stayed in the hold of the ship, and Gleba's packs rotted there on the way to the next planet)
 X.PAD_PACKS = 1000
+local COLD_ROOM = 4000
 local function import(st)
   if not (st.pad and st.pad.valid) or st.pad_outer then return end
   -- and from there to the labs, on lanes that were kept free
@@ -854,9 +855,15 @@ end
 -- Kinds that have reached a lab: from then on technologies that take them can be studied.
 local function arrive(st)
   drain(st)
-  -- (what nobody asked the pad for, and what rots in it, goes to the chests of the robots)
+  -- (what nobody asked the pad for, and what rots in it, goes to the chests of the robots. A pad's own `logistic_network` is nil.)
   local point = st.pad_outer and st.pad and st.pad.valid and st.pad.get_requester_point()
-  if point and not point.trash_not_requested and C.can_clear(st.pad.logistic_network) then point.trash_not_requested = true; E.log{event = "pad", step = "clears itself"} end
+  if point and not point.trash_not_requested and C.can_clear(st.pad.surface.find_logistic_network_by_position(st.pad.position, st.pad.force)) then point.trash_not_requested = true; E.log{event = "pad", step = "clears itself"} end
+  if point and not st.cold_room and (st.received and st.received["cryogenic-science-pack"] or 0) > 0 then
+    -- (it asks for a thousand of each kind; the rest of a bigger load would fly back to where it was made)
+    for _, sec in pairs(point.sections) do for i, q in pairs(sec.filters) do if q.value and q.value.name == "cryogenic-science-pack" then
+      q.min = COLD_ROOM; sec.set_slot(i, q); st.cold_room = true
+    end end end
+  end
   st.outer, st.outer_in = X.OUTER, st.outer_in or {}
   for n in pairs(X.OUTER) do if not st.outer_in[n] then
     for _, l in pairs(E.surface().find_entities_filtered{name = {"lab", "biolab"}}) do if l.get_item_count(n) > 0 then st.outer_in[n] = game.tick; E.log{event = "milestone", name = n}; break end end
@@ -999,6 +1006,32 @@ end
 local function any(st, f) for _, silo in ipairs(X.silos(st)) do if f(silo) then return true end end return false end
 -- Is this cargo of a waiting rocket something the ship ordered and still lacks, and all of that?
 function X.ours(asked, held, count) local left = (asked or 0) - (held or 0); return left > 0 and count >= left end
+-- A rocket for the ship to Aquilo that holds the same for half a minute goes up as it is, if it holds anything the ship still lacks. The engine fills it for the order of the moment: with a hundred and
+-- twenty-nine chips and plates in it the second silo stood for fifty thousand ticks before a hundred and ten plates of holmium that home did not have, and the third loaded and unloaded a thousand plates of
+-- iron for thirty thousand. (Of 170,000 ticks that the ship lay over home on every round.) Robots on their way to it do not count: three plates were always coming.
+X.QUIET = 1800
+function X.unstick(st, s, held)
+  local h, sent = hub(st), false
+  s.quiet = s.quiet or {}
+  for i, silo in ipairs(st.silos or X.silos(st)) do
+    local pod = silo.valid and silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready and silo.get_inventory(defines.inventory.rocket_silo_rocket)
+    local sig, lacks, own = nil, false, true
+    for _, c in pairs(pod and pod.get_contents() or {}) do
+      sig = (sig or "") .. c.name .. c.count .. ";"
+      own = own and s.all[c.name] ~= nil
+      lacks = lacks or (s.all[c.name] or 0) > (held[c.name] or 0)
+    end
+    local q = s.quiet[i]
+    if not sig or not q or q[1] ~= sig then s.quiet[i] = sig and {sig, game.tick} or nil
+    elseif own and lacks and game.tick - q[2] >= X.QUIET and h.get_inventory(HUB).count_empty_stacks() >= 5 then
+      if silo.launch_rocket({type = defines.cargo_destination.station, station = h}) then
+        s.quiet[i], s.shot, sent = nil, game.tick, true
+        E.log{event = "ship", step = "sends", what = "as it is", silo = i, load = sig}
+      end
+    end
+  end
+  return sent
+end
 X.orders, X.holds, X.where, X.fly = orders, holds, where, fly   -- (for the liner and the last journey)
 
 ---------------------------------------------------------------- one planet after the other
@@ -1551,6 +1584,9 @@ X.settle = step.settle
 ---------------------------------------------------------------- the line between home and the colonies
 -- Out with what a colony misses, back with its packs.
 local PACK_LOAD = 1000
+-- (Of Aquilo's own packs all that lie there, in as many rockets as it takes: they keep, every last study waits for them, and the round trip costs a hundred thousand ticks and more. The ship took one
+-- thousand each time, eighteen hundred stayed behind, and the labs stood without for four fifths of the time.)
+local COLD_LOAD = 4000
 -- The pad asks for 400. Do not request another rocket for a full pad
 -- on a supply visit. Old science in the hold can displace an entire kit.
 local function on_pad(st, pack) return st.pad and st.pad.valid and st.pad.get_inventory(defines.inventory.cargo_landing_pad_main).get_item_count(pack) or 0 end
@@ -1572,6 +1608,7 @@ local function demand(st, pack)
   local cap_n = (pack == "cryogenic-science-pack" or pack == "agricultural-science-pack") and PACK_LOAD or X.hoard(st, pack) and 2 * PACK_LOAD or 400
   -- (belts and labs have had all they take when the pad keeps its four hundred: sixteen hundred more of Vulcanus were fetched while two hundred lay on Fulgora that the last
   -- of a study waited for)
+  if pack == "cryogenic-science-pack" then return max(0, COLD_LOAD - on_pad(st, pack) - holds(st, pack)) end
   if not st.cfg.export_kit then return on_pad(st, pack) < cap_n and PACK_LOAD or 0 end
   return min(PACK_LOAD, max(0, cap_n - on_pad(st, pack) - holds(st, pack)))
 end
@@ -1941,6 +1978,12 @@ local function line(st)
       if t.world == "aquilo" then
         polar_stores(st, list)
         if brewed(st) > 0 then batch(st, list, s.load["iron-plate"] or 0) end
+        -- (Rockets made aboard take a hundred and seven ticks each, seventy thousand for one round, while twelve hundred finished ones lay in the chests and all silos stood ready nine tenths of the time.
+        -- What home has of them comes up beside those, as long as there are parts to launch with.)
+        local lots = st.stock_seen
+        if (lots.rocket or 0) >= 200 and (lots["processing-unit"] or 0) >= 300 and (lots["low-density-structure"] or 0) >= 200 then
+          list.rocket = max(list.rocket or 0, min(Polar.floor() + 25, holds(st, "rocket") + lots.rocket))
+        end
       end
       for n, k in pairs(fix) do list[n] = (list[n] or 0) + k end
       for n, q in pairs(spare(st)) do if holds(st, n) < q / 2 then list[n] = (list[n] or 0) + q end end
@@ -1978,6 +2021,7 @@ local function line(st)
     if t.world == "aquilo" and s.polar and s.all and game.tick - (s.tidied or 0) > 3600 and hub(st).get_inventory(HUB).count_empty_stacks() < 6 then
       s.tidied = game.tick; tidy(st, s.all)
     end
+    if s.polar and t.world == "aquilo" and s.all and s.asked and st.cfg.unstick ~= false then X.unstick(st, s, held) end
     -- waits for its orders, but not for ever; for what the colony cannot go on without, twice as long. A silo is of no use before its last slab is
     -- there: for that alone it flies once, full, instead of five times with a few rockets' worth.
     local full, most = true, true
@@ -2176,10 +2220,10 @@ local function line(st)
       s.goal, s.export = return_load(st, t, pack, n)
       if s.export then
         local both = s.goal > 0
-        orders(st, s, {[s.export.name] = s.export.target, [pack] = both and s.goal or nil}, at, both and {[s.export.name] = s.export.amount, [pack] = n} or s.export.amount)
+        orders(st, s, {[s.export.name] = s.export.target, [pack] = both and s.goal or nil}, at, both and {[s.export.name] = s.export.amount, [pack] = min(n, PACK_LOAD)} or s.export.amount)
         E.log{event = "export", step = "ordered", world = t.world, item = s.export.name, amount = s.export.amount}
       else
-        orders(st, s, s.goal > 0 and {[pack] = s.goal} or {}, at, s.goal > 0 and n or nil)
+        orders(st, s, s.goal > 0 and {[pack] = s.goal} or {}, at, s.goal > 0 and min(n, PACK_LOAD) or nil)
       end
     end
     local open = false

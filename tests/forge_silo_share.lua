@@ -104,6 +104,20 @@ do
   load[3] = {name = "solar-panel", count = 1}; assert(not X.stalled(yard, ship, {}), "the panel is somebody else's"); load[3] = nil
   assert(not X.stalled(yard, ship, {}), "and the clock begins again"); game.tick = t0
 end
+-- What stands in the rocket of any silo for half a minute goes up to the ship to Aquilo as it is, though a part of it is up there already and the rest is nowhere.
+do
+  local load, up = {{name = "processing-unit", count = 129}, {name = "holmium-plate", count = 76}}, 0
+  local function silo(l) return {valid = true, rocket_silo_status = 7, get_inventory = function() return {get_contents = function() return l end} end, launch_rocket = function() up = up + 1; return true end} end
+  local h = {get_inventory = function() return {count_empty_stacks = function() return 20 end} end}
+  local s = {p = {valid = true, hub = h}, all = {["processing-unit"] = 129, ["holmium-plate"] = 186}}
+  local yard = {ship = s, silos = {silo({}), silo({{name = "solar-panel", count = 5}}), silo(load)}}
+  local t0, held = game.tick, {["processing-unit"] = 129, ["holmium-plate"] = 123}
+  assert(not X.unstick(yard, s, held) and up == 0); game.tick = t0 + X.QUIET
+  load[2].count = 80; assert(not X.unstick(yard, s, held), "something came"); game.tick = t0 + 2 * X.QUIET
+  assert(X.unstick(yard, s, held) and up == 1, "not the panels, those are somebody else's")
+  game.tick = t0 + 3 * X.QUIET; X.unstick(yard, s, s.all); game.tick = t0 + 5 * X.QUIET; assert(not X.unstick(yard, s, s.all), "nothing in it is lacking")
+  game.tick = t0
+end
 -- A list is not written anew while robots carry something to the silo.
 local point = {targeted_items_deliver = {}}
 local pad = {get_requester_point = function() return point end}

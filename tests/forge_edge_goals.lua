@@ -25,7 +25,7 @@ do
   local B = Config.BULLETS
   local tech = {[B] = {name = B, level = 8, prototype = {level = 7}}, ["planet-discovery-aquilo"] = {researched = false}}
   local list = {"a", B, "b", "mining-productivity-3"}
-  local s = {cfg = {bullet_level = 9}}
+  local s = {cfg = {bullets_to = 9}}
   assert(Config.bullets(s, list, tech) == list, "not before")
   tech["planet-discovery-aquilo"].researched = true
   local l = Config.bullets(s, list, tech)

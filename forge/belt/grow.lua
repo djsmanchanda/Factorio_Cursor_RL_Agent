@@ -518,37 +518,84 @@ end
 local PARTS = {["processing-unit"] = "c-processing/processing-unit", ["low-density-structure"] = "c-structure/low-density-structure", ["rocket-fuel"] = "c-rocketfuel/rocket-fuel"}
 -- What the rows of the first bus make and nobody there takes lies in the chests by the hundred. A chest that asks robots for it, and an arm on the lane that brings the same to the second bus. (Chips stood
 -- still for a third of the time for want of red circuits, and structures half of it for want of plastic, with four hundred and nine hundred of them in the chests and half of the machines for them at rest.)
+-- An arm and a chest beside one of these belts, and a pole for the arm: `give`, from the chest onto the belt, else from the belt into the chest.
+-- (The ground of the two is taken while a place for the pole is looked for: the search began on the tile of the arm, found it free every time, and no feeder was ever built.)
+local function beside(st, belts, give, chest)
+  local s = E.surface()
+  if not T.ready() then T.survey(s) end
+  for _, e in ipairs(belts) do
+    local belt = e.e
+    if belt and belt.valid and belt.type == "transport-belt" then for q = 1, 4 do if (R.DIR[q] - belt.direction) % 8 ~= 0 then
+      local x, y = e.x + R.DX[q], e.y + R.DY[q]
+      local ents = {{n = "fast-inserter", x = x, y = y, d = give and R.DIR[q] or (R.DIR[q] + 8) % 16}, {n = chest.n, x = x + R.DX[q], y = y + R.DY[q], ask = chest.ask, bar = chest.bar}}
+      local free = E.free(st, ents)
+      for _, z in ipairs(ents) do free = free and E.buildable(floor(z.x), floor(z.y), 1, 1) and s.count_entities_filtered{force = "player", position = {z.x, z.y}, radius = 0.4, limit = 1} == 0 end
+      if free then
+        local a, b = floor(x) * 4096 + floor(y), floor(ents[2].x) * 4096 + floor(ents[2].y)
+        st.occ[a], st.occ[b] = "feeder", "feeder"
+        local pole = E.spot(st, x, y, "medium-electric-pole", 3)
+        st.occ[a], st.occ[b] = nil, nil
+        if pole then ents[3] = pole; return ents end
+      end
+    end end end
+  end
+end
+local function lane_belts(st, id)
+  local out = {}
+  for _, u in ipairs(st.units) do if u.lane == id and u.done and not u.swap then for _, e in pairs(u.ents) do out[#out + 1] = e end end end
+  return out
+end
 local function feeder(st, a, item)
   st.fed = st.fed or {}
-  local s = E.surface()
   for _, D in ipairs(st.designs or {}) do for _, p in ipairs(D.rows or {}) do if p.key == a.kind and p.drawn then for _, l in pairs(p.row.inp or {}) do
     if l.id and l.id:sub(1, #item + 1) == item .. "@" and not st.fed[l.id] then
-      if not T.ready() then T.survey(s) end
-      for _, u in ipairs(st.units) do if u.lane == l.id and u.done and not u.swap then for _, e in pairs(u.ents) do
-        local belt = e.e
-        if belt and belt.valid and belt.type == "transport-belt" then for q = 1, 4 do if (R.DIR[q] - belt.direction) % 8 ~= 0 then
-          local x, y = e.x + R.DX[q], e.y + R.DY[q]
-          local ents = {{n = "fast-inserter", x = x, y = y, d = R.DIR[q]}, {n = "requester-chest", x = x + R.DX[q], y = y + R.DY[q], ask = {[item] = 200}}}
-          local free = E.free(st, ents)
-          for _, z in ipairs(ents) do free = free and E.buildable(floor(z.x), floor(z.y), 1, 1) and s.count_entities_filtered{force = "player", position = {z.x, z.y}, radius = 0.4, limit = 1} == 0 end
-          local pole = free and E.spot(st, x, y, "medium-electric-pole", 3)
-          if pole and not (floor(pole.x) == floor(x) and floor(pole.y) == floor(y) or floor(pole.x) == floor(ents[2].x) and floor(pole.y) == floor(ents[2].y)) then
-            st.fed[l.id] = true
-            ents[3] = pole
-            E.cover(st, ents[2].x, ents[2].y, 23)
-            local n = #st.units
-            E.emit(st, "feeder", ents)
-            forward(st, n)
-            E.log{event = "grow", area = a.key, step = "feeder", part = item, lane = l.id, units = 1}
-            return true
-          end
-        end end end
-      end end end
       st.fed[l.id] = true
-      E.log{event = "grow", area = a.key, step = "feeder", part = item, lane = l.id, why = "no room"}
+      local ents = beside(st, lane_belts(st, l.id), true, {n = "requester-chest", ask = {[item] = 200}})
+      if ents then
+        E.cover(st, ents[2].x, ents[2].y, 23)
+        local n = #st.units
+        E.emit(st, "feeder", ents)
+        forward(st, n)
+      end
+      E.log{event = "grow", area = a.key, step = "feeder", part = item, lane = l.id, why = not ents and "no room" or nil, units = ents and 1 or nil}
+      if ents then return true end
     end
   end end end end
 end
+-- The last four studies before the Edge take 5,500 packs of utility science and 3,500 of production science. Between the discovery of Aquilo and the first pack from there no study needs either one: the row
+-- for production packs stood still behind a full belt for a million ticks, long enough for five thousand of them, and then made two hundred in a hundred thousand while the labs waited for each.
+-- So they are laid by: an arm takes them off the belt into a chest, and another puts them back on from a chest that asks for them. While the labs eat them all they only pass through.
+local STORE = {["utility-science-pack"] = 28, ["production-science-pack"] = 18}
+local function store(st)
+  if st.cfg.pack_store == false or K.locked("requester-chest") or not (st.trips and settled(st)) then return end
+  st.stored = st.stored or {}
+  for item, slots in pairs(STORE) do if not st.stored[item] then
+    local belts
+    for _, D in ipairs(st.designs or {}) do
+      for _, x in pairs(D.exports or {}) do if x.item == item then belts = {}; for _, e in ipairs(x.run or {}) do belts[#belts + 1] = e end end end
+      for _, p in ipairs(D.rows or {}) do local l = p.spec and p.spec.product == item and p.drawn and p.row and p.row.out; if l and l.id then belts = belts or lane_belts(st, l.id) end end
+    end
+    if belts and #belts > 0 then
+      st.stored[item] = true
+      local take = beside(st, belts, false, {n = "passive-provider-chest", bar = slots})
+      local give
+      if take then
+        -- (each is claimed before the next is looked for)
+        for _, e in ipairs(take) do st.occ[floor(e.x) * 4096 + floor(e.y)] = "feeder" end
+        give = beside(st, belts, true, {n = "requester-chest", ask = {[item] = 200}})
+        for _, e in ipairs(take) do st.occ[floor(e.x) * 4096 + floor(e.y)] = nil end
+      end
+      if give then
+        local n = #st.units
+        for _, ents in ipairs{give, take} do E.cover(st, ents[2].x, ents[2].y, 23); E.emit(st, "feeder", ents) end
+        forward(st, n)
+      end
+      E.log{event = "grow", step = "store", part = item, why = not give and "no room" or nil, at = give and {take[2].x, take[2].y, give[2].x, give[2].y} or nil, belts = #belts}
+      return true
+    end
+  end end
+end
+G.store = store
 local function refineries(st, power_up)
   for _, D in ipairs(st.designs or {}) do local f = D.fuel
     if f and f.drawn and f.F and f.o and not f.more then
@@ -612,6 +659,7 @@ local function packs(st, open_line, power_up)
 end
 local function parts(st, open_line, power_up)
   if st.trips and settled(st) and lying(st, "rocket-fuel") < 300 and refineries(st, power_up) then return end
+  if store(st) then return end
   if not (st.trips and settled(st)) or game.tick - (st.parts_t or -1e9) < 7200 then return end
   local low = {}
   for item, key in pairs(PARTS) do
