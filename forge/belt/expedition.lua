@@ -1386,6 +1386,7 @@ local KEEP = {[Ship.AMMO] = Polar.stores[Ship.AMMO] + 100, rocket = Polar.stores
   superconductor = 60, ["holmium-plate"] = 100, ["carbonic-asteroid-chunk"] = 20, ["oxide-asteroid-chunk"] = 20, ["metallic-asteroid-chunk"] = 20}
 -- (`load`: on a supply stop. What was asked for stays, of the plates only what the machine still works up. A hold without a slot takes nothing more, and no silo sends anything: with burnt cells, gears and
 -- seven hundred plates in there the ship lay over home for 440,000 ticks, eighty-six rockets short, and the speed modules of the whole colony with it)
+function X.founded(st) for _, t in ipairs(st.trips or {}) do if t.world == "aquilo" then return t.col and t.col.landed or false end end return true end
 local function tidy(st, load)
   local h, pad = hub(st), st.pad
   if not (h and pad and pad.valid) or where(st) ~= (storage.world or "nauvis") then return false end
@@ -1394,7 +1395,9 @@ local function tidy(st, load)
   for _, g in pairs(st.ship.p.surface.find_entities_filtered{type = {"entity-ghost", "tile-ghost"}}) do need[g.ghost_name] = (need[g.ghost_name] or 0) + 1 end
   for _, i in ipairs(inv.get_contents()) do
     local n = i.name
-    local keep = load and n == "iron-plate" and (load[n] or 0) + 100 or max(KEEP[n] or 0, load and load[n] or 0)
+    -- (what the base takes stays aboard until it stands)
+    local kit = not load and PolarYard.KIT[n] and not X.founded(st) and PolarYard.KIT[n] or 0
+    local keep = load and n == "iron-plate" and (load[n] or 0) + 100 or max(KEEP[n] or 0, load and load[n] or 0, kit)
     local q = inv.get_item_count(n) - max(keep, (spare(st)[n] or 0) + (need[n] or 0))
     if (i.quality or "normal") == "normal" and q > 0 and below.can_insert{name = n, count = q} then
       pod = pod or h.create_cargo_pod()

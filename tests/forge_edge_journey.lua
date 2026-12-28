@@ -109,6 +109,6 @@ do
   ready, missing = true, {}; go(); assert(yard.edge_yard.step == "fly" and flown[2] == M.PLACE and not aq.col.guest)
   plat.last_visited_space_location, plat.speed = {name = M.PLACE}, 0
   yard.edge_yard.at = M.PLACE; go(); assert(yard.miles.edge and yard.edge_yard.step == "done")
-  plat.valid = false; go(); assert(made == 2 and yard.edge_lost == 1, "a lost one is built again")
+  plat.valid = false; go(); assert(made == 1, "it has arrived"); yard.miles.edge = nil; go(); assert(made == 2 and yard.edge_lost == 1, "a lost one is built again")
 end
 print("edge journey: ok")

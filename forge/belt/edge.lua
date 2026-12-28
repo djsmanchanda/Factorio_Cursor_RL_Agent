@@ -117,12 +117,13 @@ function M.tend(p, ents)
   return open, roles
 end
 local max = math.max
-M.stores = {[M.SHELL] = 900, rocket = 1300, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 40, ["repair-pack"] = 50}   -- (the pad on Aquilo takes twenty of the cells for its own reactors)
+M.stores = {[M.SHELL] = 1000, rocket = 1300, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 40, ["repair-pack"] = 50}   -- (the pad on Aquilo takes twenty of the cells for its own reactors)
 -- Allow for the first leg and the wait at Aquilo. Beyond it the measured burn is about 750 shells, 630 rockets and 5,100 magazines.
-M.need = {[M.SHELL] = 820, rocket = 800, [Ship.AMMO] = 6000, ["uranium-fuel-cell"] = 5, ["repair-pack"] = 20}
+M.need = {[M.SHELL] = 900, rocket = 800, [Ship.AMMO] = 6000, ["uranium-fuel-cell"] = 5, ["repair-pack"] = 20}
 -- Those were flown with the seventh level for bullets. Each one more saves a quarter of them (2,000 to Aquilo and back with the seventh, 1,450 with the eighth), and a rocket lifts a hundred.
 -- `level`: the next one to learn.
-local LOADS = {{10, 4600, 3700}, {9, 5800, 4700}, {0, M.stores[Ship.AMMO], M.need[Ship.AMMO]}}
+-- (With 5,800 and the eighth level two ships left Aquilo with 4,900: one arrived with 456, the other with none, and with 161 and 78 shells.)
+local LOADS = {{10, 5400, 4400}, {9, 6800, 5600}, {0, M.stores[Ship.AMMO], M.need[Ship.AMMO]}}
 function M.tune(level) for _, q in ipairs(LOADS) do if level >= q[1] then M.stores[Ship.AMMO], M.need[Ship.AMMO] = q[2], q[3]; return end end end
 -- It may leave when it is whole, every gun is loaded, what the last leg uses is aboard and the reactor runs with cells for the way.
 function M.ready(p, ents, roles)
@@ -363,7 +364,7 @@ local function sends(st) for _, t in ipairs(st.trips or {}) do if t.world == "aq
 -- Has the last study been learnt, and is everything ready on Aquilo? Then the ship that supplied it rests.
 function M.rest(st) return st.edge_yard ~= nil and E.force().technologies[M.TECH].researched and armed(st) end
 function M.yard(st, X)
-  if st.cfg.edge_yard == false or not st.cfg.edge or not (st.ship and st.ship.polar) or st.ship.edge or st.edge then return end
+  if st.cfg.edge_yard == false or not st.cfg.edge or not (st.ship and st.ship.polar) or st.ship.edge or st.edge or st.miles and st.miles.edge then return end
   local Yard, home = X.Yard, storage.world or "nauvis"   -- (nothing can be required while the game runs)
   local y, stock = st.edge_yard, st.stock_seen or {}
   if y and y.p and not y.p.valid then

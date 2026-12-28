@@ -567,6 +567,7 @@ end
 -- still for a third of the time, twelve hundred of them lay full in the chest at the first bus, and three quarters of the machines there rested.)
 -- The arms at the taps from the first rocket on: all that the mall makes comes through them. (Two in a second are thirty-eight hundred plates of copper in a hundred thousand ticks. The heat pipes for
 -- Aquilo take fifteen thousand: fifty of them were made in every twenty thousand ticks, and three flights waited for the rest.)
+-- (The one for green circuits is of the slowest kind, and the mall ate all it brought: the chest never held the hundred and fifty that a feeder takes, and blue chips lacked them for a million ticks.)
 local function strong(st, power_up)
   if K.locked("bulk-inserter") or not (st.crew_up and st.miles and st.miles.space) or game.tick - (st.strong_t or -1e9) < 7200 then return end
   st.strong_t = game.tick
@@ -582,11 +583,11 @@ local function strong(st, power_up)
     end
   end end
   for _, u in ipairs(st.units) do if u.done and not u.swap then for _, t in pairs(u.ents) do if t.tap and not STORE[t.tap] then
-    for _, a in pairs(u.ents) do if a.n == "fast-inserter" and math.abs(a.x - t.x) + math.abs(a.y - t.y) < 1.5 then list[#list + 1] = a end end
+    for _, a in pairs(u.ents) do if (a.n == "fast-inserter" or a.n == "inserter") and math.abs(a.x - t.x) + math.abs(a.y - t.y) < 1.5 then list[#list + 1] = a end end
   end end end end
   if #list == 0 then return end
   local n = #st.units
-  swap(st, "up-arms", list, {["fast-inserter"] = "bulk-inserter"})   -- (a kind of its own: tiers.lua counts every "up-tier" by its tag)
+  swap(st, "up-arms", list, {["fast-inserter"] = "bulk-inserter", inserter = "bulk-inserter"})   -- (a kind of its own: tiers.lua counts every "up-tier" by its tag)
   forward(st, n); power_up(st)
   E.log{event = "grow", area = "feeder", step = "strong arms", units = #list}
   return true

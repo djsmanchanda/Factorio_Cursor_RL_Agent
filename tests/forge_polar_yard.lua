@@ -152,6 +152,11 @@ assert(pod_sent and old_inv.items["holmium-plate"] == 0 and old_inv.items.superc
 Y.tick(st, X)
 assert(st.retired_hauler == nil)
 
+-- With all its rounds aboard and chips to spare the ship takes on what every base takes.
+do
+  local e = st.polar_yard and st.polar_yard.step
+  assert(Y.KIT.concrete == 1900 and Y.KIT["heat-pipe"] == 750 and not Y.KIT["iron-plate"], "its own machine would eat the plates")
+end
 -- Heat pipes for Aquilo are made from the day the ship is drawn until its first load is written.
 do
   local q = {cfg = {}, polar_yard = {}, trips = {{world = "vulcanus", col = {}}, {world = "aquilo"}}}

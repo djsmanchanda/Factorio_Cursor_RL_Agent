@@ -130,6 +130,30 @@ function Y.early(st)
   for _, t in ipairs(on and st.trips or {}) do if t.world == "aquilo" and t.col then on = false end end
   st.standing_early = on and Y.EARLY or nil
 end
+-- What every base on Aquilo takes by the rocket, whatever the ground is like: with all its rounds aboard the ship takes that up before the planet is found, as long as home has chips to spare. (Fourteen
+-- hundred of them lay idle for three hundred thousand ticks of that study, and then fifty-nine rockets went up one after the other for two hundred thousand.)
+Y.KIT = {concrete = 1900, ["heat-pipe"] = 750, ["steel-plate"] = 1000, ["electric-engine-unit"] = 200, ["refined-concrete"] = 120, substation = 16, ["requester-chest"] = 18, ["fast-inserter"] = 36,
+  roboport = 4, ["nuclear-reactor"] = 2, ["heat-exchanger"] = 3, ["steam-turbine"] = 6, ["chemical-plant"] = 5, ["solar-panel"] = 20, ["construction-robot"] = 28, ["logistic-robot"] = 20,
+  ["low-density-structure"] = 50, ["rocket-fuel"] = 50, superconductor = 60}
+Y.FREE = 12   -- slots that stay empty
+local function preload(st, X, y)
+  if st.cfg.aquilo_whole == false or st.cfg.aquilo_early == false then return end
+  local h = y.p.hub.get_inventory(HUB)
+  local list, ground = {}, {}
+  for n, q in pairs(Y.KIT) do local d = q - holds(y, n); if d > 0 and not K.locked(n) then list[n], ground[n] = q, d end end
+  local rich = (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= Y.SPARE and h.count_empty_stacks() > Y.FREE
+  if not next(list) or not rich or not Y.can(st, y) then
+    if (y.out.slots or 0) > 0 then X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out, {}, home()); y.ord_t = 0 end
+    publish(st, next(list) and ground or nil)
+    return
+  end
+  publish(st, ground)
+  others(st, X, y, ground, {})
+  if push(st, y, ground) or game.tick < (y.ord_t or 0) then return end
+  X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out, list, home())
+  y.ord_t = game.tick + 7200
+end
+Y.SPARE = 400
 -- Build and arm Polar in the background while Aquilo is being researched.
 function Y.tick(st, X)
   if st.retired_hauler then
@@ -230,7 +254,9 @@ function Y.tick(st, X)
       if not st.cfg.polar_solar and can and holds(y, "uranium-fuel-cell") < 16 and game.tick >= (y.ord_t or 0) then
         X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out, {["uranium-fuel-cell"] = Polar.stores["uranium-fuel-cell"]}, home())
         y.ord_t = game.tick + 7200
+        return
       end
+      preload(st, X, y)
       return
     end
     if can then
