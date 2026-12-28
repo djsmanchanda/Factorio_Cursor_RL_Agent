@@ -147,7 +147,8 @@ function M.liner_pick(st, t, holds)
       local min_lot = n == "electromagnetic-plant" and 1 or math.min(gap, 50)
       local stock = (t.col.stock_seen or {})[n] or 0
       if gap > 0 and stock >= min_lot then
-        local take = math.min(gap, stock, n == "electromagnetic-plant" and 1 or 200)
+        -- (all of the fiber in one rocket: five hundred pieces weigh a tonne)
+        local take = math.min(gap, stock, n == "electromagnetic-plant" and 1 or n == fiber and 500 or 200)
         return {name = n, target = holds(n) + take, amount = take}
       end
     end

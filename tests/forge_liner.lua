@@ -261,6 +261,15 @@ v.col.stock_seen = {}
 o.last, o.route, o.urged = 2, 0, nil
 visit("nauvis")
 assert(L.serves(st, g) and not o.p.paused and asked.gleba[G] == 200)
+-- What guns are made of comes beside the packs, not only when there are none.
+do
+  local Ex = require("exports"); local was = Ex.liner_pick
+  Ex.liner_pick = function(_, t) return t.world == "gleba" and {name = "carbon-fiber", target = 400, amount = 400} or nil end
+  st.pad = store{}; g.col.stock_seen, g.col.want, lacking[G], g.first = {[G] = 900}, {}, true, 1
+  o.last, o.route, o.urged = 1, 0, nil; visit("nauvis"); assert(L.serves(st, g))
+  assert(asked.gleba[G] == 900 and asked.gleba["carbon-fiber"] == 400, "both on one visit")
+  Ex.liner_pick, lacking[G] = was, nil
+end
 -- Everything is learnt: no flight for belts or packs.
 do
   st.pad = store{}; v.col.want, v.col.stock_seen = {pipe = 3}, {[P] = 900}

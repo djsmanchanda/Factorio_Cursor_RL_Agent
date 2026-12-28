@@ -390,7 +390,11 @@ local function serve(st, o, X)
     local back = there >= few and {[pack] = held + there} or {}
     local flux = there >= few and not pickup and flux_pick(st, view, t, X) or nil
     if flux then back[flux.name] = flux.target end
-    order(st, view, o.back, back, t.world, flux and min(few, flux.amount) or few, X)
+    -- (What guns and turrets are made of comes in a rocket of its own beside the packs. It had to wait for a visit with fewer than two hundred of them, and there was none: nine landings on Gleba in five hundred
+    -- thousand ticks, five hundred pieces of fiber there, and every processor and the last turret of the ship for the Edge waiting for it.)
+    local least = flux and min(few, flux.amount) or few
+    if exp and there >= few then back[exp.name] = exp.target; least = min(least, exp.amount) end
+    order(st, view, o.back, back, t.world, least, X)
   end
   if here == home() and o.multi then
     -- (packs are of no use to a colony whose silo cannot lift them yet; after ten minutes whatever came up has to do)
