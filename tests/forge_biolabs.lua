@@ -192,6 +192,15 @@ assert(plan() == "uranium processing" and st.bio_row and #st.bio_row.labs == 6 a
 assert(point.min == 360, "13 rockets and a stack for the nest: " .. tostring(point.min))
 tech["uranium-processing"] = {researched = true}
 assert(plan() == "research captivity" and B.first(st) == "captivity")
+do   -- until the row works no other study gets a pack from Gleba, but not for ever
+  local far, near = {research_unit_ingredients = {{name = "chemical-science-pack"}, {name = AG}}}, {research_unit_ingredients = {{name = "chemical-science-pack"}}}
+  assert(B.hold(st, far) and not B.hold(st, near))
+  st.bio_on = 1; assert(not B.hold(st, far)); st.bio_on = nil
+  st.cfg.biolabs_first = false; assert(not B.hold(st, far)); st.cfg.biolabs_first = nil
+  local was = game.tick
+  game.tick = was + B.HOLD + 1; assert(not B.hold(st, far), "a nest that is not to be had does not hold up the game")
+  game.tick, st.biolabs.hold_t = was, nil
+end
 tech.captivity = {researched = true}; recipes["capture-robot-rocket"], recipes["rocket-launcher"], recipes.lab, recipes.biolab = {enabled = true}, {enabled = true}, {enabled = true}, {enabled = true}
 left.bioflux = 360
 assert(plan() == "make capture rocket" and needs[1][1][2] == 1)

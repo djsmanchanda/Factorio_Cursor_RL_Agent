@@ -1323,6 +1323,12 @@ local function study(st)
   end
   local mod300 = game.tick % 300 < st.cfg.plan_every
   if cur_res and not mod300 then return end
+  local function held(t)
+    if not (st.cfg.biolabs and st.cfg.biolabs_early) then return false end
+    for _, n in ipairs(K.road({}, {"captivity", "biolab", "effect-transmission"})) do if n == t.name then return false end end
+    return Biolabs.hold(st, t)
+  end
+  if cur_res and held(cur_res) then f.research_queue = {}; cur_res, st.study_i = nil, nil end
   -- a new game goes straight for blue science and from there for robots: one after the other, whatever else the build could use. What was begun while
   -- the packs for the next of them were not there yet keeps its progress and waits
   local begun = st.hand and st.cfg.known
@@ -1374,6 +1380,7 @@ local function study(st)
   end
   local function spared(t)
     if st.biolabs and st.biolabs.goal == t.name then return false end
+    if held(t) then return true end
     if unfinished_goal and st.hand then
       local uses_outer = false
       for _, g in pairs(t.research_unit_ingredients or {}) do if X.OUTER[g.name] then uses_outer = true; break end end
@@ -1413,7 +1420,7 @@ local function study(st)
     return true
   end
   local bio = st.hand and st.campus_t and Biolabs.first(st)
-  if bio and (open(bio, true) and take(bio, -1)) then return end
+  for _, n in ipairs(bio and K.road({}, {bio}) or {}) do if open(n, true) and take(n, -1) then return end end
   if st.cfg.known then
     -- of the first few that can start, the cheapest: all of them are needed, and a short one pays back soonest
     local pick, price, seen = nil, nil, 0

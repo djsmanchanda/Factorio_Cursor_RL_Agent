@@ -13,7 +13,7 @@ local ok_exp, Exports = pcall(require, "exports")
 local Biolabs = require("biolabs")
 Exports = ok_exp and Exports or {}
 local L = {}
-local max, min, ceil = math.max, math.min, math.ceil
+local max, min, ceil, floor = math.max, math.min, math.ceil, math.floor
 local PACKS, FEW, SMALL, HOLD, TILE, STARTER = 1000, 200, 50, 20, "space-platform-foundation", "space-platform-starter-pack"
 
 local function home() return storage.world or "nauvis" end
@@ -396,11 +396,17 @@ function L.tick(st, X)
     local two = st.twin and st.twin.e and st.twin.e.valid
     if next(want) and st.silo.use_transitional_requests ~= false and (two or not busy(st)) then
       o.all = want
-      if X.unstick then X.unstick(view, o, {}, 1) end
+      -- (half a rocket of a kind, or all that is missing of it, and as it is only at the very end: pieces of platform come out of the workshop one by one, and six rockets went up with four to twenty-eight)
+      local mass, least = 0, {}
+      for n, q in pairs(want) do
+        local w = prototypes.item[n].weight
+        mass, least[n] = mass + q * w, max(1, min(q, floor(500000 / w)))
+      end
+      if X.unstick and mass <= 500000 then X.unstick(view, o, {}, 1) end
       if game.tick >= (o.ord_t or 0) then
         local list = {}
         for n, q in pairs(want) do list[n] = q + X.holds(view, n) end
-        X.orders(view, o.out, list, home())
+        X.orders(view, o.out, list, home(), least)
         o.ord_t = game.tick + 7200
       end
     elseif o.ord_t then X.orders(view, o.out, {}, home()); o.ord_t, o.out.key = nil, nil end

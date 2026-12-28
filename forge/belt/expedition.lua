@@ -1712,11 +1712,15 @@ local function worth(st, t)
   -- With no further mining strip, the last batch may never reach the usual dispatch quantity.
   if n >= (t.first and not t.col.no_strip and P.LOAD or 200) and holds(st, P.PACK) < P.LOAD and demand(st, P.PACK) >= 200 then return true end
   -- whatever it is, after ten minutes somebody is standing about for want of it
-  t.want_t = next(t.col.want or {}) and (t.want_t or game.tick) or nil
+  -- (Better machines for what works already come along with a flight, they are no reason for one: of seven flights to the outer planets three went to Fulgora with modules alone, sixty thousand ticks
+  -- each, while the labs stood without what lay on Gleba.)
+  local lacks = false
+  for n in pairs(t.col.want or {}) do lacks = lacks or not n:find("%-module") end
+  t.want_t = lacks and (t.want_t or game.tick) or nil
   if t.want_t and game.tick - t.want_t > 36000 then return true end
   local reserve = P.reserve and P.reserve(t.col) or {}
   for item, q in pairs(t.col.want or {}) do
-    if q >= ((P.SPARE[item] or 0) + (reserve[item] or 0)) / 2 then return true end
+    if not item:find("%-module") and q >= ((P.SPARE[item] or 0) + (reserve[item] or 0)) / 2 then return true end
   end
   return false
 end

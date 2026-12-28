@@ -1,7 +1,7 @@
 <!-- Path: forge/belt/BIOLABS.md | Purpose: Describe the opt-in one-lab experiment, its supply limits and evidence. -->
 # One biolab on Nauvis
 
-Set `"biolabs": true` and `"industrial_exports": true` on a belt campaign that includes Gleba and Aquilo. The experiment defaults to off. It waits for Aquilo discovery and agricultural science in a home lab. It can therefore affect later research only. It cannot shorten the discovery itself.
+Set `"biolabs": true` and `"industrial_exports": true` on a belt campaign that includes Gleba and Aquilo. The experiment defaults to off. With `biolabs_early` (the default since 2026-12-28) captivity and the biolab are studied with the first agricultural packs, and until the row works no other study gets any (`B.hold`, at most 500,000 ticks; `biolabs_first = false` lets them share). With `biolabs_early = false` it waits for the discovery of Aquilo and affects later research only.
 
 **The remaining manual boundary is a real spawner capture.** Forge can prepare the ammunition and launcher. It does not choose a nest, shoot it, feed a captured spawner or deliver eggs. A campaign with no such intervention stops this experiment at or before `capture-spawner required`. The rest of the campaign has no dependency on the experiment.
 

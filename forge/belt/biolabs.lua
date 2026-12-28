@@ -73,7 +73,7 @@ local function stage(st, b)
       and not c.cold_t and not c.egg_t
       and live(r.rich) and r.rich.get_item_count(FLUX) >= 5
       and live(r.science) and r.science.get_item_count(FLUX) >= 2
-      and r.flux.get_output_inventory().get_item_count(FLUX) >= 8
+      and r.flux.get_output_inventory().get_item_count(FLUX) >= (st.cfg.biolabs_early and 3 or 8)   -- (at eight it let go of forty-four in sixty thousand ticks; the row takes three hundred and sixty)
     a.set_filter(2, supply and FLUX or nil)
     b.tap = supply and "collecting" or "reserved for colony"
     return
@@ -98,7 +98,7 @@ function B.pick(st, t, holds, science)
   if n >= min(FEED, b.want) then return {name = FLUX, target = holds(st, FLUX) + n, amount = n} end
 end
 
-function B.overdue(st) local b = st.biolabs; return b and b.lies and game.tick - b.lies > 18000 or false end
+function B.overdue(st) local b = st.biolabs; return b and b.lies and game.tick - b.lies > (st.cfg.biolabs_early and 6000 or 18000) or false end
 
 -- The liner calls at Gleba anyway and never flies for this alone.
 function B.liner_pick(st, t, holds)
@@ -254,6 +254,20 @@ function B.first(st)
   if not st.cfg.biolabs or not b or not b.goal then return end
   if known("planet-discovery-aquilo") then return end    -- (the ship's weapon studies come first there; `goal` is taken up behind them)
   return st.cfg.biolabs_early and b.goal or nil
+end
+-- Until the row works, no other study gets a pack from Gleba. An ordinary lab does with one what a biolab does with a third of it, and in the same time a sixth of the work: 52 of them paid some ten
+-- thousand packs and nine hundred thousand ticks for the 6,500 units between the first load and the discovery of Aquilo. (The one game that had the row early let two studies of that way eat beside
+-- its own: captivity known 150,000 ticks after the first load, the biolab 510,000 after that.) Not for ever: a nest that is not to be had must not hold up the game.
+B.HOLD, B.RAISE = 500000, 150000
+function B.hold(st, t)
+  local b = st.biolabs
+  if not st.cfg.biolabs or not st.cfg.biolabs_early or st.cfg.biolabs_first == false or not b or st.bio_on or known("planet-discovery-aquilo") then return false end
+  if not (st.outer_in and st.outer_in[AG]) or b.step == "no free joint lab row" or b.step and b.step:find("^too late") then return false end
+  b.hold_t = b.hold_t or game.tick
+  if known(LAB) then b.known_t = b.known_t or game.tick end
+  if game.tick - b.hold_t > B.HOLD or b.known_t and game.tick - b.known_t > B.RAISE then return false end
+  for _, g in pairs(t.research_unit_ingredients or {}) do if g.name == AG then return true end end
+  return false
 end
 local function gate(st)
   if known("planet-discovery-aquilo") then return true end
