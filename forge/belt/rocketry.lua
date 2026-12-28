@@ -9,7 +9,7 @@ local BOX, REQ, ARM = "passive-provider-chest", "requester-chest", "fast-inserte
 local PLANTS, BENCHES = 2, 3
 
 local function bound(st)
-  if st.cfg.rocketry == false or st.rocketry and st.fuel_tap or not (st.robots_up and st.trips) then return false end
+  if st.cfg.rocketry == false or st.rocketry and st.fuel_tap and st.powder or not (st.robots_up and st.trips) then return false end
   local polar = false
   for _, t in ipairs(st.trips) do
     if t.world == "aquilo" then polar = true
@@ -57,10 +57,27 @@ function M.bench(g)
   return list
 end
 
-local function draw(st)
+local function wells(st)
   local water = {}
   for _, l in ipairs{st.D2 and st.D2.acid and st.D2.acid.water or false} do for _, p in ipairs(l or {}) do water[#water + 1] = p end end
   for _, p in ipairs(st.D2 and st.D2.rows or {}) do for _, q in ipairs(p.water or {}) do water[#water + 1] = q end end
+  return water
+end
+-- Two plants more once the first ones stand. (A ship for the Edge takes 3,600 explosives, the rockets for every flight to Aquilo a thousand and more, and two plants make 1,700 in a hundred thousand ticks:
+-- that ship had steel and cable for its shells aboard and not one shell for 800,000 ticks.)
+local function more(st)
+  if not st.rocketry then return false, "the first ones" end
+  T.survey(E.surface())
+  local water, n = wells(st), 0
+  for _ = 1, PLANTS do
+    local e = D.sip(st, water, "explosives", {coal = 40, sulfur = 40}, 5, "chemical-plant")
+    if e then n = n + 1; for _, q in ipairs(e) do if q.n == REQ or q.n == BOX then E.cover(st, q.x, q.y, 23) end end; E.emit(st, "rocketry", e) end
+  end
+  if n == 0 then return false, "no water" end
+  return true, n
+end
+local function draw(st)
+  local water = wells(st)
   local parts = {}
   local tap = off(st, "sulfur", 4)
   if not tap then return false, "no sulfur" end
@@ -104,5 +121,6 @@ function M.tick(st)
   if not bound(st) then return end
   try(st, "rocketry", draw)
   try(st, "fuel_tap", fuel)
+  if st.rocketry then try(st, "powder", more) end
 end
 return M

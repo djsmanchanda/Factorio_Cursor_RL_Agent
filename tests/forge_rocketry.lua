@@ -25,5 +25,6 @@ assert(due(), "a planet that was given up holds nothing back")
 locked.rocket = true; assert(not due()); locked.rocket = nil
 st.cfg.rocketry = false; assert(not due()); st.cfg.rocketry = nil
 st.rocketry = true; assert(due(), "solid fuel is tapped by itself, and the ground is surveyed first: after a reload there is no map yet")
-st.rocketry, st.fuel_tap = true, true; assert(not due()); st.rocketry, st.fuel_tap = nil, nil
+st.rocketry, st.fuel_tap = true, true; st.next_powder = nil; assert(due(), "two more plants once the first ones stand")
+st.powder = true; assert(not due()); st.rocketry, st.fuel_tap, st.powder = nil, nil, nil
 st.trips = {v}; assert(not due(), "no flight to Aquilo")

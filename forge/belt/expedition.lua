@@ -921,7 +921,10 @@ local function rows(sec, list, from, least, ahead, st)
   -- (a rocket begins only when all of its smallest load lies where robots see it. Home keeps some five hundred plates there and was asked for a thousand at a time: they never came)
   local net = st.silo and st.silo.valid and st.silo.surface.find_logistic_network_by_position(st.silo.position, st.silo.force)
   if net and not least and from == (storage.world or "nauvis") and st.cfg and st.cfg.ready_first ~= false then
-    local ready = X.ready_first(list, function(n) return holds(st, n) end, function(n) return net.get_item_count(n) end, function(n) return max(1, floor(LIFT / prototypes.item[n].weight)) end)
+    local ready = X.ready_first(list, function(n) return holds(st, n) end, function(n) return net.get_item_count(n) end, function(n)
+      -- (explosives are never there by the five hundred: a hundred of them fly with whatever else is on the list)
+      return n == "explosives" and 100 or max(1, floor(LIFT / prototypes.item[n].weight))
+    end)
     if ready then local some = {}; for _, n in ipairs(names) do if ready[n] then some[#some + 1] = n end end; names = some end
   end
   for _, n in ipairs(names) do
