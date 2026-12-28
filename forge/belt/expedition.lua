@@ -1809,6 +1809,9 @@ local function return_load(st, t, pack, n)
   local crew = h and not h.away and st.cfg.export_first ~= true and not Handoff.spare(t.col, C.PLANET[t.world])
   local starving = X.starved(st, pack)
   local science = not crew and n >= (starving and SMALL or 200)
+  -- (an order of bioflux that has lain there for five minutes goes before even that, once: three urgent flights in a row left it behind, and the captured nest starved)
+  local fed = not crew and Biolabs.overdue(st) and Biolabs.pick(st, t, holds, n)
+  if fed then return 0, fed end
   if science and starving and s.urgent_pack == pack then return n + holds(st, pack) end
   local export = Exports.pick(st, t, holds, game.tick) or Biolabs.pick(st, t, holds, n)
   return not export and science and n + holds(st, pack) or 0, export

@@ -93,10 +93,12 @@ function B.pick(st, t, holds, science)
   local b = st.biolabs
   if not b or (b.want or 0) <= 0 then return end
   -- (packs come first, but not every time: there are always two hundred of them, and a full order of bioflux lay there for 210,000 ticks)
-  if science >= 200 and not (b.lies and game.tick - b.lies > 18000) then return end
+  if science >= 200 and not B.overdue(st) then return end
   local n = min(b.want - holds(st, FLUX), t.col.stock_seen[FLUX] or 0)
   if n >= min(FEED, b.want) then return {name = FLUX, target = holds(st, FLUX) + n, amount = n} end
 end
+
+function B.overdue(st) local b = st.biolabs; return b and b.lies and game.tick - b.lies > 18000 or false end
 
 -- The liner calls at Gleba anyway and never flies for this alone.
 function B.liner_pick(st, t, holds)
@@ -357,7 +359,7 @@ local function progress(st, b, needs, left, pressed)
   if not known("effect-transmission") then b.goal = "effect-transmission" end
   if not known(LAB) then b.goal = LAB end
   -- What does not age is laid in while that is studied: eggs come last, for as many labs as the rest is there for.
-  if b.rockets < 2 * rest and b.bioflux >= 20 + food(st) then order(ROCKET, 2 * rest) end
+  if b.rockets < 2 * rest and b.bioflux >= 20 + food(st) then order(ROCKET, min(2 * rest, floor((b.bioflux - food(st)) / 20))) end   -- (never of the nest's own food)
   if count("lab") < rest then order("lab", rest) end
   if not known(LAB) then return "research biolab" end
   -- (home keeps fifty cells and no more: the ore for the others counts, one piece of uranium-235 for ten. Waited for as cells they never came, with ninety-two pieces lying there)

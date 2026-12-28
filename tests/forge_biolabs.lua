@@ -219,6 +219,9 @@ do
   b.lies = game.tick - 18001; assert(B.pick(st, t, have, 900).amount == 130)
   t.col.stock_seen.bioflux = 60; assert(not B.pick(st, t, have, 0), "a handful is not worth it")
   b.want, b.lies = want, lies
+  left.bioflux, game.tick, st.capture.food = 105, was + 60, 40; plan()
+  local made; for _, q in ipairs(needs) do if q[1][1] == "capture-robot-rocket" then made = q[1][2] end end
+  assert(made == 2, "of a hundred and five, sixty are the nest's: " .. tostring(made)); left.bioflux, game.tick, st.capture.food = 240, was, nil; plan()
 end
 tech.biolab, tech["effect-transmission"] = {researched = true}, {researched = true}
 left["capture-robot-rocket"], left.bioflux, left.lab, left["refined-concrete"], left["uranium-235"], left["uranium-fuel-cell"] = 12, 0, 6, 200, 18, 100
