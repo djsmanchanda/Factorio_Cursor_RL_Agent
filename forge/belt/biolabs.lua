@@ -340,6 +340,7 @@ local function progress(st, b, needs, left, pressed)
   local function count(n) return left[n] or 0 end
   -- (put before the mall by `gear`, at every look and not one in ten: with fifty eggs at home, which rot, the first of these labs came 64,000 ticks later)
   b.bioflux, b.rockets, b.eggs, b.uranium, b.cells = count(FLUX), count(ROCKET), count(EGG), count("uranium-235"), count(FUEL)
+  b.launchers = count("rocket-launcher")
   b.captured = known("biter-egg-handling")
   local asked = 0
   for _, q in ipairs(st.bio_row and st.bio_row.labs or {}) do if q.asked then asked = asked + 1 end end

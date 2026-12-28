@@ -158,7 +158,8 @@ end
 -- was chosen to the day it was his, and again from 3.0 million ticks on.)
 local function made(st, h, A)
   local b = st.biolabs
-  return not b or b.rockets == nil or b.rockets > 0 or A.count(h, ROCKET) > 0
+  if not b or b.rockets == nil then return true end
+  return (b.rockets > 0 or A.count(h, ROCKET) > 0) and ((b.bioflux or 0) + A.count(h, FLUX) >= 40) and ((b.launchers or 1) > 0 or A.count(h, GUN) > 0)
 end
 function STEP.kit(st, h, A, j)
   j.ready = made(st, h, A)

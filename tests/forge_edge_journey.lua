@@ -128,6 +128,14 @@ do
   missing = {["cargo-bay"] = 2, [M.GUN] = 4}; go(); assert(asked2.list["cargo-bay"] == 2 and not asked2.list[M.GUN])
   cargo["cargo-bay"], missing = 1, {["cargo-bay"] = 1, [M.GUN] = 4}; go(); assert(asked2.list["cargo-bay"] == 2 and published["cargo-bay"] == 1, "one aboard, one to come"); cargo["cargo-bay"] = nil
   missing, open = {[M.GUN] = 4}, 4; go(); assert(yard.edge_yard.step == "stock" and asked2.list["steel-plate"] and asked2.list["uranium-fuel-cell"] == 6 and asked2.list["firearm-magazine"] == M.stores["firearm-magazine"])
+  do   -- once railguns are known shells come first, and out of the last chips
+    local force, chips = package.loaded.engine.force, yard.stock_seen["processing-unit"]
+    package.loaded.engine.force = function() local f = force(); f.recipes = {[M.SHELL] = {enabled = true}}; return f end
+    yard.stock_seen["processing-unit"], asked2 = 200, nil
+    go(); assert(asked2.list["steel-plate"] and asked2.list["copper-cable"] and not asked2.list["firearm-magazine"], "nothing but what shells are made of")
+    yard.stock_seen["processing-unit"], asked2 = 50, nil; go(); assert(not (asked2 and asked2.list["steel-plate"]), "not the very last ones")
+    package.loaded.engine.force, yard.stock_seen["processing-unit"] = force, chips
+  end
   for n, q in pairs(M.stores) do cargo[n] = q end
   go(); assert(yard.edge_yard.step == "stock" and #flown == 0 and not M.tick(yard, X2), "the last study is not learnt")
   tech.researched = true; go(); assert(#flown == 0, "no guns yet")

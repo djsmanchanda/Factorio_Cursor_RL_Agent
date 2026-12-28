@@ -182,6 +182,8 @@ M.made = {M.SHELL, "rocket"}
 -- before the final ingredient arrives, leaving neither assembler able to put its product back.
 -- (A hundred at a time were nine rounds of three rockets that each held a part of one, for the shells alone. The nine bays of this hull take more.)
 M.BATCH = 250
+-- (Shells are what it waits for last, and need nothing but a railgun's study to begin: more of what they are made of lies ready, as long as there is room.)
+M.SHELLS, M.LOW = 500, 100
 -- `room`: free slots of the hold. A batch is no bigger than what it leaves one of them free with.
 local function slots(parts, runs, holds)
   local n = 0
@@ -195,11 +197,13 @@ function M.materials(want, holds, room)
   local list = {}
   for n, q in pairs(want) do list[n] = q end
   for _, n in ipairs(M.made) do
-    local k = math.min(M.BATCH, (want[n] or 0) - holds(n))
+    local k = math.min(n == M.SHELL and M.SHELLS or M.BATCH, (want[n] or 0) - holds(n))
+    -- (What is made takes room as well. With 890 shells, a full batch beside them and not one slot free neither machine could lay down another for 70,000 ticks.)
+    local each = prototypes.item and prototypes.item[n] and prototypes.item[n].stack_size or 100
     list[n] = nil
     if k > 0 then
       local parts, gives = M.recipe(n)
-      while room and k > 10 and slots(parts, math.ceil(k / gives), holds) > math.max(1, room - 1) do k = math.ceil(k / 2) end
+      while room and k > 10 and slots(parts, math.ceil(k / gives), holds) + (n == M.SHELL and math.ceil(k / each) or 0) > math.max(1, room - 1) do k = math.ceil(k / 2) end
       if room then room = room - slots(parts, math.ceil(k / gives), holds) end
       for _, g in ipairs(parts) do list[g[1]] = (list[g[1]] or 0) + math.ceil(k / gives) * g[2] end
     end
@@ -498,6 +502,17 @@ function M.yard(st, X)
       if short then full["uranium-fuel-cell"] = 6 end
       if not short then gift(st, full) end
       list = lack(v, X, full)
+      -- Once railguns are known and little is left to make shells of, that comes before everything else and out of the last chips: a rocket lifts what a hundred of them are made of. (Below 450 chips nothing came
+      -- up. The hold had 98 of its shells for 160,000 ticks, with eight thousand pieces of cable at home, and the ship left that much after the guns were ready and the last study was through.)
+      if holds(M.SHELL) < want[M.SHELL] and (E.force().recipes or {})[M.SHELL] and E.force().recipes[M.SHELL].enabled then
+        local need, low = {}, false
+        for _, g in ipairs(M.recipe(M.SHELL)) do
+          need[g[1]] = full[g[1]]
+          low = low or holds(g[1]) < math.min(M.LOW, want[M.SHELL] - holds(M.SHELL)) * g[2]
+        end
+        local first = low and lack(v, X, need)
+        if first then list, can = first, can or (stock["processing-unit"] or 0) >= M.LOW end
+      end
       for n, q in pairs(list or {}) do ground[n] = q - holds(n) end
       if not list and not short and learnt and armed(st) then
         X.orders(v, y, {}, home)
