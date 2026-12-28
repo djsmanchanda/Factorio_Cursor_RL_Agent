@@ -2322,6 +2322,7 @@ function X.tick(st)
   if not st.cfg.planets or not (st.silo and st.silo.valid) then return end
   receive(st)
   if (game.tick - st.t0) % 600 == 0 then
+    if st.ship and st.ship.polar or st.polar_yard then Polar.tune(E.force().technologies["physical-projectile-damage-7"].level) end
     for _, world in ipairs(st.cfg.planets) do if world == "aquilo" then Nuclear.tick(st); Rocketry.tick(st) end end
   end
   if not (st.miles.space or st.cfg.bench == "planets") then

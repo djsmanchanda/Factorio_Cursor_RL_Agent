@@ -82,6 +82,14 @@ do
   assert(go() and log.area == cell.key and log.part == "utility-science-pack" and util.step == 0 and frame.step == 0)
   cell.busy, cell.step, util.miss = 0.99, 0, {}
   assert(not go(), "full outlets")
+  -- A row full of productivity modules that never rests gets speed into half of its slots, once.
+  st.areas = {}
+  locked["productivity-module"] = nil
+  local frames = add("c-structure/low-density-structure", "c-structure", "low-density-structure", 0.99, nil, "assembling-machine-3", "low-density-structure")
+  frames.step, st.stock_seen["low-density-structure"] = 2, 0
+  assert(go() and log.area == frames.key and log.step == "half for speed" and mods[#mods].item == "speed-module" and frames.mixed)
+  frames.busy = 0.99; assert(not go())
+  locked["productivity-module"] = true
   st.areas, st.designs, st.trips, st.cfg.grow_blend, st.cfg.planets = old, nil, nil, 1, nil
 end
 -- A row behind a piece that was put off for later is learnt all the same, and that piece as soon as it stands. Fuel for rockets is raised as soon as there is a silo.

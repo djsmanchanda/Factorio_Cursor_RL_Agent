@@ -60,7 +60,7 @@ local function fission(ents, advance)
     end
     put("cargo-bay", 4, 2, N); put("cargo-bay", 8, 2, N)
     -- (and three more behind them: what the works out there are made of filled three flights of a hundred and seventy thousand ticks each)
-    for y = 2, 10, 4 do put("cargo-bay", 12, y, N) end
+    for x = 12, 16, 4 do for y = 2, 10, 4 do put("cargo-bay", x, y, N) end end
     -- (Its last machine makes most of the rockets, see `brew` in expedition.lua: the better kind with modules is three times as fast.)
     if not K.locked("automation-3") then for _, e in ipairs(ents) do if e.recipe == Ship.AMMO then e.n, e.mods = "assembling-machine-3", 4 end end end
   end
@@ -224,6 +224,13 @@ P.spare = {["transport-belt"] = 4, ["repair-pack"] = 20, ["space-platform-founda
 function P.reach(p, roles) return Ship.reach(p, roles.water and math.max(0, roles.water.get_fluid_count("water") - 250) or 0) end
 -- (Seventeen round trips with the best explosives took 260 to 730 rockets, and the last three hundred cost thirty thousand ticks at home each time)
 P.ENOUGH = 1200
+-- Magazines by how much damage bullets have learnt to do: there and back it was 2,000 with the seventh level and 1,450 with the eighth. (It never left with less than 2,400, half of them for nothing, and a
+-- rocket lifts a hundred.) `level`: the next one to learn.
+local AMMO = Ship.AMMO
+local LOADS = {{10, 1700, 1600}, {9, 2100, 2000}, {0, P.stores[AMMO], P.least[AMMO]}}
+function P.tune(level)
+  for _, q in ipairs(LOADS) do if level >= q[1] then P.stores[AMMO], P.least[AMMO] = q[2], q[3]; return end end
+end
 function P.floor()
   local t = E.force and E.force().technologies["stronger-explosives-5"]
   return t and t.researched and P.ENOUGH or P.least.rocket

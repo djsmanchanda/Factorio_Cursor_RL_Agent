@@ -215,7 +215,7 @@ local function settled(st)
   return true
 end
 local function known() local st = storage.F; return st and st.miles.utility and not K.locked("speed-module-2") and settled(st) and 2 or 1 end
-local function speed_up(st, list, k) E.modules(st, "up-speed", list, MODULE[k or 1]) end
+local function speed_up(st, list, k, n) E.modules(st, "up-speed", list, MODULE[k or 1], nil, n and function() return n end) end
 local function swap(st, kind, list, to)
   if #list == 0 then return end
   E.upgrade(st, kind, list, to)
@@ -405,7 +405,7 @@ local function prods(st)
         E.log{event = "grow", area = key, step = improve(st, a), units = #st.units - n0}
         return
       end
-      for _, r in ipairs(a and a.work or {}) do
+      for _, r in ipairs(a and not a.mixed and a.work or {}) do
         local m = (r.e and r.e.valid) and r.e or s.find_entity(r.n, {r.x, r.y})
         if m and m.name == "assembling-machine-3" and slots < 16 and few(m) then list[#list + 1] = {n = m.name, x = r.x, y = r.y, e = m}; slots = slots + #m.get_module_inventory() end
       end
@@ -541,7 +541,12 @@ local function raise(st, root, part, spent, open_line, power_up)
     local a, lane = culprit(st, root, {}, spent)
     if not a and not lane then return end
     local n, what = #st.units, nil
-    if lane then widen(st, lane); what = "belts"
+    -- (a row that never rests with productivity modules in all four slots gets speed into two of them. Structures stood at 1,270 in a hundred thousand ticks like that, with 1,900 before, and none lay
+    -- there for the ship to Aquilo)
+    if a and YIELDS[a.key] and thrifty(st) and a.work[1].n == "assembling-machine-3" and a.busy >= 0.9 and not a.mixed then
+      a.mixed, what = true, "half for speed"
+      speed_up(st, a.work, 1, 2)
+    elseif lane then widen(st, lane); what = "belts"
     elseif a.step < (a.work[1].recipe and a.work[1].n:find("^assembling") and 2 or most) then what = improve(st, a, open_line) end
     if what then
       forward(st, n)

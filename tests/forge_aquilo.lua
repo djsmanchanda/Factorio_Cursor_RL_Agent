@@ -52,7 +52,7 @@ local function check(nuclear)
       end
     end
   end
-  assert((roles.reactor ~= nil) == nuclear and bays == (nuclear and Ship.BAYS + 3 or 0))
+  assert((roles.reactor ~= nil) == nuclear and bays == (nuclear and Ship.BAYS + 6 or 0))
   if nuclear then
     assert(roles.water and roles.melt and roles.feed and roles.boiler and roles.turbine0)
     local inv = {get_item_count = function() return 3200 end}
@@ -100,6 +100,12 @@ assert(not Config.past_goal(damage, goals), "finish the requested level even aft
 damage.level = 8
 assert(Config.past_goal(damage, goals), "the next damage level cannot preempt the way to Aquilo")
 assert(not Config.past_goal(damage, {"other", damage.name}), "an explicit last goal can repeat")
+do   -- fewer magazines as bullets do more
+  local A = Ship.AMMO
+  P.tune(7); assert(P.stores[A] == 2500 and P.least[A] == 2400)
+  P.tune(9); assert(P.stores[A] == 2100 and P.least[A] == 2000)
+  P.tune(11); assert(P.least[A] == 1600); P.tune(0)
+end
 local custom = Config.load{planets={"aquilo"},goals={"custom"}}
 assert(Config.research_goals{cfg=custom}==custom.goals and #custom.goals==1)
 print("ok")
