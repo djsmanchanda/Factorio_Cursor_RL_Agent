@@ -180,4 +180,19 @@ do
   assert(not go(), "silos have to be quick")
 end
 storage.F = nil
+-- Two more refineries stand in the bay beside the first two and touch the rows of the right fluid only.
+do
+  local B = require("blocks")
+  local F = {ent = function(_, n, x, y, d, w, h) return {n = n, x = x, y = y, d = d or 0, w = w or 1, h = h or 1} end}
+  local occ = {}
+  local function add(list) for _, e in ipairs(list) do for x = e.x, e.x + e.w - 1 do for y = e.y, e.y + e.h - 1 do
+    local k = x .. "," .. y; assert(not occ[k], e.n .. " on " .. tostring(occ[k] and occ[k].n) .. " at " .. k); occ[k] = e end end end end
+  local o = B.fuel(F)
+  add(o.pipes); add(o.machines); add(o.belt); add(B.more_fuel(F))
+  for _, c in ipairs{16, 22} do
+    for dx, q in pairs{[1] = 0, [-1] = 2} do assert(occ[c - dx .. "," .. q].n == "pipe") end   -- water above its tunnel, crude above its pipe
+    assert(occ[c .. ",12"].n == "pipe" and occ[c - 2 .. ",14"].n == "pipe" and occ[c + 2 .. ",10"].n == "pipe", "light, heavy and gas")
+  end
+  for p = 5, 24 do assert(occ[p .. ",10"].n == "pipe") end
+end
 print("ok")

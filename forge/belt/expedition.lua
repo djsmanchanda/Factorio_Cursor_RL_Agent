@@ -1550,13 +1550,25 @@ local PACK_LOAD = 1000
 -- The pad asks for 400. Do not request another rocket for a full pad
 -- on a supply visit. Old science in the hold can displace an entire kit.
 local function on_pad(st, pack) return st.pad and st.pad.valid and st.pad.get_inventory(defines.inventory.cargo_landing_pad_main).get_item_count(pack) or 0 end
+-- The way to Aquilo takes three thousand of Fulgora's packs in its last study alone, and those keep: they are laid by from the day all inner planets send some. (With both ships at Gleba two loads came in
+-- six hundred thousand ticks. The labs did other things, and Gleba's own packs rotted beside them.) `short`: is a load of it worth the next flight?
+local STATIC = "electromagnetic-science-pack"
+function X.hoard(st, pack)
+  local f = pack == STATIC and E.force and E.force()
+  local t = f and f.technologies and f.technologies["planet-discovery-aquilo"]
+  return t and not t.researched and X.bright(st) or false
+end
+function X.short(st, pack)
+  local o = st.liner
+  return X.hoard(st, pack) and on_pad(st, pack) + holds(st, pack) + (o and o.p and o.p.valid and holds({ship = o}, pack) or 0) < PACK_LOAD
+end
 local function demand(st, pack)
   if not (st.pad and st.pad.valid) then return PACK_LOAD end
-  local cap_n = (pack == "cryogenic-science-pack" or pack == "agricultural-science-pack") and PACK_LOAD or 400
+  local cap_n = (pack == "cryogenic-science-pack" or pack == "agricultural-science-pack") and PACK_LOAD or X.hoard(st, pack) and 2 * PACK_LOAD or 400
   -- (belts and labs have had all they take when the pad keeps its four hundred: sixteen hundred more of Vulcanus were fetched while two hundred lay on Fulgora that the last
   -- of a study waited for)
   if not st.cfg.export_kit then return on_pad(st, pack) < cap_n and PACK_LOAD or 0 end
-  return max(0, cap_n - on_pad(st, pack) - holds(st, pack))
+  return min(PACK_LOAD, max(0, cap_n - on_pad(st, pack) - holds(st, pack)))
 end
 -- Do the labs stand without this pack, and none is on its way? (`st.bare`, control.lua: the share of them that hold none.) Then a small load is worth a flight.
 local SMALL = 50

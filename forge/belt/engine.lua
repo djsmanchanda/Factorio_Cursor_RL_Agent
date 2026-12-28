@@ -534,12 +534,20 @@ end
 -- control.lua keeps a short list of the queue until this is called, or a piece is finished or added. Whoever changes the order says so.
 function E.reorder(st) st._qord = (st._qord or 0) + 1 end
 -- (`upto(e)`: only so many slots of it)
+-- How many of this module a machine has, better ones of the same kind included: those never go out for lesser ones.
+local function grade(n) local k = n:match("%-(%d)$"); return n:match("^%a+"), k and tonumber(k) or 1 end
+function E.fitted(inv, item)
+  local kind, tier = grade(item)
+  local n = inv.get_item_count(item)
+  for k = tier + 1, 3 do n = n + inv.get_item_count(kind .. "-module-" .. k) end
+  return n
+end
 function E.modules(st, kind, list, item, tag, upto)
   local part, n = {}, 0
   local function flush() if #part > 0 then E.add(st, {kind = kind, ents = {}, mods = part, item = item, extra = {[item] = n}, tag = tag}); part, n = {}, 0 end end
   for _, e in ipairs(list) do
     local slots = min(prototypes.entity[e.n].module_inventory_size or 0, upto and upto(e) or 1e9)
-    if e.e and e.e.valid and e.e.name == e.n and e.e.get_module_inventory() and e.e.get_module_inventory().get_item_count(item) >= slots then slots = 0 end
+    if e.e and e.e.valid and e.e.name == e.n and e.e.get_module_inventory() and E.fitted(e.e.get_module_inventory(), item) >= slots then slots = 0 end
     if slots > 0 then part[#part + 1] = {n = e.n, x = e.x, y = e.y, slots = slots}; n = n + slots; if n >= 16 then flush() end end
   end
   flush()
@@ -556,10 +564,12 @@ local function request_modules(s, u)
       for i = 1, #inv do
         local x = inv[i].valid_for_read and inv[i].name
         -- (a lesser one of its own kind before any of another: two for productivity went out for two better ones for speed)
-        if x ~= u.item then free[#free + 1] = {i, x, not x and 0 or (x:find("%-%d$") and 2 or 1) + (x:match("^%a+") == u.item:match("^%a+") and 0 or 2)} end
+        local kind, tier = grade(u.item)
+        local other, had = grade(x or "none")
+        if x ~= u.item and not (other == kind and had > tier) then free[#free + 1] = {i, x, not x and 0 or (x:find("%-%d$") and 2 or 1) + (x:match("^%a+") == u.item:match("^%a+") and 0 or 2)} end
       end
       table.sort(free, function(p, t) if p[3] ~= t[3] then return p[3] < t[3] end return p[1] < t[1] end)
-      for k = 1, min(#free, max(0, q.slots - inv.get_item_count(u.item))) do
+      for k = 1, min(#free, max(0, q.slots - E.fitted(inv, u.item))) do
         local i, x = free[k][1], free[k][2]
         items[#items + 1] = {inventory = inv.index, stack = i - 1, count = 1}
         if x then old[x] = old[x] or {}; table.insert(old[x], {inventory = inv.index, stack = i - 1, count = 1}) end
@@ -883,7 +893,7 @@ function E.track(st, finish)
         if not q.done then
           local m = q.m
           if not (m and m.valid) then m = s.find_entity(q.n, {q.x, q.y}); q.m = m end
-          local lack = m and q.slots - m.get_module_inventory().get_item_count(u.item) or 0
+          local lack = m and q.slots - E.fitted(m.get_module_inventory(), u.item) or 0
           if lack > 0 then open = open + 1; ghosted[u.item] = (ghosted[u.item] or 0) + lack; if late then lost[u.item] = (lost[u.item] or 0) + lack end
           elseif m then q.done = true end
         end

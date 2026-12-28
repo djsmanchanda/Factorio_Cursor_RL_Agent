@@ -138,7 +138,7 @@ local function science(st, view, t, X)
   room = min(room, PACKS - X.holds(view, pack))
   if (view.ship.multi or st.cfg and st.cfg.export_kit) and st.pad and st.pad.valid then
     local pad = st.pad.get_inventory(defines.inventory.cargo_landing_pad_main)
-    room = min(room, PACKS - pad.get_item_count(pack) - X.holds(view, pack))
+    room = min(room, (X.hoard and X.hoard(st, pack) and 2 or 1) * PACKS - pad.get_item_count(pack) - X.holds(view, pack))
   end
   return min(room, (t.col.stock_seen or {})[pack] or 0)
 end
@@ -187,6 +187,13 @@ local function next_stop(st, o, view, X)
   local function open(i) return available(st, i, X) and (o.retry ~= i or game.tick >= o.retry_t) end
   -- First where the pack comes from that the labs stand without, three times out of four: a flight takes sixty thousand ticks and the labs are through with a load in thirty. Of two such
   -- colonies the one it did not just come from. (Every second flight only: a pack was on average half rotten when it reached a lab.)
+  for i, t in ipairs(st.trips) do
+    local pack = C.PLANET[t.world] and C.PLANET[t.world].PACK
+    if pack and i ~= o.last and open(i) and X.short and X.short(st, pack) and science(st, view, t, X) >= 600 then
+      E.log{event = "liner", step = "urged", to = t.world, packs = (t.col.stock_seen or {})[pack]}
+      return i
+    end
+  end
   if (o.urged or 0) < URGED then
     local pick
     for i, t in ipairs(st.trips) do

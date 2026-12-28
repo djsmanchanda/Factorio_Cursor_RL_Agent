@@ -306,6 +306,20 @@ function B.fuel(F)
   return o
 end
 
+-- Two more refineries in the empty bay beside the first two: the rows for water, crude, light and heavy oil run past it already, the one for gas grows. (Those two never rested, and with them rocket fuel
+-- stayed at 900 cans in a hundred thousand ticks, eighteen launches, with fifteen hundred chips and thirteen hundred structures lying ready.) The plants behind them have room for twice as much.
+function B.more_fuel(F)
+  local e = {}
+  for _, c in ipairs{16, 22} do
+    e[#e + 1] = F:ent("oil-refinery", c - 2, 4, S, 5, 5, {recipe = "advanced-oil-processing"})
+    for _, q in ipairs{{"pipe-to-ground", c - 1, 1, N}, {"pipe-to-ground", c - 1, 3, S}, {"pipe", c + 1, 3}, {"pipe", c + 2, 9}, {"pipe-to-ground", c, 9, N}, {"pipe-to-ground", c, 11, S},
+      {"pipe-to-ground", c - 2, 9, N}, {"pipe-to-ground", c - 2, 13, S}} do e[#e + 1] = F:ent(q[1], q[2], q[3], q[4]) end
+  end
+  for p = 13, 24 do e[#e + 1] = F:ent("pipe", p, 10) end
+  e[#e + 1] = F:ent("medium-electric-pole", 13, 5); e[#e + 1] = F:ent("medium-electric-pole", 19, 5)
+  return e
+end
+
 ---------------------------------------------------------------- rocket silo
 -- Processing units on q0 (long-handed), low-density structures on q1, rocket fuel on q13; each silo fills q3..11.
 -- Multiple silos share the three horizontal feed belts with a 1-tile gap between 9x9 hulls (stride 10).

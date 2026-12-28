@@ -398,6 +398,18 @@ elseif case == "delivery" then
   cargo[ag] = 500; st.ship.urged = nil
   route(st, function() return true end); assert(st.ship.route == 2 and st.ship.urgent_pack == ag); cargo[ag] = nil
   st.bare_t[ag] = game.tick - 50000; assert(not X.rots(st, farm), "they have had enough for a while")
+  -- Fulgora's packs are laid by until Aquilo is found: two loads of them, and the next flight is theirs when less than one is about.
+  do
+    local E, was = require("engine"), require("engine").force
+    local found = {researched = false}
+    E.force = function() return {technologies = {["planet-discovery-aquilo"] = found}} end
+    st.ship.pick, lying[EM], cargo[EM] = nil, 300, 0
+    st.trips = {{world = "fulgora", first = 1}, {world = "gleba"}}; assert(not X.short(st, EM), "Gleba has sent none yet")
+    st.trips[2].first = 1; assert(X.hoard(st, EM) and X.short(st, EM) and not X.hoard(st, V))
+    cargo[EM] = 800; assert(not X.short(st, EM), "a load is on its way"); cargo[EM] = 0
+    found.researched = true; assert(not X.hoard(st, EM))
+    E.force, lying[EM] = was, 0
+  end
   -- What comes down over home is counted once, whatever stays in the hold.
   local receive = upvalue(X.tick, "receive")
   st.liner, st.ship.p.space_location = nil, nil

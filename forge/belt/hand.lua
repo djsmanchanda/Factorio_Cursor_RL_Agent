@@ -438,7 +438,7 @@ function H.plan(st)
         for _, q in ipairs(u.mods) do
           local m = q.m
           if not (m and m.valid) then m = s.find_entity(q.n, {q.x, q.y}); q.m = m end
-          local lack = m and q.slots - m.get_module_inventory().get_item_count(u.item) or 0
+          local lack = m and q.slots - E.fitted(m.get_module_inventory(), u.item) or 0
           if lack > 0 then todo[#todo + 1] = {t = "mods", q = q, item = u.item, x = q.x, y = q.y, k = k}; want(u.item, lack) end
         end
       end

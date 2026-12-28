@@ -287,7 +287,7 @@ end
 M.BULLETS = "physical-projectile-damage-7"
 function M.bullets(st, goals, techs)
   local t, way = techs[M.BULLETS], techs["planet-discovery-aquilo"]
-  if goals[#goals] == M.BULLETS or not (t and way and way.researched) or t.level <= t.prototype.level or t.level > (st.cfg.bullet_level or 0) then return goals end
+  if goals[#goals] == M.BULLETS or not (t and way and way.researched) or t.level <= t.prototype.level or t.level > (st.cfg.bullet_level or 9) then return goals end
   local memo = st.bullet_goals
   if not (memo and memo.of == goals) then
     memo = {of = goals, list = {}}

@@ -5,6 +5,7 @@
 -- it reaches one that never rests. That area gets the next step of its ladder: a waiting supply line, speed modules and faster
 -- inserters, better assemblers, or faster belts. Then the measurement starts afresh.
 local E = require("engine")
+local B = require("blocks")
 local K = require("tech")
 local Biolabs = require("biolabs")
 local G = {}
@@ -494,7 +495,25 @@ end
 -- second bus had one line that never rested. Its drills and the pumps for its plastic had never been given a module.)
 -- The second kind of speed modules is left out: five chips each.
 local PARTS = {["processing-unit"] = "c-processing/processing-unit", ["low-density-structure"] = "c-structure/low-density-structure", ["rocket-fuel"] = "c-rocketfuel/rocket-fuel"}
+local function refineries(st, power_up)
+  for _, D in ipairs(st.designs or {}) do local f = D.fuel
+    if f and f.drawn and f.F and f.o and not f.more then
+      f.more = true
+      local list = B.more_fuel(f.F)
+      local free = E.free(st, list)
+      E.log{event = "grow", area = f.key, step = "refineries", part = "rocket-fuel", why = not free and "no room" or nil, units = 2}
+      if free then
+        local n = #st.units
+        for _, e in ipairs(list) do if e.n == "oil-refinery" then f.o.machines[#f.o.machines + 1] = e end end   -- (their crude is seen to with that of the first two, `more_oil`)
+        E.emit(st, f.key, list)
+        forward(st, n); power_up(st)
+        return true
+      end
+    end
+  end
+end
 local function parts(st, open_line, power_up)
+  if st.trips and settled(st) and (st.stock_seen and st.stock_seen["rocket-fuel"] or 0) < 300 and refineries(st, power_up) then return end
   if not (st.trips and settled(st)) or game.tick - (st.parts_t or -1e9) < 7200 then return end
   local low = {}
   for item, key in pairs(PARTS) do
