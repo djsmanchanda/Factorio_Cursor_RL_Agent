@@ -10,7 +10,7 @@ local Ship = require("ship")
 local A = {}
 local max, min, ceil, floor = math.max, math.min, math.ceil, math.floor
 local TILE, PACK, CHEST = "space-platform-foundation", "space-platform-starter-pack", defines.inventory.chest
-A.KEEP = {"steel-plate", "copper-plate", "iron-plate"}   -- what tiles, silo and furnaces are made of, and what no other chest holds enough of
+A.KEEP = {"steel-plate", "copper-plate", "iron-plate", "stone-brick"}   -- what tiles, silo and furnaces are made of, and what no other chest holds enough of (five hundred and twenty bricks fly to Vulcanus, the chest closed at three hundred)
 A.FLOOR, A.TILES = 1000, 30                -- plates of steel that stay for the build, and tiles in the works at once
 A.NEAR = 120                               -- tiles from the mall within which a chest is of use to it
 

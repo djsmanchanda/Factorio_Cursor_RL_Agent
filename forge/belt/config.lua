@@ -69,7 +69,7 @@ M.defaults = {
       campus_rate = {["military-science-pack"] = 0.5, ["utility-science-pack"] = 0.45}, bots = {strain = 0.45, step = 25, most = 600},
       climb = {per = 1 / 60, most = 3}, solar = {away = 200, share = 0.5, most = 40},
       planets = {"vulcanus", "gleba"}, platforms = 4,
-      goals = {"physical-projectile-damage-5", "electric-energy-distribution-2", "electric-energy-accumulators", "weapon-shooting-speed-2", "repair-pack", "planet-discovery-vulcanus", "logistic-system", "planet-discovery-gleba", "physical-projectile-damage-6", "tree-seeding", "asteroid-reprocessing",
+      goals = {"physical-projectile-damage-5", "electric-energy-distribution-2", "electric-energy-accumulators", "weapon-shooting-speed-2", "repair-pack", "logistic-system", "planet-discovery-vulcanus", "planet-discovery-gleba", "physical-projectile-damage-6", "tree-seeding", "asteroid-reprocessing",
         "carbon-fiber", "physical-projectile-damage-7", "mining-productivity-3"},
       quick = {"advanced-material-processing"},
       extras = {"research-speed-1", "research-speed-2", "construction-robotics", "logistic-robotics", "worker-robots-speed-1", "worker-robots-storage-1", "worker-robots-speed-2", "research-speed-3",
@@ -179,7 +179,9 @@ M.defaults = {
   -- The second bus: military and utility science. Drawn with the first, built once `campus_from` is reached.
   campus = false, campus_from = "mp4", campus_target = 0.25,
   campus_rate = {["military-science-pack"] = 0.25, ["utility-science-pack"] = 0.25},
-  campus_mall = {["processing-unit"] = 0.15, ["low-density-structure"] = 0.1, ["electric-engine-unit"] = 0.15, ["steel-plate"] = 2.5, ["rocket-fuel"] = 0.05},
+  -- (structures: five machines of thirteen came with a tenth, worked without a pause for three hundred thousand ticks, and every rocket of the first ship and its kit waited for them.
+  -- And `logistic-system` before the first planet: the barrels of lubricant for its foundry are filled on request only, and two of them kept a loaded ship for a hundred and thirty thousand ticks)
+  campus_mall = {["processing-unit"] = 0.15, ["low-density-structure"] = 0.22, ["electric-engine-unit"] = 0.15, ["steel-plate"] = 2.5, ["rocket-fuel"] = 0.05},
   -- Habits of the opening, tried on rich-4 with this drawing, one run each. No pause and an early exoskeleton: first landing at tick 1,345,000, and none by 1,650,000 with neither. With `fuel_fast`
   -- besides, the engineer was home at 1,575,000, and not by 1,645,000 without. Fewer modules, no reserve of engines and a smaller hopper on top: 113,000 later. On rich-1 all of it landed at
   -- 1,275,000, the larger drawing with the old habits at 1,458,000.
