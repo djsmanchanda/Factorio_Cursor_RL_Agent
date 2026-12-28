@@ -253,13 +253,16 @@ do
   -- The arms of a feeder and of the tap behind it become strong ones, those of the stores for packs stay.
   local was_up, asked, up = E.upgrade, nil, nil
   E.ask = function(_, q) asked = q end
-  E.upgrade = function(_, kind, list, to) up = list; assert(kind == "up-arms" and to["fast-inserter"] == "bulk-inserter") end
+  local milder
+  E.upgrade = function(_, kind, list, to) assert(kind == "up-arms"); if to["fast-inserter"] == "bulk-inserter" then up = list else milder = #list end end
   local box = {n = "requester-chest", x = 1, y = 1, ask = {["electronic-circuit"] = 200}, e = {valid = true}}
   st.fed, st.crew_up, st.miles = {}, true, {space = 1}
   st.units = {{kind = "feeder", done = true, ents = {{n = "fast-inserter", x = 1, y = 2}, box}}, {kind = "feeder", done = true, ents = {{n = "fast-inserter", x = 5, y = 2}, {n = "requester-chest", x = 5, y = 1, ask = {["utility-science-pack"] = 200}}}},
     {kind = "tap", done = true, ents = {{n = "fast-inserter", x = 9, y = 1}, {n = "passive-provider-chest", x = 9, y = 2, tap = "electronic-circuit"}, {n = "fast-inserter", x = 12, y = 1}}}}
+  st.units[4] = {kind = "tap", done = true, ents = {{n = "bulk-inserter", x = 19, y = 1}, {n = "passive-provider-chest", x = 19, y = 2, tap = "iron-plate"}}}
   assert(G.strong(st, function() end) and #up == 2 and asked["electronic-circuit"] == 800 and st.units[1].ents[1].n == "bulk-inserter" and st.units[3].ents[1].n == "bulk-inserter")
   assert(st.units[2].ents[1].n == "fast-inserter" and not G.strong(st, function() end), "once"); game.tick = game.tick + 7200; assert(not G.strong(st, function() end), "all of them are strong")
+  assert(milder == 1 and st.units[4].ents[1].n == "fast-inserter", "iron is for the bus")
   E.upgrade = was_up
   -- A row that starves beside a full chest gets a feeder, once for each lane.
   do

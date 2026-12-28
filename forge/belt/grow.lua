@@ -589,6 +589,8 @@ end
 local function strong(st, power_up)
   if K.locked("bulk-inserter") or not (st.crew_up and st.miles and st.miles.space) or game.tick - (st.strong_t or -1e9) < 7200 then return end
   st.strong_t = game.tick
+  -- (Not at the tap for iron: with a strong arm there the mall took all that the first line still gave, its ore half gone, and green science had not one plate from 1.6 million ticks on. A quick one it is.)
+  local mild = {}
   local list = {}
   for _, u in ipairs(st.units) do if u.kind == "feeder" and u.done and not u.swap then
     local box = u.ents[2]
@@ -600,9 +602,12 @@ local function strong(st, power_up)
       end
     end
   end end
-  for _, u in ipairs(st.units) do if u.done and not u.swap then for _, t in pairs(u.ents) do if t.tap and not STORE[t.tap] then
+  for _, u in ipairs(st.units) do if u.done and not u.swap then for _, t in pairs(u.ents) do if t.tap == "iron-plate" then
+    for _, a in pairs(u.ents) do if (a.n == "bulk-inserter" or a.n == "inserter") and math.abs(a.x - t.x) + math.abs(a.y - t.y) < 1.5 then mild[#mild + 1] = a end end
+  elseif t.tap and not STORE[t.tap] then
     for _, a in pairs(u.ents) do if (a.n == "fast-inserter" or a.n == "inserter") and math.abs(a.x - t.x) + math.abs(a.y - t.y) < 1.5 then list[#list + 1] = a end end
   end end end end
+  if #mild > 0 then swap(st, "up-arms", mild, {["bulk-inserter"] = "fast-inserter", inserter = "fast-inserter"}) end
   if #list == 0 then return end
   local n = #st.units
   swap(st, "up-arms", list, {["fast-inserter"] = "bulk-inserter", inserter = "bulk-inserter"})   -- (a kind of its own: tiers.lua counts every "up-tier" by its tag)
