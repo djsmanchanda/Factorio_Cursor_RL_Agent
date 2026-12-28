@@ -78,7 +78,11 @@ function M.arm(ents)
   if not hold(ents, put, 9) then return nil, "no room for cargo bays" end
   -- Two machines make all the shells, and an arm reaches into the hub only, never into a bay of a ship: three more that stood beside bays made not one piece in 800,000 ticks. So those two are as quick as
   -- they can be: the better modules, and a beacon where the nearer one is reached.
-  if not K.locked("beacon") then put("beacon", 8, 2, N, 3, 3, {mods = 2, module = FASTER}) end
+  -- (With one beacon the hold had 583 of its shells when the last study was through and the guns were ready: 225 ticks each. A second one beside it, and one for the further machine where two accumulators stood.)
+  if not K.locked("beacon") then
+    for i = #ents, 1, -1 do local e = ents[i]; if e.n == "accumulator" and e.x == 3 and (e.y == 9 or e.y == 11) then table.remove(ents, i) end end
+    for _, q in ipairs{{8, 2}, {9, 5}, {1, 9}} do put("beacon", q[1], q[2], N, 3, 3, {mods = 2, module = FASTER}) end
+  end
   return ents
 end
 function M.plan()
