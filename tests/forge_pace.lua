@@ -40,6 +40,14 @@ do
   local function chips(stock, busy) c.busy, c.full, st.pace_t, st.stock_seen["processing-unit"] = busy, nil, nil, stock; local s0 = c.step; tick(game.tick + 7200); return c.step > s0 end
   assert(not chips(150, 1), "there are some")
   assert(chips(0, 0.7) and log.area == c.key and log.pace, "none left")
+  -- The belt with the circuits comes before better machines, and after them too if it was forgotten.
+  local wires, few = {id = "electronic-circuit@1,2", rows = {}, lines = {}}, {id = "advanced-circuit@1,3", rows = {}, lines = {}}
+  st.designs = {{rows = {{key = "c-processing", drawn = 8, spec = {product = "processing-unit"}, row = {inp = {C = wires, D = few}, need = {C = 2, D = 0.2}, take = 9}}}}}
+  local s1 = c.step
+  assert(not chips(0, 0.7) and log.step == "belts" and log.lane == wires.id and wires.fast and not few.fast and c.step == s1)
+  assert(chips(0, 0.7) and log.step ~= "belts", "once")
+  wires.fast, st.pace_t, c.full = nil, nil, true; tick(game.tick + 7200); assert(log and log.step == "belts")
+  st.designs = nil
   st.areas[c.key], st.areas["c-processing"], st.stock_seen["processing-unit"], a.full = nil, nil, nil, nil
 end
 -- A row behind a piece that was put off for later is learnt all the same, and that piece as soon as it stands. Fuel for rockets is raised as soon as there is a silo.

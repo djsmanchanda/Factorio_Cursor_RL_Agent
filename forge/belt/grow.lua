@@ -419,6 +419,16 @@ local function silo_mods(st)
     E.log{event = "grow", area = "silo", step = item, units = #list}
   end
 end
+-- Belts first: the lane that brings twenty circuits for every chip is drawn for nineteen a second, on belts that carry fifteen. (With the best machines and modules the row made as much as before, 1,230 in a hundred
+-- thousand ticks, and that is a full yellow belt to the last circuit, while the machines for circuits stood half of the time with their outlets full.)
+local function thin(st)
+  if K.locked("fast-transport-belt") then return end
+  for _, D in ipairs(st.designs or {}) do for _, p in ipairs(D.rows or {}) do
+    if p.spec and p.spec.product == "processing-unit" and p.drawn then for slot, l in pairs(p.row.inp) do
+      if not l.fast and (p.row.need[slot] or 0) * (p.row.take or 0) > 5 then return l end
+    end end
+  end end
+end
 local function pace(st, open_line, power_up)
   if st.cfg.pace == false or not (st.hand and st.crew_up) or K.locked("speed-module") then return end
   if st.cfg.early_modules or st.cfg.fuel_fast then shop_engine_mods(st) end
@@ -446,12 +456,15 @@ local function pace(st, open_line, power_up)
     local chips = key == CHIP
     local time = not chips and st.miles.utility or (chips or key == PACE[2]) and st.silo and st.silo.valid
     if chips and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= 100 then time = false end
-    if time and a and #a.work > 0 and a.busy >= (chips and 0.5 or 0.9) and not a.full and not (a.step >= 1 and K.locked("automation-3")) then
+    if time and a and #a.work > 0 and (chips and thin(st) or a.busy >= (chips and 0.5 or 0.9) and not a.full and not (a.step >= 1 and K.locked("automation-3"))) then
       st.pace_t = game.tick
       local n = #st.units
-      local what = improve(st, a, open_line)
+      local lane = chips and thin(st)
+      if lane then widen(st, lane) end
+      local what = lane and "belts" or improve(st, a, open_line)
       if what then
-        E.log{event = "grow", area = a.key, busy = floor(a.busy * 100) / 100, step = what, pace = true, units = #st.units - n}
+        if chips then forward(st, n) end   -- (every rocket waits for them)
+        E.log{event = "grow", area = a.key, busy = floor(a.busy * 100) / 100, step = what, pace = true, lane = lane and lane.id, units = #st.units - n}
         a.busy = 0.5 * a.busy
         power_up(st)
         return
