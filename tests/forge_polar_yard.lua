@@ -175,6 +175,8 @@ do
   w.queue = {}; w.stock_seen["processing-unit"] = 300; tick(); assert(not w.polar_yard, "no chips to spare")
   w.stock_seen["processing-unit"] = 900; tick(); tick(); tick(); assert(w.polar_yard.step == "arm", "four turrets are no reason to wait")
   for _, q in ipairs(w.standing_yard or {}) do assert(q[1] ~= "rocket-turret", "nobody can make them yet") end
+  tick(); assert(not ordered["firearm-magazine"] and ordered.explosives == 400 and ordered["iron-plate"] == 1000, "first what its machine works on")
+  polar_inv.items.explosives, polar_inv.items["iron-plate"] = 200, 700
   tick(); assert(ordered["firearm-magazine"] == 2500 and ordered.explosives == 400 and not ordered.concrete)
   w.stock_seen["processing-unit"] = 100; tick(); assert(not next(ordered), "the biolabs have the first call on the last chips")
   w.stock_seen["processing-unit"] = 900

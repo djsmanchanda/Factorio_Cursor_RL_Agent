@@ -73,7 +73,8 @@ local function plenty(st) return not Y.needs(st) and st.silos and #st.silos > 1 
 Y.THRIFT = 450
 local function early(st) return K.locked("rocket-turret") end
 function Y.can(st, y)
-  if early(st) and (st.stock_seen and st.stock_seen["processing-unit"] or 0) < Y.THRIFT and not (y.lease and game.tick < y.lease) then return false end
+  -- (once it is drawn from four hundred on, as `plenty`: 405 to 447 of them lay there for 90,000 ticks, and nothing went up)
+  if early(st) and (st.stock_seen and st.stock_seen["processing-unit"] or 0) < (y.p and Y.SPARE or Y.THRIFT) and not (y.lease and game.tick < y.lease) then return false end
   return plenty(st) or idle_silo(st) or spare_rocket(st, y)
 end
 -- A silo sends a rocket off by itself only when it is full. Seventy repair packs and a few tiles lay in one until the loan was over, went back to the stores, and came again: the ship for Aquilo
@@ -335,7 +336,11 @@ function Y.tick(st, X)
       if m_need > 0 then
         -- Local magazine maker caps at Ship.KEEP (1000); request finished magazines for the remainder.
         -- (with chips to spare they come up finished from the first on: the one machine aboard has its rockets to make)
-        if m_have < Ship.KEEP - 50 and (st.stock_seen and st.stock_seen["processing-unit"] or 0) < Y.SPARE then
+        -- (but only while that machine has something to make them of: 2,500 magazines went up first, a hundred to a rocket, and Aquilo was found with 319 rockets aboard and a thousand explosives idle at home)
+        local fed = r_need == 0 or st.cfg.polar_brew == false or holds(y, "explosives") >= 100 and holds(y, "iron-plate") >= 100
+        if not fed then
+          if holds(y, "iron-plate") < 600 then list["iron-plate"] = 1000 end
+        elseif m_have < Ship.KEEP - 50 and (st.stock_seen and st.stock_seen["processing-unit"] or 0) < Y.SPARE then
           if holds(y, "iron-plate") < 600 then list["iron-plate"] = 1000 end
         else
           list[Ship.AMMO] = Polar.stores[Ship.AMMO]
