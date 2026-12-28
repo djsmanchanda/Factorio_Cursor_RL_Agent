@@ -2417,17 +2417,14 @@ local function respawn(st)
   E.log{event = "respawn", world = h.c.surface.name}
 end
 -- Solid fuel for Aquilo. At home every piece of it goes into the chests that rocket fuel is made from: seven hundred and fifty lay in those, four in the open, and a ship can only order what lies in the
--- open. Six loads in a row left without the hundred they asked for, no fluoroketone came of it, and after 196 packs the labs stood for eight hundred thousand ticks. From the day the planet is known
--- those chests stop asking as soon as less than a hundred lie free, until two hundred do.
-local SOLID, LOW, ENOUGH = "solid-fuel", 100, 200
+-- open. Six loads in a row left without the hundred they asked for, no fluoroketone came of it, and after 196 packs the labs stood for eight hundred thousand ticks. While the
+-- ship lies over home and still lacks some of it those chests ask for none. (Not all the time: let go they take all that lies free at once, and a stock of a hundred kept them shut for half of the time.)
+local SOLID = "solid-fuel"
 function X.set_aside(st)
-  local t = E.force().technologies["planet-discovery-aquilo"]
-  if not (t and t.researched) or st.cfg.set_aside == false then return end
-  local s = E.surface()
-  local net = s.find_logistic_network_by_position(st.silo.position, st.silo.force)
-  if not net then return end
-  local free = net.get_item_count(SOLID)
-  local hold = free < LOW or st.fuel_aside and free < ENOUGH or false
+  if st.cfg.set_aside == false then return end
+  local s, o = E.surface(), st.ship
+  local lack = o and o.p and o.p.valid and at_home(st) and o.all and (o.all[SOLID] or 0) - holds(st, SOLID) or 0
+  local hold = lack > 0
   if hold == (st.fuel_aside or false) then return end
   st.fuel_aside = hold
   local n = 0
@@ -2439,7 +2436,7 @@ function X.set_aside(st)
       if own then sec.active = not hold; n = n + 1 end
     end
   end
-  E.log{event = "ship", step = "sets aside", what = SOLID, on = hold, free = free, chests = n}
+  E.log{event = "ship", step = "sets aside", what = SOLID, on = hold, lack = lack, chests = n}
 end
 function X.tick(st)
   if not st.cfg.planets or not (st.silo and st.silo.valid) then return end
