@@ -1040,6 +1040,7 @@ function X.unstick(st, s, held)
   end
   return sent
 end
+X.Yard = PolarYard
 X.orders, X.holds, X.where, X.fly = orders, holds, where, fly   -- (for the liner and the last journey)
 
 ---------------------------------------------------------------- one planet after the other

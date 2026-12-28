@@ -16,11 +16,11 @@ local FAST = {["transport-belt"] = "fast-transport-belt", ["underground-belt"] =
 local BETTER = {["assembling-machine-2"] = "assembling-machine-3"}
 local WORKER = {["stone-furnace"] = true, ["steel-furnace"] = true, ["assembling-machine-1"] = true, ["electric-mining-drill"] = true, ["electric-furnace"] = true, ["assembling-machine-2"] = true, ["assembling-machine-3"] = true,
   ["chemical-plant"] = true, ["oil-refinery"] = true, lab = true, pumpjack = true}
-local SKIP = {shop = true, cell = true, smithy = true, plant = true, pilot = true, store = true, clear = true, road = true, ["mall-pole"] = true, ["up-tier"] = true, mall = true, boot = true, retire = true, port = true, feeder = true, depot = true, steam = true, ["steam-mine"] = true}
+local SKIP = {shop = true, cell = true, smithy = true, plant = true, pilot = true, store = true, clear = true, road = true, ["mall-pole"] = true, ["up-tier"] = true, ["up-arms"] = true, mall = true, boot = true, retire = true, port = true, feeder = true, depot = true, steam = true, ["steam-mine"] = true}
 
 -- Is there work in line that comes before upgrades? Swaps for a better kind and solar fields go on for ever, and a piece whose last part was lost
 -- can stay open for a long time: none of those may keep the factory from growing.
-local SIDE = {["up-tier"] = true, ["up-prod"] = true, solar = true, freight = true, cargo = true, wet = true, dock = true, clear = true, road = true, port = true}
+local SIDE = {["up-tier"] = true, ["up-arms"] = true, ["up-prod"] = true, solar = true, freight = true, cargo = true, wet = true, dock = true, clear = true, road = true, port = true}
 -- Everything that stands, by area. In a mixed row every recipe is an area of its own: helpers that rest would hide the machine
 -- that never does. Belts and inserters are kept with the row. Areas keep their own records, because a swap changes a piece's name.
 local function area(st, key, kind)
@@ -584,7 +584,7 @@ local function strong(st, power_up)
   end end end end
   if #list == 0 then return end
   local n = #st.units
-  swap(st, "up-tier", list, {["fast-inserter"] = "bulk-inserter"})
+  swap(st, "up-arms", list, {["fast-inserter"] = "bulk-inserter"})   -- (a kind of its own: tiers.lua counts every "up-tier" by its tag)
   forward(st, n); power_up(st)
   E.log{event = "grow", area = "feeder", step = "strong arms", units = #list}
   return true

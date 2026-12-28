@@ -83,7 +83,7 @@ hub.explosives = 0; assert(M.brew(p, st.ship.ents, want) == nil and recipe == "f
 -- A ship of its own: drawn once Aquilo sends packs and chips are spare, built and loaded while the studies run, and off as soon as the last one is learnt and the guns are there.
 do
   local list_of, published, asked2, flown = nil, nil, nil, {}
-  package.loaded.polar_yard = {can = function() return true end, publish = function(_, w) published = w end}
+  local Yard = {can = function() return true end, publish = function(_, w) published = w end}
   tech.researched, missing, ready = false, {}, false
   local cargo, made = {}, 0
   local plat = {valid = true, surface = {}, hub = {get_inventory = function() return {get_item_count = function(n) return cargo[n] or 0 end, get_contents = function() return {} end, count_empty_stacks = function() return 9 end} end}}
@@ -91,7 +91,7 @@ do
   local open = 5
   M.tend, M.brew = function() return open, {} end, function() end
   local aq = {world = "aquilo", step = "run", col = {stock_seen = {}, armory = {ready = false}}}
-  local X2 = {where = function(v) return v.ship.at end, holds = function(v, n) return v.ship.edge and cargo[n] or 0 end, fly = function(v, to) v.ship.at, v.ship.to = nil, to; flown[#flown + 1] = to end,
+  local X2 = {Yard = Yard, where = function(v) return v.ship.at end, holds = function(v, n) return v.ship.edge and cargo[n] or 0 end, fly = function(v, to) v.ship.at, v.ship.to = nil, to; flown[#flown + 1] = to end,
     orders = function(v, s, list, from) assert(s.edge and v.ship == s); asked2 = {list = list, from = from}; s.slots = 1 end}
   local yard = {cfg = {edge = true, aquilo_armory = true}, trips = {aq}, stock_seen = {["processing-unit"] = 900, ["low-density-structure"] = 900}, ship = {polar = true, at = "nauvis"}, miles = {}, t0 = 0}
   local function go() game.tick = game.tick + 14400; M.yard(yard, X2) end

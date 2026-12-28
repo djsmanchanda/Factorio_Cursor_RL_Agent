@@ -349,7 +349,7 @@ local function sends(st) for _, t in ipairs(st.trips or {}) do if t.world == "aq
 function M.rest(st) return st.edge_yard ~= nil and E.force().technologies[M.TECH].researched and armed(st) end
 function M.yard(st, X)
   if st.cfg.edge_yard == false or not st.cfg.edge or not (st.ship and st.ship.polar) or st.ship.edge or st.edge then return end
-  local Yard, home = require("polar_yard"), storage.world or "nauvis"
+  local Yard, home = X.Yard, storage.world or "nauvis"   -- (nothing can be required while the game runs)
   local y, stock = st.edge_yard, st.stock_seen or {}
   if y and y.p and not y.p.valid then
     E.log{event = "edge", step = "lost", at = y.step}

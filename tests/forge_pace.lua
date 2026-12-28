@@ -237,7 +237,7 @@ do
   -- The arms of a feeder and of the tap behind it become strong ones, those of the stores for packs stay.
   local was_up, asked, up = E.upgrade, nil, nil
   E.ask = function(_, q) asked = q end
-  E.upgrade = function(_, kind, list, to) up = list; assert(kind == "up-tier" and to["fast-inserter"] == "bulk-inserter") end
+  E.upgrade = function(_, kind, list, to) up = list; assert(kind == "up-arms" and to["fast-inserter"] == "bulk-inserter") end
   local box = {n = "requester-chest", x = 1, y = 1, ask = {["electronic-circuit"] = 200}, e = {valid = true}}
   st.fed = {}
   st.units = {{kind = "feeder", done = true, ents = {{n = "fast-inserter", x = 1, y = 2}, box}}, {kind = "feeder", done = true, ents = {{n = "fast-inserter", x = 5, y = 2}, {n = "requester-chest", x = 5, y = 1, ask = {["utility-science-pack"] = 200}}}},
