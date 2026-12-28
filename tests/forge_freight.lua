@@ -551,3 +551,14 @@ do   -- lightning rods are made by hand where there are hands; with nobody there
   local b = C.bill(col); assert(b["stone-brick"] == 4 and not b["lightning-rod"])
   col.hand.away = true; b = C.bill(col); assert(b["lightning-rod"] == 1 and not b["stone-brick"])
 end
+do   -- a load whose silo builds no rocket goes to the one where a rocket stands, after a while and not before
+  local function silo(status, x) local empty = true; return {valid = true, rocket_silo_status = status, rocket_parts = 3, energy = 1, position = {x = x, y = 0}, get_inventory = function() return {is_empty = function() return empty end, get_contents = function() return {} end} end} end
+  local one, two = silo(7, 1), silo(0, 9)
+  local u = {kind = "freight", silo_no = 2, loads = {{n = "processing-unit", q = 82, x = 9, y = 0, two = true}}}
+  local home = {silo = one, twin = {e = two}, active = {1}, units = {u}}
+  game.tick = 50000; assert(not X.move_over(home))
+  game.tick = 50000 + X.PATIENCE - 60; assert(not X.move_over(home), "a rocket takes a while")
+  game.tick = 50000 + X.PATIENCE; home.launch = 1; assert(not X.move_over(home), "that one is about to leave")
+  home.launch = 0; assert(X.move_over(home) and u.silo_no == 1 and u.loads[1].x == 1 and not u.loads[1].two)
+  assert(not X.move_over(home), "it stays there")
+end

@@ -102,6 +102,33 @@ function X.berth(st, u, i)
   u.silo_no = i
   for _, l in ipairs(u.loads) do l.x, l.y, l.two = at.x, at.y, i == 2 or nil end
 end
+-- A load that waits for a silo without a rocket goes to one that has one. (The last eighty-two chips for Aquilo were booked for the second silo. That one built nothing for two hundred and seventy thousand ticks,
+-- with fifteen hundred of everything in the chests, and in the first a rocket stood ready and empty all the while. What the idle one holds goes into the log.)
+X.PATIENCE = 12000
+function X.move_over(st)
+  local silos, ready = X.silos(st), defines.rocket_silo_status.rocket_ready
+  if #silos < 2 then return end
+  local units, used = {}, {}
+  for _, id in ipairs(st.active) do local u = st.units[id]; if u.kind == "freight" then units[#units + 1] = u; used[u.silo_no or 1] = true end end
+  for _, u in ipairs(units) do
+    local i = u.silo_no or 1
+    local mine, k = silos[i], 3 - i
+    if not mine or mine.rocket_silo_status == ready then u.idle_t = nil
+    else
+      u.idle_t = u.idle_t or game.tick
+      local other = silos[k]
+      if game.tick - u.idle_t >= X.PATIENCE and other and other.rocket_silo_status == ready and not used[k] and (st[COUNT[k]] or 0) == 0
+        and other.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
+        local held = {}
+        pcall(function() for _, c in pairs(mine.get_inventory(defines.inventory.crafter_input).get_contents()) do held[c.name] = c.count end end)
+        E.log{event = "ship", step = "moves over", from = i, to = k, waited = game.tick - u.idle_t, status = mine.rocket_silo_status, parts = mine.rocket_parts, energy = mine.energy, held = held}
+        X.berth(st, u, k)
+        u.idle_t, used[k] = nil, true
+        return true
+      end
+    end
+  end
+end
 local function pending(st)
   local n = (st.launch or 0) + (st.launch_two or 0)
   for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do if st.units[id].kind == "freight" then n = n + 1 end end end
@@ -2485,6 +2512,7 @@ function X.tick(st)
   import(st)
   Exports.receive(st)
   import_late(st)
+  X.move_over(st)
   if game.tick % 60 < st.cfg.plan_every and (st.liner or st.ship and st.ship.step == "ready") then
     supply({ship = st.liner or st.ship})
     Liner.tick(st, X)
