@@ -249,8 +249,8 @@ for _, q in ipairs(st.bio_row.labs) do
 end
 recipes["productivity-module-2"], recipes["speed-module-2"] = {enabled = true}, {enabled = true}
 plan()
-assert(#emitted == 13 and #modules == 6 and filter == AG and not st.bio_on, "no switch before the chests stand")
-for _, g in ipairs(st.bio_row.gaps) do g[1].e = {valid = true}; if g.box then g.box.e = {valid = true, get_requester_point = function() return point end} end end
+assert(#emitted == 16 and #modules == 6 and filter == AG and not st.bio_on, "no switch before the chests stand")
+for _, g in ipairs(st.bio_row.gaps) do assert(#emitted[7][2] >= 1); g[1].e = {valid = true}; if g.box then g.box.e = {valid = true, get_requester_point = function() return point end} end end
 plan(); plan()
 assert(#modules == 13 and st.bio_on and filter == nil and point.trash_not_requested and st.bio_row.gaps[2].box.e.asked[AG] == 12)
 assert(plan() == "working" and st.biolabs.worked)

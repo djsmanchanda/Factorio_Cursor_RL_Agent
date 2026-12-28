@@ -234,9 +234,11 @@ local function steer(st, b)
   for _, g in ipairs(st.bio_row and st.bio_row.gaps or {}) do if g.box and live(g.box.e) then fed = fed + 1 end end
   for _, m in ipairs(up) do if m.get_module_inventory().get_item_count(PROD) >= 4 then full = full + 1 end end
   if not st.bio_on then
-    if n >= min(MIN_LABS, #st.bio_row.labs) and full >= n and 2 * fed >= n and work >= max(1, n - 1) and not st.blackout and valve(st, false) then
+    -- (Without waiting for modules: half the packs and half as much again for them are there from the first day. Five labs stood at 2.70 million ticks, their twenty modules came at 2.87, and for all that
+    -- time the ordinary labs ate what Gleba sent. And with nothing to study none of them works, which is no sign of anything.)
+    if n >= min(MIN_LABS, #st.bio_row.labs) and 2 * fed >= n and (work >= 1 or not E.force().current_research) and not st.blackout and valve(st, false) then
       st.bio_on, st._labs = game.tick, nil
-      E.log{event = "biolabs", step = "only", labs = n}
+      E.log{event = "biolabs", step = "only", labs = n, modules = full}
     end
   elseif n < max(1, floor(#st.bio_row.labs / 2)) or st.blackout then
     st.bio_dark = st.bio_dark or game.tick
@@ -295,10 +297,14 @@ local function build(st, b, count)
     if not g.asked then
       g.asked = true
       if g.box then E.cover(st, g.box.x, g.box.y, 23) end
-      local list = {}; for _, e in ipairs(g) do list[#list + 1] = e end
-      E.emit(st, "bio-beacon", list, {nowire = true})
-    elseif not g.done and live(g[1].e) and (not g.box or live(g.box.e)) then
-      g.done = true
+      -- (the chest and its arms do not wait for the beacon)
+      local list = {}; for i = 2, #g do list[#list + 1] = g[i] end
+      if #list > 0 then E.emit(st, "bio-feed", list, {nowire = true}) end
+      E.emit(st, "bio-beacon", {g[1]}, {nowire = true})
+    end
+    if not g.done and live(g[1].e) then g.done = true end
+    if not g.asks and (not g.box or live(g.box.e)) then
+      g.asks = true
       if g.box then
         local ask = {}; for _, n in ipairs(OWN) do ask[n] = 12 end
         E.ask(g.box.e, ask)
@@ -377,6 +383,7 @@ local function progress(st, b, needs, left, pressed)
   -- What does not age is laid in while that is studied: eggs come last, for as many labs as the rest is there for.
   if b.rockets < 2 * rest and b.bioflux >= 20 + food(st) then order(ROCKET, min(2 * rest, floor((b.bioflux - food(st)) / 20))) end   -- (never of the nest's own food)
   if count("lab") < rest then order("lab", rest) end
+  if count(PROD) < 4 * rest then order(PROD, 4 * rest) end
   if not known(LAB) then return "research biolab" end
   -- (home keeps fifty cells and no more: the ore for the others counts, one piece of uranium-235 for ten. Waited for as cells they never came, with ninety-two pieces lying there)
   if b.cells + 10 * max(0, b.uranium - 3 * rest) < 100 then return "reserve nuclear fuel" end
