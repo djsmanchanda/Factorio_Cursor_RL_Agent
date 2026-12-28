@@ -12,6 +12,7 @@ local A = {PACK = PACK, LOAD = 1000, FLOW = {"lithium", PLATE}, DIG = {}, GATHER
 A.MADE = {["rocket-silo"] = {["steel-plate"] = 1000, concrete = 1000, pipe = 100, ["processing-unit"] = 200, ["electric-engine-unit"] = 200}}
 A.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-fuel"] = 100}
 A.SPARE = {[ROD] = 20, ["holmium-plate"] = 100, ["solid-fuel"] = 40}
+A.VITAL = {["holmium-plate"] = true, ["solid-fuel"] = true, [ROD] = true}
 A.OPEN = {{"cargo-landing-pad", 1}, {"nuclear-reactor", 2}, {ROD, 40}, {"heat-exchanger", 1}, {"steam-turbine", 2}}
 A.WATCH = {"ice", "lithium", PLATE, CRYO, PACK, "rocket-part", ICE}
 A.DUG[Armory.EMP] = true  -- only Fulgora can supply the plant, never order it at home
@@ -376,8 +377,10 @@ local function paving(col)
     end
     return after
   end
-  local order = col.queue
+  local order, held = col.queue, {}
   col.queue = {}
+  -- (the second plants as well: they wait outside the queue for their machines, nobody laid concrete for them, and what stood ready was refused by the ice for good)
+  for _, id in ipairs(col.scale_waiting or {}) do order[#order + 1] = id; held[id] = true end
   for _, id in ipairs(order) do
     local u = col.units[id]
     local ocean, ice = {}, {}
@@ -393,7 +396,7 @@ local function paving(col)
     end
     col.crossing = col.crossing + #ocean
     u.deps = layer(u, "concrete", ice, layer(u, ICE, ocean, u.deps))
-    col.queue[#col.queue + 1] = id
+    if not held[id] then col.queue[#col.queue + 1] = id end
   end
 end
 

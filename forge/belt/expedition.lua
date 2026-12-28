@@ -1293,10 +1293,7 @@ local function batch(st, list, load)
 end
 -- Slots that its own stores will still take before it leaves.
 local function due_stores(st)
-  -- (a silo sends whole rockets, of explosives five hundred and of plates a thousand, however few are asked for)
-  local whole = holds(st, "rocket") < Polar.floor()
-  local e, p = whole and max(LATER, floor(LIFT / prototypes.item.explosives.weight)) or LATER, whole and max(2 * LATER, floor(LIFT / prototypes.item["iron-plate"].weight)) or 2 * LATER
-  local n = brewed(st) > 0 and ceil(e / prototypes.item.explosives.stack_size) + ceil(p / prototypes.item["iron-plate"].stack_size) or 0
+  local n = brewed(st) > 0 and ceil(LATER / prototypes.item.explosives.stack_size) + ceil(2 * LATER / prototypes.item["iron-plate"].stack_size) or 0
   for i, q in pairs(Polar.stores) do
     local size, have = prototypes.item[i].stack_size, holds(st, i)
     n = n + max(0, ceil(q / size) - ceil(have / size))
@@ -1647,9 +1644,14 @@ local function choose(t, aboard, hold)
       if k > 0 then load[n] = (load[n] or 0) + k; room = room - ceil(k / prototypes.item[n].stack_size) end
     end
   end
+  -- What the packs themselves are made of goes before everything on a colony that has none of its own (`VITAL`): four hundred plates of holmium stayed at home three times in a row, as small orders go first.
+  local vital = {}
+  for n in pairs(C.PLANET[t.world].VITAL or {}) do if (t.col.want or {})[n] then vital[n] = t.col.want[n] end end
+  if next(vital) then take(less(vital)) end
+  local function others(want) local o = {}; for n, q in pairs(want) do if not vital[n] then o[n] = q end end return o end
   -- (what the next pieces in line take, as many of them as fit, comes first of all. Small orders alone once filled the hold twice over, the few hundred iron plates everything there
   -- waited for stayed below, and the colony stood still for two hundred thousand ticks)
-  take(less(C.soon(t.col, hold)))
+  take(less(others(C.soon(t.col, hold))))
   local soon, first, more = C.soon(t.col, 8), less(t.col.first or {}), {}
   for n, q in pairs(first) do local d = q - (load[n] or 0); if d > 0 then more[n] = d end end
   take(more)
@@ -1661,7 +1663,7 @@ local function choose(t, aboard, hold)
     if q > (P.SPARE[n] or 0) + (reserve[n] or 0) then rush = true end
   end
   local rest = {}
-  for n, q in pairs(less(t.col.want or {})) do local d = q - (first[n] or 0); if d > 0 then rest[n] = d end end
+  for n, q in pairs(less(others(t.col.want or {}))) do local d = q - (first[n] or 0); if d > 0 then rest[n] = d end end
   take(rest)
   return load, soon, urgent, rush
 end

@@ -163,7 +163,8 @@ function M.tend(col)
     for n, q in pairs(imports) do
       if n == "refined-concrete" or n == "processing-unit" then
         if live(chip) or scale_n > 0 then a.home[n] = min(40, q) end
-      elseif nauvis_has(n) then
+      -- (what only guns are made of stays at home until the labs know how: tungsten and fiber flew three times while holmium for the packs was left behind)
+      elseif nauvis_has(n) and (extra or n == "superconductor") then
         local cap_n = n == M.EMP and 1 or 200
         a.home[n] = min(cap_n, q)
       end
