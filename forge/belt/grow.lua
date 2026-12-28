@@ -428,7 +428,8 @@ end
 -- So is rocket fuel, from the day the silo stands: its row makes two cans for every three of the other parts of a rocket. With none in the chests and four hundred units lying ready
 -- the hauler waited seventy thousand ticks for a hundred cans, and the engineer on Vulcanus two hundred thousand for his ride.
 local PACK_PACE = {"green/logistic-science-pack", "blue/chemical-science-pack", "red/automation-science-pack", "engine/engine-unit", "advanced/advanced-circuit"}
-local PACE = {"c-rocketfuel/rocket-fuel", "c-structure/low-density-structure", "c-utility/utility-science-pack"}
+-- And blue chips, fifty to a rocket: eight plain machines gave a thousand in a hundred thousand ticks from the first launch to the fourth planet, never resting, and home had not one to spare.
+local PACE = {"c-rocketfuel/rocket-fuel", "c-processing/processing-unit", "c-structure/low-density-structure", "c-utility/utility-science-pack"}
 -- (`fuel_fast`: everything the first rockets wait for. Fuel most of all: two refineries and five plants make fourteen cans a minute on the second bus where its silo takes thirty, and the bench
 -- five. Structures and chips lay by the hundred for four hundred thousand ticks while the engineer on Vulcanus waited for one load of a hundred cans.)
 local SHOP_FAST = {["electric-engine-unit"] = 1, ["processing-unit"] = 1, ["rocket-fuel"] = 2, ["solid-fuel-from-light-oil"] = 2, ["low-density-structure"] = 2, ["advanced-oil-processing"] = 2}
@@ -780,7 +781,7 @@ local function pace(st, open_line, power_up)
   end
   for _, key in ipairs(PACE) do
     local a = st.areas[key]
-    local time = st.miles.utility or key == PACE[1] and st.silo and st.silo.valid
+    local time = st.miles.utility or key ~= PACE[#PACE] and st.silo and st.silo.valid
     if time and a and #a.work > 0 and a.busy >= 0.9 and not a.full and not (a.step >= 1 and K.locked("automation-3")) then
       st.pace_t = game.tick
       local n = #st.units
