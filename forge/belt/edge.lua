@@ -117,9 +117,11 @@ function M.tend(p, ents)
   return open, roles
 end
 local max = math.max
-M.stores = {[M.SHELL] = 1000, rocket = 1300, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 40, ["repair-pack"] = 50}   -- (the pad on Aquilo takes twenty of the cells for its own reactors)
+M.stores = {[M.SHELL] = 1250, rocket = 1700, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 40, ["repair-pack"] = 50}   -- (the pad on Aquilo takes twenty of the cells for its own reactors)
 -- Allow for the first leg and the wait at Aquilo. Beyond it the measured burn is about 750 shells, 630 rockets and 5,100 magazines.
-M.need = {[M.SHELL] = 900, rocket = 800, [Ship.AMMO] = 6000, ["uranium-fuel-cell"] = 5, ["repair-pack"] = 20}
+-- (Two ships that arrived burned 765 and 786 shells, 874 and 1,088 rockets on the last leg. The four guns take some 170 shells out of the hold before it is counted, the way to Aquilo and the wait there five
+-- hundred rockets: one ship with a thousand shells had 810 left of the nine hundred asked for, and stood over Aquilo till the end of the game.)
+M.need = {[M.SHELL] = 850, rocket = 1050, [Ship.AMMO] = 6000, ["uranium-fuel-cell"] = 5, ["repair-pack"] = 20}
 -- Those were flown with the seventh level for bullets. Each one more saves a quarter of them (2,000 to Aquilo and back with the seventh, 1,450 with the eighth), and a rocket lifts a hundred.
 -- `level`: the next one to learn.
 -- (With 5,800 and the eighth level two ships left Aquilo with 4,900: one arrived with 456, the other with none, and with 161 and 78 shells.)
@@ -338,11 +340,27 @@ function step.arm(st, X, o)
     E.log{event = "edge", step = "leaves", shells = X.holds(st, M.SHELL), rockets = X.holds(st, "rocket"), magazines = X.holds(st, Ship.AMMO)}
     return "fly"
   end
+  -- Whole, every gun loaded, and too little left for the way: nothing here will ever fill it up again, and each hour takes more. Home, and once more.
+  if not ok and M.need[why] and st.cfg.edge_restock ~= false then
+    o.short_t = o.short_t or game.tick
+    if game.tick - o.short_t > 6000 then
+      X.orders(st, s, {}, "aquilo")
+      guest(st, false)
+      o.short_t, o.ask = nil, nil
+      E.log{event = "edge", step = "turns back", lacks = why, shells = X.holds(st, M.SHELL), rockets = X.holds(st, "rocket"), magazines = X.holds(st, Ship.AMMO)}
+      X.fly(st, storage.world or "nauvis")
+      return "restock"
+    end
+  else o.short_t = nil end
   local miss = S.missing(s.p)
   -- Aquilo can only replace the railguns. Damage elsewhere is reported by
   -- readiness and cannot be repaired by ordering Nauvis parts here.
   if st.cfg.aquilo_armory then miss = {[M.GUN] = miss[M.GUN]} end
   if next(miss) then order(st, X, o, gross(st, X, miss), "aquilo") end
+end
+function step.restock(st, X, o)
+  M.tend(st.ship.p, st.ship.ents)
+  if at_home(st, X) then st.ship.to = nil; return "stock" end
 end
 function step.fly(st, X, o)
   local s = st.ship
@@ -392,7 +410,7 @@ function M.yard(st, X)
   learned()
   local learnt = E.force().technologies[M.TECH].researched
   local v = setmetatable({ship = y}, {__index = st})
-  if y.step == "arm" or y.step == "fly" then
+  if y.step == "arm" or y.step == "fly" or y.step == "restock" then
     local to = step[y.step](v, X, y.o)
     if to then E.log{event = "edge", step = to}; y.step = to end
     return

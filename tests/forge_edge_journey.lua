@@ -59,6 +59,17 @@ hub[M.SHELL] = shells; tick(); assert(st.edge.step == "arm" and st.ship.to == "a
 for n, q in pairs(M.need) do assert(q < M.stores[n], n .. ": the way to Aquilo takes some") end
 at, missing = "aquilo", {[M.GUN] = 4}
 tick(); assert(st.ship.edge and st.edge.step == "arm" and asked.from == "aquilo" and asked.list[M.GUN] == 4)
+-- Whole and too short of shells for the way: home for more after a while, and back.
+do
+  local was = M.ready
+  missing = {}
+  M.ready = function() return false, M.SHELL end
+  tick(); assert(st.edge.step == "arm", "it may be only for a moment")
+  tick(); tick(); assert(st.edge.step == "restock" and st.ship.to == "nauvis", "nothing there fills it up")
+  at = "nauvis"; hub[M.SHELL] = 600; tick(); assert(st.edge.step == "stock"); tick(); assert(st.edge.step == "stock" and asked.from == "nauvis")
+  hub[M.SHELL] = shells; tick(); assert(st.edge.step == "arm" and st.ship.to == "aquilo"); at = "aquilo"
+  M.ready = was
+end
 ready, missing = true, {}
 tick(); assert(st.edge.step == "fly" and st.ship.to == M.PLACE)
 tick(); assert(not st.miles)
