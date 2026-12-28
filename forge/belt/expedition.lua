@@ -917,6 +917,12 @@ function X.ready_first(list, held, stock, per_rocket)
   end
   return some and short and ready or nil
 end
+-- What robots can take of an item: the count of a whole network has more in it.
+function X.supply(net, n)
+  if not net.get_supply_counts then return net.get_item_count(n) end
+  local q = net.get_supply_counts(n)
+  return (q.storage or 0) + (q["passive-provider"] or 0) + (q["active-provider"] or 0)
+end
 local function rows(sec, list, from, least, ahead, st)
   local names, i = {}, 0
   for n in pairs(list) do names[#names + 1] = n end
@@ -925,8 +931,11 @@ local function rows(sec, list, from, least, ahead, st)
   table.sort(names, function(a, b) local p, q = rank(a), rank(b); if p ~= q then return p < q end return a < b end)
   -- (a rocket begins only when all of its smallest load lies where robots see it. Home keeps some five hundred plates there and was asked for a thousand at a time: they never came)
   local net = st.silo and st.silo.valid and st.silo.surface.find_logistic_network_by_position(st.silo.position, st.silo.force)
+  -- (What rockets are made of lies in the chests beside the silos as well, and the network counts those: nobody takes anything out of them. By that count 484 structures were ready, the silos waited for the first
+  -- hundred and fifty, and four hundred superconductors behind them on the list stayed on the ground for 190,000 ticks. What is free counts.)
+  local function free_of(n) return net and X.supply(net, n) or 0 end
   if net and not least and from == (storage.world or "nauvis") and st.cfg and st.cfg.ready_first ~= false then
-    local ready = X.ready_first(list, function(n) return holds(st, n) end, function(n) return net.get_item_count(n) end, function(n)
+    local ready = X.ready_first(list, function(n) return holds(st, n) end, free_of, function(n)
       -- (explosives are never there by the five hundred: a hundred of them fly with whatever else is on the list)
       return n == "explosives" and 100 or max(1, floor(LIFT / prototypes.item[n].weight))
     end)
@@ -935,7 +944,7 @@ local function rows(sec, list, from, least, ahead, st)
   for _, n in ipairs(names) do
     i = i + 1
     local miss = max(1, list[n] - holds(st, n))
-    local there = net and net.get_item_count(n) or 0
+    local there = free_of(n)
     -- (never for what rockets are made of. One to seven processing units flew at a time, for fifty each, and a colony waited eight hundred thousand ticks for two hundred and forty-seven)
     if there > 0 then miss = min(miss, max(PART[n] and WORTH or 1, floor(0.8 * there))) end
     if st.cfg and st.cfg.export_kit and from == (storage.world or "nauvis") and not least then
@@ -2669,6 +2678,9 @@ function X.report(st)
     o.asks = {}
     for i = 1, sec and s.slots or 0 do local f = sec.get_slot(i); if f and f.value then o.asks[f.value.name] = {f.min, f.minimum_delivery_count} end end
   end
+  -- (what robots can take of these, and what the network counts)
+  local net = st.silo and st.silo.valid and st.silo.surface.find_logistic_network_by_position(st.silo.position, st.silo.force)
+  if net then o.supply = {}; for n in pairs(PART) do o.supply[n] = {X.supply(net, n), net.get_item_count(n)} end end
   o.trips, o.liner, o.polar_yard = {}, Liner.report(st), PolarYard.report(st)
   o.edge = Edge.report(st)
   if Exports.enabled(st) then

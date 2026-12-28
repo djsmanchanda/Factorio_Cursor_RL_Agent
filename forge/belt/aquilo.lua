@@ -723,6 +723,11 @@ function A.reserve(col)
   local all = {}
   for n, q in pairs(home) do all[n] = q end
   for n, q in pairs(A.STEADY) do all[n] = (all[n] or 0) + q end
+  -- (What the plants after the first three are made of. They came with the second supply ship, 300,000 ticks after the first pack, and with them three times as much lithium and twice as many packs.)
+  local more = col.scale_waiting and #col.scale_waiting or 0
+  if more > 0 then
+    for n, q in pairs{superconductor = 20, ["refined-concrete"] = 40, ["processing-unit"] = 20} do all[n] = (all[n] or 0) + q * more end
+  end
   -- (and the modules of the first plants with them. Asked for once the silo stood they came two flights later: the science plant worked without a pause at a third of its pace, 170 packs in a hundred
   -- thousand ticks for four hundred thousand)
   if not col.cryo_mod and not K.locked("speed-module-2") then
