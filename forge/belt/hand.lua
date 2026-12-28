@@ -13,7 +13,8 @@ local H = {}
 local floor, abs, max, min, ceil, huge = math.floor, math.abs, math.max, math.min, math.ceil, math.huge
 local CHEST, FUEL = defines.inventory.chest, defines.inventory.fuel
 local STEP = 0.15                 -- tiles a tick, the game's own running speed
-local GUNS = 5                    -- turrets for a nest
+-- (With five, stompers trampled them and the engineer three and four times in two games of six, a supply flight each time, and both came home from Gleba 200,000 ticks and more after the others.)
+local GUNS = 8                    -- turrets for a nest
 local REACH = 9.4                 -- the game allows ten to the edge of a thing
 
 function H.recipes(st) return MRP.recipes(st) end
