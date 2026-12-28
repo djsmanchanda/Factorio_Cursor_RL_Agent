@@ -73,6 +73,15 @@ do
   assert(go() and log.area == green.key and log.step == "modules", "the mine has just been raised, and what it feeds counts again")
   mine.busy, green.busy, green.step, red.busy, red.step, smelt.step = 0.98, 0.6, 2, 0.7, 2, 1
   assert(not go() and mine.step == 1, "no modules of the second kind for this")
+  -- The packs that Aquilo takes by the thousand: the same search from their rows, unless those rest because nobody takes any.
+  st.areas = {}
+  local util = add("c-utility/utility-science-pack", "c-utility", "utility-science-pack", 0.3, {["flying-robot-frame"] = 0.7}, "assembling-machine-3", "utility-science-pack")
+  local frame = add("c-frame/flying-robot-frame", "c-frame", "flying-robot-frame", 0.3, {battery = 0.7}, "assembling-machine-3", "flying-robot-frame")
+  local cell = add("c-battery/battery", "c-battery", "battery", 0.99, nil, "chemical-plant", "battery")
+  st.stock_seen["processing-unit"], st.stock_seen["low-density-structure"], st.stock_seen["rocket-fuel"] = 300, 300, 300
+  assert(go() and log.area == cell.key and log.part == "utility-science-pack" and util.step == 0 and frame.step == 0)
+  cell.busy, cell.step, util.miss = 0.99, 0, {}
+  assert(not go(), "full outlets")
   st.areas, st.designs, st.trips, st.cfg.grow_blend, st.cfg.planets = old, nil, nil, 1, nil
 end
 -- A row behind a piece that was put off for later is learnt all the same, and that piece as soon as it stands. Fuel for rockets is raised as soon as there is a silo.

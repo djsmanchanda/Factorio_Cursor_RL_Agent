@@ -524,6 +524,37 @@ local function refineries(st, power_up)
     end
   end
 end
+-- One step for whatever holds area `root` back, nearest to the ground first. True when something was ordered.
+local function raise(st, root, part, spent, open_line, power_up)
+  for _ = 1, 8 do
+    local a, lane = culprit(st, root, {}, spent)
+    if not a and not lane then return end
+    local n, what = #st.units, nil
+    if lane then widen(st, lane); what = "belts"
+    elseif a.step < (a.work[1].recipe and a.work[1].n:find("^assembling") and 2 or 1) then what = improve(st, a, open_line) end
+    if what then
+      forward(st, n)
+      E.log{event = "grow", area = a and a.key, busy = a and floor(a.busy * 100) / 100, step = what, lane = lane and lane.id, part = part, units = #st.units - n}
+      if a then a.busy = 0.5 * a.busy end
+      power_up(st)
+      return true
+    end
+    spent[a.key] = true
+  end
+end
+-- The two packs the way to Aquilo and everything after it takes by the thousand. The labs hold the scarcest pack against the row, and that is Gleba's: nobody saw that utility science stood at 450 in a
+-- hundred thousand ticks for a million and a half, since two plants for batteries that never rested had not been given one module. A row that rests with full outlets is let be.
+local PACKS = {"c-utility/utility-science-pack", "purple/production-science-pack"}
+local function packs(st, open_line, power_up)
+  if not (st.trips and settled(st)) or game.tick - (st.packs_t or -1e9) < 7200 then return end
+  st.packs_i = (st.packs_i or 0) % #PACKS + 1
+  for k = 0, #PACKS - 1 do
+    local key = PACKS[(st.packs_i + k - 1) % #PACKS + 1]
+    local a, short = st.areas[key], 0
+    for _, q in pairs(a and a.miss or {}) do short = max(short, q) end
+    if a and #a.work > 0 and (a.busy >= st.cfg.grow_busy or short > 0.15) and raise(st, a, key:match("/(.+)$"), {}, open_line, power_up) then st.packs_t = game.tick; return end
+  end
+end
 local function parts(st, open_line, power_up)
   if st.trips and settled(st) and lying(st, "rocket-fuel") < 300 and refineries(st, power_up) then return end
   if not (st.trips and settled(st)) or game.tick - (st.parts_t or -1e9) < 7200 then return end
@@ -534,22 +565,7 @@ local function parts(st, open_line, power_up)
   end
   table.sort(low, function(p, q) if p.q ~= q.q then return p.q < q.q end return p.item < q.item end)
   local spent = {}
-  for _, l in ipairs(low) do for _ = 1, 8 do
-    local a, lane = culprit(st, l.a, {}, spent)
-    if not a and not lane then break end
-    local n, what = #st.units, nil
-    if lane then widen(st, lane); what = "belts"
-    elseif a.step < (a.work[1].recipe and a.work[1].n:find("^assembling") and 2 or 1) then what = improve(st, a, open_line) end
-    if what then
-      forward(st, n)
-      st.parts_t = game.tick
-      E.log{event = "grow", area = a and a.key, busy = a and floor(a.busy * 100) / 100, step = what, lane = lane and lane.id, part = l.item, units = #st.units - n}
-      if a then a.busy = 0.5 * a.busy end
-      power_up(st)
-      return
-    end
-    spent[a.key] = true
-  end end
+  for _, l in ipairs(low) do if raise(st, l.a, l.item, spent, open_line, power_up) then st.parts_t = game.tick; return end end
 end
 local function pace(st, open_line, power_up)
   if st.cfg.pace == false or not (st.hand and st.crew_up) or K.locked("speed-module") then return end
@@ -558,6 +574,7 @@ local function pace(st, open_line, power_up)
   silo_mods(st)
   if (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
   parts(st, open_line, power_up)
+  packs(st, open_line, power_up)
   if game.tick - (st.pace_t or -1e9) < 7200 then return end
   -- Unfreeze early science pack rows (step 0 speed modules only) while the factory is still building.
   for _, key in ipairs(st.cfg.early_modules and PACK_PACE or {}) do
@@ -643,5 +660,20 @@ function G.tick(st, open_line, power_up)
   local miss = {}
   for n, q in pairs(labs.miss) do if q > 0.05 then miss[n] = floor(q * 100) / 100 end end
   E.log{event = "grow", step = "none", share = floor(now * 100) / 100, labs = floor(labs.busy * 100) / 100, miss = miss}
+end
+-- For the log: how busy the rows are that set the pace of rockets and packs, and what their idle machines wait for.
+local LINKS = {"c-processing/processing-unit", "c-structure/low-density-structure", "c-rocketfuel/rocket-fuel", "c-utility/utility-science-pack", "purple/production-science-pack", "c-military/military-science-pack",
+  "c-frame/flying-robot-frame", "c-battery/battery", "c-motor/electric-engine-unit", "c-engine/engine-unit", "c-plastic/plastic-bar", "c-fuel/advanced-oil-processing", "blue/chemical-science-pack", "lab"}
+function G.links(st)
+  local o = {}
+  for _, key in ipairs(LINKS) do
+    local a = st.areas and st.areas[key]
+    if a and #a.work > 0 then
+      local miss = {}
+      for n, q in pairs(a.miss) do if q > 0.05 then miss[n] = floor(q * 100) / 100 end end
+      o[key] = {n = #a.work, busy = floor(a.busy * 100) / 100, step = a.step, miss = miss}
+    end
+  end
+  return o
 end
 return G
