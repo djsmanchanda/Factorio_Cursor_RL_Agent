@@ -458,6 +458,15 @@ function C.tick(st, col)
   end
   storage.world = was
 end
+-- What every machine with a name of its own is doing, for the log: which of them the others wait for.
+function C.work(col)
+  local names, out = {}, {}
+  for k, v in pairs(defines.entity_status or {}) do names[v] = k end
+  for k, e in pairs(col.role or {}) do
+    if type(e) ~= "number" and e and e.valid and e.type == "assembling-machine" then out[k] = names[e.status] or "?" end
+  end
+  return out
+end
 function C.report(col)
   local head = {}
   for i = 1, min(4, #col.queue) do local u = col.units[col.queue[i]]; head[i] = {u.kind, u.bom} end
@@ -473,7 +482,7 @@ function C.report(col)
     local n = game.surfaces[col.world].find_logistic_network_by_position({col.base.x, col.base.y}, "player")
     silo.home = n and {n.network_id, n.available_logistic_robots, n.all_logistic_robots, n.get_item_count(C.PLANET[col.world].PACK)}
   end
-  return {handoff = col.handoff, rescue = col.rescue, silo = silo, queue = #col.queue, active = #col.active, built = col.built, head = head, made = flow, want = col.want, wish = col.wish, doing = h and h.doing, at = h and {floor(h.c.position.x), floor(h.c.position.y)}, need = h and h.need, dark = #col.dark,
+  return {work = C.work(col), handoff = col.handoff, rescue = col.rescue, silo = silo, queue = #col.queue, active = #col.active, built = col.built, head = head, made = flow, want = col.want, wish = col.wish, doing = h and h.doing, at = h and {floor(h.c.position.x), floor(h.c.position.y)}, need = h and h.need, dark = #col.dark,
     hand = h and {goal = h.goal, final = h.final, asked = h.asked, ask_t = h.ask_t and game.tick - h.ask_t, path = h.path and #h.path, leg = h.leg, cool = h.cool - game.tick, idle = h.idle and h.idle - game.tick, dig = h.dig and h.dig.n, todo = #h.todo, tries = h.tries, pocket = h.pocket, stats = h.stats} or nil}
 end
 return C
