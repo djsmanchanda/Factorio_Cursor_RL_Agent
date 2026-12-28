@@ -2828,6 +2828,22 @@ script.on_event(defines.events.on_rocket_launched, function(e)
   end
 end)
 
+-- `clock`: where the time of the machine goes, every eighteen thousand ticks into the log of the game: three parts of the script beside the whole. (Several games crawled at a tenth of their pace for ten
+-- minutes and more, and the same save, loaded again, ran as fast as ever.) Nothing of it is saved or read.
+local CLOCK, WHOLE = {}, nil
+local function timed(name, f, st)
+  local p = helpers.create_profiler()
+  f(st)
+  p.stop()
+  if CLOCK[name] then CLOCK[name].add(p) else CLOCK[name] = p end
+end
+local function clock_out(t)
+  if WHOLE then
+    WHOLE.stop()
+    log({"", "CLOCK ", tostring(t), " whole ", WHOLE, " hand ", CLOCK.hand or "-", " plan ", CLOCK.plan or "-", " planets ", CLOCK.planets or "-"})
+  end
+  CLOCK, WHOLE = {}, helpers.create_profiler()
+end
 script.on_event(defines.events.on_tick, function(e)
   local st = storage.F
   if not st then
@@ -2843,9 +2859,16 @@ script.on_event(defines.events.on_tick, function(e)
     local w = way > 0 and t % way == 0 and st.cfg.planets and st.cfg.planets[t / way]
     if w then E.force().technologies["planet-discovery-" .. w].researched = true end
   end
-  if st.hand then Hand.tick(st) end
-  if t % st.cfg.plan_every == 0 then plan(st) end
-  X.tick(st)
+  if st.cfg.clock then
+    if st.hand then timed("hand", Hand.tick, st) end
+    if t % st.cfg.plan_every == 0 then timed("plan", plan, st) end
+    timed("planets", X.tick, st)
+    if t % 18000 == 0 then clock_out(t) end
+  else
+    if st.hand then Hand.tick(st) end
+    if t % st.cfg.plan_every == 0 then plan(st) end
+    X.tick(st)
+  end
   if st.cfg.trace_ticks then Trace.tick(st, t, network) end
   if t % st.cfg.report_every == 0 then report(st) end
   -- test aid: write a save in the middle of a run (a server is the only place scripts may do that)

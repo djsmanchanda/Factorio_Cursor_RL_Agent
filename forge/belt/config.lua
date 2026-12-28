@@ -10,6 +10,7 @@ M.defaults = {
   biolabs_keep = true,                    -- the four tiles beside the lab rows stay free for them when the second bus is drawn
   biolabs_strip = false,                  -- ground for them kept free behind every lab row when the factory is drawn
   max_ticks = 400000, stop_at = "mp4",
+  clock = nil,                             -- where the machine's time goes, into the log of the game
   speed = nil,                             -- game speed to set at the start, for watching: /forge {"speed": 10}
   research = "mining-productivity-3",      -- its fourth completed level is mining productivity 4
   -- research in this order, each as soon as its packs are made; the last one fills the time and repeats
