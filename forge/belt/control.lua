@@ -2296,7 +2296,9 @@ local function plan(st)
       if u.bom["electric-furnace"] and (bare[ukind:match("^(.*)%-smelt$") or ""] or 1e9) <= ustage then ready = false end
       if ok and later_utility and ukind:find("^c%-utility") then ready = false end
       if ukind == "retire" and game.tick - (st.tapped[u.tag] or -1e9) > 1200 then ready = false end
-      if u.mw > 0.2 and not STEADY[ukind] and st.live_mw + u.mw > cap and u.mw > 0.2 and game.tick - st.t0 > 5400 then ready = false; held = held or i end
+      -- (The bus for rockets may take a tenth more: 432 robots slept beside half of it for 400,000 ticks, with 170 to 245 megawatts in use out of 312, as 266 were counted. The fields that would have ended
+      -- it lay where only an engineer comes, and he was on Aquilo.)
+      if u.mw > 0.2 and not STEADY[ukind] and st.live_mw + u.mw > (ukind:sub(1, 2) == "k-" and 1.1 * cap or cap) and u.mw > 0.2 and game.tick - st.t0 > 5400 then ready = false; held = held or i end
       -- with every robot out, one more open piece only holds up those before it
       if (st.robots_out and #active - gone >= st.cfg.crew or st.hand and #active - gone >= open_cap and not rich) and not u.vital and not u.poles then ready = false end
       if ok and ready and not Fleet.can_open(st, u, rich and bulk_cap or open_cap) then ready = false end
