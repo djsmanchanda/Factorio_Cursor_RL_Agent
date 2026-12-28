@@ -6,6 +6,8 @@
 -- inserters, better assemblers, or faster belts. Then the measurement starts afresh.
 local E = require("engine")
 local B = require("blocks")
+local R = require("router")
+local T = require("terrain")
 local K = require("tech")
 local Biolabs = require("biolabs")
 local G = {}
@@ -14,7 +16,7 @@ local FAST = {["transport-belt"] = "fast-transport-belt", ["underground-belt"] =
 local BETTER = {["assembling-machine-2"] = "assembling-machine-3"}
 local WORKER = {["stone-furnace"] = true, ["steel-furnace"] = true, ["assembling-machine-1"] = true, ["electric-mining-drill"] = true, ["electric-furnace"] = true, ["assembling-machine-2"] = true, ["assembling-machine-3"] = true,
   ["chemical-plant"] = true, ["oil-refinery"] = true, lab = true, pumpjack = true}
-local SKIP = {shop = true, cell = true, smithy = true, plant = true, pilot = true, store = true, clear = true, road = true, ["mall-pole"] = true, ["up-tier"] = true, mall = true, boot = true, retire = true, port = true, depot = true, steam = true, ["steam-mine"] = true}
+local SKIP = {shop = true, cell = true, smithy = true, plant = true, pilot = true, store = true, clear = true, road = true, ["mall-pole"] = true, ["up-tier"] = true, mall = true, boot = true, retire = true, port = true, feeder = true, depot = true, steam = true, ["steam-mine"] = true}
 
 -- Is there work in line that comes before upgrades? Swaps for a better kind and solar fields go on for ever, and a piece whose last part was lost
 -- can stay open for a long time: none of those may keep the factory from growing.
@@ -142,10 +144,12 @@ local function makers(st, a, item)
 end
 -- From a hungry area upstream to the one that sets the pace. Returns an area, or a lane whose belt is the limit.
 -- (`spent`: areas that count as raised to the end for this search)
+local YIELDS, thrifty
+-- (and a row that still has a step of its own in `raise`, half its slots for speed, is not full. One flag from before kept the chips of a whole game at their slowest for nine hundred thousand ticks)
 local function culprit(st, a, seen, spent)
   if seen[a.key] then return end
   seen[a.key] = true
-  local full = a.full or spent and spent[a.key]
+  local full = a.full and not (spent and YIELDS[a.key] and not a.mixed and thrifty(st)) or spent and spent[a.key]
   if a.busy >= st.cfg.grow_busy and not full then return a end
   local want = {}
   for name, q in pairs(a.miss) do if q > 0.05 then want[#want + 1] = {name, q} end end
@@ -230,9 +234,9 @@ local YIELD = {"c-processing/processing-unit", "c-structure/low-density-structur
 -- Production science lives on two lines of steel that never rest: ten rails and a third of a furnace for every pack. Its rows stand still for four fifths of the time, so theirs are the better modules,
 -- as soon as there are chips to spare. (With speed modules in their place 580 packs in a hundred thousand ticks became 300.)
 local STEELY = {"purple/production-science-pack", "rail/rail", "furnace/electric-furnace", "rail/iron-stick"}
-local YIELDS = {}
+YIELDS = {}
 for _, l in ipairs{YIELD, STEELY} do for _, key in ipairs(l) do YIELDS[key] = true end end
-local function thrifty(st) return st.trips and st.cfg.yield ~= false and settled(st) and not K.locked("productivity-module") end
+function thrifty(st) return st.trips and st.cfg.yield ~= false and settled(st) and not K.locked("productivity-module") end
 -- The ladder of one area. Returns a word for the log, or nil when nothing is left to improve.
 local function improve(st, a, open_line)
   -- Labs are almost always pack-limited rather than lab-count-limited; keep productivity modules in labs instead of overwriting with speed.
@@ -512,6 +516,39 @@ end
 -- second bus had one line that never rested. Its drills and the pumps for its plastic had never been given a module.)
 -- The second kind of speed modules is left out: five chips each.
 local PARTS = {["processing-unit"] = "c-processing/processing-unit", ["low-density-structure"] = "c-structure/low-density-structure", ["rocket-fuel"] = "c-rocketfuel/rocket-fuel"}
+-- What the rows of the first bus make and nobody there takes lies in the chests by the hundred. A chest that asks robots for it, and an arm on the lane that brings the same to the second bus. (Chips stood
+-- still for a third of the time for want of red circuits, and structures half of it for want of plastic, with four hundred and nine hundred of them in the chests and half of the machines for them at rest.)
+local function feeder(st, a, item)
+  st.fed = st.fed or {}
+  local s = E.surface()
+  for _, D in ipairs(st.designs or {}) do for _, p in ipairs(D.rows or {}) do if p.key == a.kind and p.drawn then for _, l in pairs(p.row.inp or {}) do
+    if l.id and l.id:sub(1, #item + 1) == item .. "@" and not st.fed[l.id] then
+      if not T.ready() then T.survey(s) end
+      for _, u in ipairs(st.units) do if u.lane == l.id and u.done and not u.swap then for _, e in pairs(u.ents) do
+        local belt = e.e
+        if belt and belt.valid and belt.type == "transport-belt" then for q = 1, 4 do if (R.DIR[q] - belt.direction) % 8 ~= 0 then
+          local x, y = e.x + R.DX[q], e.y + R.DY[q]
+          local ents = {{n = "fast-inserter", x = x, y = y, d = R.DIR[q]}, {n = "requester-chest", x = x + R.DX[q], y = y + R.DY[q], ask = {[item] = 200}}}
+          local free = E.free(st, ents)
+          for _, z in ipairs(ents) do free = free and E.buildable(floor(z.x), floor(z.y), 1, 1) and s.count_entities_filtered{force = "player", position = {z.x, z.y}, radius = 0.4, limit = 1} == 0 end
+          local pole = free and E.spot(st, x, y, "medium-electric-pole", 3)
+          if pole and not (floor(pole.x) == floor(x) and floor(pole.y) == floor(y) or floor(pole.x) == floor(ents[2].x) and floor(pole.y) == floor(ents[2].y)) then
+            st.fed[l.id] = true
+            ents[3] = pole
+            E.cover(st, ents[2].x, ents[2].y, 23)
+            local n = #st.units
+            E.emit(st, "feeder", ents)
+            forward(st, n)
+            E.log{event = "grow", area = a.key, step = "feeder", part = item, lane = l.id, units = 1}
+            return true
+          end
+        end end end
+      end end end
+      st.fed[l.id] = true
+      E.log{event = "grow", area = a.key, step = "feeder", part = item, lane = l.id, why = "no room"}
+    end
+  end end end end
+end
 local function refineries(st, power_up)
   for _, D in ipairs(st.designs or {}) do local f = D.fuel
     if f and f.drawn and f.F and f.o and not f.more then
@@ -549,7 +586,7 @@ local function raise(st, root, part, spent, open_line, power_up)
       a.mixed, what = true, "half for speed"
       speed_up(st, a.work, 1, 2)
     elseif lane then widen(st, lane); what = "belts"
-    elseif a.step < (a.work[1].recipe and a.work[1].n:find("^assembling") and 2 or most) then what = improve(st, a, open_line) end
+    elseif a.step < (a.work[1].recipe and a.work[1].n:find("^assembling") and (K.locked("automation-3") and 1 or 2) or most) and not (K.locked("automation-3") and YIELDS[a.key]) then what = improve(st, a, open_line) end
     if what then
       forward(st, n)
       E.log{event = "grow", area = a and a.key, busy = a and floor(a.busy * 100) / 100, step = what, lane = lane and lane.id, part = part, units = #st.units - n}
@@ -583,6 +620,10 @@ local function parts(st, open_line, power_up)
   end
   table.sort(low, function(p, q) if p.q ~= q.q then return p.q < q.q end return p.item < q.item end)
   local spent = {}
+  for _, l in ipairs(low) do for item, q in pairs(l.a.miss) do
+    local c = q > 0.15 and st.tap_chest and st.tap_chest[item]
+    if c and c.valid and c.get_item_count(item) >= 150 and not K.locked("requester-chest") and feeder(st, l.a, item) then return end
+  end end
   for _, l in ipairs(low) do if raise(st, l.a, l.item, spent, open_line, power_up) then st.parts_t = game.tick; return end end
 end
 local function pace(st, open_line, power_up)

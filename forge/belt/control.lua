@@ -1333,7 +1333,8 @@ local function study(st)
   end
   -- Utility packs come slowest of all, and the way to Aquilo takes five thousand of them. Until it is found nothing else gets any, but for what the first ships need.
   -- (Damage-7, health and lasers took thirteen hundred before: a third of a million ticks of what the factory makes.)
-  -- The same for production packs, of which two lines of steel make six hundred in a hundred thousand ticks.
+  -- The same for production packs, of which two lines of steel make six hundred in a hundred thousand ticks, from the day Gleba's packs come in. (Not before: they lie full on their belt then. Spared from
+  -- the start one game had neither the best assemblers nor quicker labs at three million ticks, and ninety machines were ordered that nobody could make.)
   local far = st.cfg.utility_far ~= false and st.hand and f.technologies["planet-discovery-aquilo"]
   if far then
     local bound = false
@@ -1367,7 +1368,7 @@ local function study(st)
     -- Stop endless mining productivity past level 4 from burning scarce purple packs before Aquilo is discovered.
     if t.name == "mining-productivity-3" and (t.level or 0) >= 5 then return true end
     local takes = false
-    for _, g in pairs(t.research_unit_ingredients) do takes = takes or g.name == "utility-science-pack" or g.name == "production-science-pack" end
+    for _, g in pairs(t.research_unit_ingredients) do takes = takes or g.name == "utility-science-pack" or g.name == "production-science-pack" and t.name ~= "automation-3" and X.bright(st) end
     if not takes then return false end
     if not st._far_road then st._far_road = {}; for _, w in ipairs(K.road({}, {"planet-discovery-aquilo"})) do st._far_road[w] = true end end
     return not st._far_road[t.name]
