@@ -226,12 +226,15 @@ do
   local st, run = {cfg = {}, trips = {}, occ = {}, units = {}, queue = {}}, {}
   for x = 1, 6 do st.occ[x * 4096 + 5] = "belt"; run[x] = {x = x + 0.5, y = 5.5, e = {valid = true, type = "transport-belt", direction = 4}} end
   st.designs = {{exports = {{item = "utility-science-pack", run = run}}, rows = {}}}
+  -- (the packs ride on the left lane of an eastbound belt: what is given back comes from the south, and drops on the far side)
+  for _, e in ipairs(run) do e.e.get_transport_line = function(i) return {get_item_count = function() return i == 1 and 4 or 0 end} end end
   assert(G.store(st) and not said.why and #out == 2)
   local at = {}
   for _, ents in ipairs(out) do for _, e in ipairs(ents) do local k = math.floor(e.x) * 4096 + math.floor(e.y); assert(not at[k] and not st.occ[k], "one place each"); at[k] = true end end
   local give, take = out[1], out[2]
   assert(give[2].n == "requester-chest" and give[2].ask["utility-science-pack"] == 200 and take[2].n == "passive-provider-chest" and take[2].bar == 28)
   local DY = {[0] = -1, [8] = 1}
+  assert(give[1].y > 5.5, "the right lane is somebody else's")
   assert(give[1].y + DY[give[1].d] == give[2].y and take[1].y - DY[take[1].d] == take[2].y, "one takes from its chest, the other fills it")
   out = {}; assert(not G.store(st) and #out == 0, "once")
   -- The one that takes waits for a belt that stands full.

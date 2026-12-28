@@ -524,12 +524,22 @@ local PARTS = {["processing-unit"] = "c-processing/processing-unit", ["low-densi
 -- still for a third of the time for want of red circuits, and structures half of it for want of plastic, with four hundred and nine hundred of them in the chests and half of the machines for them at rest.)
 -- An arm and a chest beside one of these belts, and a pole for the arm: `give`, from the chest onto the belt, else from the belt into the chest.
 -- (The ground of the two is taken while a place for the pole is looked for: the search began on the tile of the arm, found it free every time, and no feeder was ever built.)
+-- An arm drops on the far lane of a belt, and on some the other lane is spoken for: `lane_of` tells on which one this item rides (nil: on both, or none is there). (Utility packs came back on the lane that brings Gleba's to the
+-- labs. It filled up, those rotted on their belt before it, and with a thousand on the pad the labs had nothing to study for half a million ticks.)
+local function lane_of(belts, item)
+  local n = {0, 0}
+  for _, e in ipairs(belts) do local x = e.e
+    if x and x.valid and x.type == "transport-belt" and x.get_transport_line then for i = 1, 2 do n[i] = n[i] + (x.get_transport_line(i).get_item_count(item) or 0) end end
+  end
+  return n[1] > 0 and n[2] == 0 and 1 or n[2] > 0 and n[1] == 0 and 2 or nil
+end
 local function beside(st, belts, give, chest)
+  local lane = give and lane_of(belts, chest.ask and next(chest.ask))
   local s = E.surface()
   if not T.ready() then T.survey(s) end
   for _, e in ipairs(belts) do
     local belt = e.e
-    if belt and belt.valid and belt.type == "transport-belt" then for q = 1, 4 do if (R.DIR[q] - belt.direction) % 8 ~= 0 then
+    if belt and belt.valid and belt.type == "transport-belt" then for q = 1, 4 do if (R.DIR[q] - belt.direction) % 8 ~= 0 and (not lane or lane == ((R.DIR[q] - belt.direction) % 16 == 4 and 1 or 2)) then
       local x, y = e.x + R.DX[q], e.y + R.DY[q]
       local ents = {{n = chest.arm or "fast-inserter", x = x, y = y, d = give and R.DIR[q] or (R.DIR[q] + 8) % 16}, {n = chest.n, x = x + R.DX[q], y = y + R.DY[q], ask = chest.ask, bar = chest.bar}}
       local free = E.free(st, ents)
