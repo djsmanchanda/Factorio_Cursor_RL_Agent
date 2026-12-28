@@ -411,8 +411,8 @@ local function progress(st, b, needs, left, pressed)
     order(LAB, min(n, have))
     return "make biolab"
   end
-  -- (a trip for one lab only when nothing more can come soon)
-  if n < min(rest, MIN_LABS) and game.tick - (b.trip_t or game.tick) < 36000 then b.trip_t = b.trip_t or game.tick; return "parts for more labs" end
+  -- (a trip for one lab only when nothing more can come soon. The way there and back takes some three thousand ticks, and packs from Gleba rot meanwhile: three labs waited for the fourth.)
+  if n < min(rest, MIN_LABS) and game.tick - (b.trip_t or game.tick) < 9000 then b.trip_t = b.trip_t or game.tick; return "parts for more labs" end
   b.trip_t = nil
   if Capture.tame(st) then st.capture.eggs = 10 * n; st.capture.food_spare = max(0, b.bioflux) end
   return "fetch eggs"
