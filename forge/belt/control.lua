@@ -1404,6 +1404,11 @@ local function study(st)
     if last and unfinished_goal and not goal_road()[t.name] and not HELPS[t.name] and not (t.name == Config.BULLETS and t.level <= (st.cfg.bullets_to or 8)) then
       for _, g in pairs(t.research_unit_ingredients) do if g.name == "utility-science-pack" or g.name == "production-science-pack" then return true end end
     end
+    -- (With nothing but Aquilo itself left to find, white packs are its own too: an unloading bay took them while Gleba's ran out for a moment, and a quarter of the labs then lacked them for the planet.)
+    if far and t.name ~= "planet-discovery-aquilo" then
+      local a, b = f.technologies["advanced-asteroid-processing"], f.technologies["rocket-turret"]
+      if a and b and a.researched and b.researched then for _, g in pairs(t.research_unit_ingredients) do if g.name == "space-science-pack" then return true end end end
+    end
     if not far or t.name == "logistic-system" or t.name == "physical-projectile-damage-6" or t.name == "worker-robots-speed-3" or t.name == "worker-robots-speed-4" then return false end
     -- Stop endless mining productivity past level 4 from burning scarce purple packs before Aquilo is discovered.
     if t.name == "mining-productivity-3" and (t.level or 0) >= 5 then return true end
