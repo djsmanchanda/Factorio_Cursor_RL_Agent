@@ -364,12 +364,15 @@ end
 -- A long, narrow scrap seam can feed a drill standing beside it. Rank short double rows by
 -- *distinct* reserves in their overlapping mining areas, then try the belt before committing.
 -- `reach`: how far from the goal it looks. Beyond the usual distance every other tile will do, and roboports follow the strip.
-local function mine(col, gx, gy, gd, target, refill, tag, belt_name, reach)
+-- `crumbs`: what is left between the old strips, down to a drill or two. (One island has 444,000 pieces within reach. Three hundred thousand were dug by three million ticks, the colony stopped for good, and
+-- the last study before Aquilo never got the tenth of its packs that was missing.)
+local function mine(col, gx, gy, gd, target, refill, tag, belt_name, reach, crumbs)
   local bname = belt_name or BELT
   local step = (reach or 45) > 45 and 2 or 1
   reach = reach or 45
   -- A starting mine has to pay for a colony. Once the base is there, a smaller leftover seam can feed it.
   local seam, per_drill, fewest = refill and 10000 or 80000, refill and 1000 or 3000, refill and 2 or 5
+  if crumbs then seam, per_drill, fewest = 2500, 500, 1 end
   local candidates = {}
   for rot = 0, 3 do
     local G = frame(nil, 0, 0, rot)
@@ -637,7 +640,7 @@ local function refill(col, strip)
   local bname = col.red_belt and "fast-transport-belt" or BELT
   -- (when there is nothing left near by, once more and further out, from a few tiles only: a look that far takes a while. One wide colony had dug up all there was within forty-five tiles after two
   -- thousand packs of the three it takes to find Aquilo, and never made another)
-  for _, reach in ipairs{45, F.FAR} do local tries = 0
+  for _, pass in ipairs{{45}, {F.FAR}, {45, true}, {F.FAR, true}} do local reach, tries = pass[1], 0
   for _, way in ipairs{{"scrap-mine", {0}}, {"scrap-belt", {4, 12}}} do
   for _, u in ipairs(col.units) do if u.kind == way[1] and u.tag == tag then
     for _, e in ipairs(u.ents) do if (e.n == BELT or e.n == "fast-transport-belt") and e.e and e.e.valid then
@@ -646,7 +649,7 @@ local function refill(col, strip)
         local x, y = floor(e.x) - R.DX[d], floor(e.y) - R.DY[d]
         if not col.occ[key(x,y)] and E.buildable(x,y,1,1) and (reach == 45 or tries < 8) then
           tries = tries + 1
-          local count = mine(col, x, y, d, strip.drills, true, tag, bname, reach)
+          local count = mine(col, x, y, d, strip.drills, true, tag, bname, reach, pass[2])
           if count then
             local shield = protect(col, first)
             -- A side join caps a yellow belt to one lane (7.5/s); upgrade the receiving scrap belt to red (15/s per lane) when unlocked.
@@ -659,7 +662,7 @@ local function refill(col, strip)
             end
             -- (while most still dig one strip in ten minutes will do: each takes belts and drills that come by rocket)
             if live > strip.drills / 2 then strip.scrap_check = game.tick + 36000 end
-            E.log{event = "scrap_refill", line = tag, reach = reach, drills = count, live = live, protected = shield, at = {x,y}, units = #col.units - first + 1, join = turn == 0 and "head" or "side"}
+            E.log{event = "scrap_refill", line = tag, reach = reach, crumbs = pass[2], drills = count, live = live, protected = shield, at = {x,y}, units = #col.units - first + 1, join = turn == 0 and "head" or "side"}
             return
           end
         end
