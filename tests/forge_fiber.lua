@@ -185,4 +185,7 @@ else
   game.tick = 8000
   fiber.tend(col)
   assert(sent == 54, "no replacement order after export")
+  col.cfg.edge = true
+  fiber.tend(col)
+  assert(not col.fiber.done, "a journey that takes more begins again where it had been enough")
 end

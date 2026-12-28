@@ -132,4 +132,18 @@ do
   st3.stock_seen['holmium-plate'] = 250; assert(not M.pressing(st3, f3, none), 'home has some for the next flight')
   st3.stock_seen['holmium-plate'] = nil; a3.col.want['holmium-plate'] = 200; assert(not M.pressing(st3, f3, none), 'it is not that short')
 end
+-- The guns are ready, the ship for the Edge lacks two turrets and home has one: twenty pieces are fetched for the other, and none once it stands.
+do
+  local g4, a4 = trip('gleba'), trip('aquilo')
+  g4.first = g4.first or 1
+  a4.col.armory = {ready = true}
+  local function gun(up) return {n = 'rocket-turret', e = {valid = up}} end
+  local st4 = {cfg = {edge = true, planets = {'gleba', 'aquilo'}}, ship = {polar = true}, trips = {g4, a4}, stock_seen = {['rocket-turret'] = 1},
+    edge_yard = {step = 'build', ents = {gun(true), gun(true), gun(false), gun(false)}}}
+  local none = function() return 0 end
+  g4.col.stock_seen[fiber] = 300
+  local p = M.liner_pick(st4, g4, none); assert(p and p.name == fiber and p.amount == 20 and M.hull(st4) == 20)
+  st4.stock_seen[fiber] = 20; assert(not M.liner_pick(st4, g4, none) and M.hull(st4) == 0, 'what lies at home will do')
+  st4.stock_seen[fiber], st4.edge_yard.step = nil, 'arm'; assert(not M.liner_pick(st4, g4, none), 'it has left')
+end
 print('ok')

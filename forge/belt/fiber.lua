@@ -5,9 +5,10 @@ local Exports = require("exports")
 local frame = require("frame")
 local M = {}
 local FIBER, TARGET = "carbon-fiber", 80
--- Full Aquilo railgun armory + two armed outer hulls needs 160 fiber for rocket turrets + 347 for Aquilo quantum processors & railguns.
+-- Four hundred processors take one each, four guns twenty, and four turrets on each of two ships twenty again: 640, and a hundred and sixty for a hull that is lost. (With 510 the plant had stopped for good
+-- when a ship of its own for the Edge came into it: that one lacked its last turret for a million ticks, with 229 empty slots, and Aquilo seventeen pieces for its last processors.)
 local function target(col)
-  return col.cfg and (col.cfg.edge or col.cfg.aquilo_armory) and 510 or TARGET
+  return col.cfg and (col.cfg.edge or col.cfg.aquilo_armory) and 800 or TARGET
 end
 local function carbon_for(col)
   return math.ceil(target(col) / 1.5)
@@ -114,7 +115,7 @@ local function feed(col, m)
   if not (live(m) and live(r.fiber_out) and live(r.fiber_mash) and live(r.fiber_fuel)) then return end
   local made = E.force().get_item_production_statistics(E.surface()).get_input_count(FIBER)
   if made >= target(col) then
-    col.fiber.done = game.tick
+    col.fiber.done, col.fiber.enough = game.tick, target(col)
     E.log{event = "fiber", step = "made", world = col.world, count = made}
     return
   end
@@ -153,6 +154,7 @@ function M.tend(col)
   -- Aquilo is known, its ship waits for the fiber and there is no chamber for it: the engineer comes back.
   local way = E.force and E.force().technologies and E.force().technologies["planet-discovery-aquilo"]
   local shop, r = col.fiber, col.role
+  if shop and shop.done and (shop.enough or 0) < target(col) then shop.done = nil end   -- (a save from when fewer were thought to be enough)
   local lacks = on and not (shop and (shop.done or shop.blocked)) and not live(r.fiber)
   col.crew_for = lacks and way and (way.researched or M.idle(col)) and "carbon-fiber" or nil
   if not shop or shop.blocked or shop.done then return end

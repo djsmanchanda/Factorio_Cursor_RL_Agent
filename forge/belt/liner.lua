@@ -184,7 +184,7 @@ local function due(st, view, t, X)
   -- (Once everything is learnt only for what the guns are made of, and for nothing when those are ready: every flight takes two or three rockets that the ship for the Edge waits for, and one went to Fulgora
   -- with nine belts.)
   if X.learnt and X.learnt(st) then
-    for _, q in ipairs(st.trips) do if q.world == "aquilo" and q.col and q.col.armory and q.col.armory.ready then return false end end
+    for _, q in ipairs(st.trips) do if q.world == "aquilo" and q.col and q.col.armory and q.col.armory.ready then return t.world == "gleba" and Exports.hull and Exports.hull(st) > 0 and armory_pick(st, view, t, X) ~= nil or false end end
     return armory_pick(st, view, t, X) ~= nil
   end
   if science(st, view, t, X) >= FEW or armory_pick(st, view, t, X) then return true end

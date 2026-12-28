@@ -126,6 +126,14 @@ function M.pressing(st, t, holds)
   if coming >= 200 or take < 100 then return end
   return {name = HOLMIUM, target = holds(HOLMIUM) + take, amount = take, pressing = true}
 end
+-- Fiber for the turrets a ship for the Edge still lacks, beyond what lies at home.
+function M.hull(st)
+  local y = st.edge_yard
+  if not y or not y.ents or y.step ~= "pack" and y.step ~= "hub" and y.step ~= "build" and y.step ~= "stock" then return 0 end
+  local lacks = -home(st, turret)
+  for _, e in ipairs(y.ents) do if e.n == turret and not (e.e and e.e.valid) then lacks = lacks + 1 end end
+  return math.max(0, 20 * lacks - home(st, fiber))
+end
 -- Collect remaining armory and holmium supplies on the liner's regular inner-planet runs
 -- and drop them at the Nauvis landing pad for the polar ship to carry to Aquilo.
 function M.liner_pick(st, t, holds)
@@ -137,7 +145,12 @@ function M.liner_pick(st, t, holds)
   local ship_hub = st.ship and st.ship.p and st.ship.p.valid and st.ship.p.hub and st.ship.p.hub.get_inventory(defines.inventory.hub_main)
   for _, v in ipairs(M.ARMORY[t.world]) do
     local n, total = v[1], v[2]
-    if not (aqu_done and n ~= "holmium-plate") then
+    -- (with the guns ready the turrets of that ship are all that fiber is still for)
+    local hull = aqu_done and n == fiber and M.hull(st) or 0
+    if hull > 0 then
+      local take = math.min(hull - holds(n), (t.col.stock_seen or {})[n] or 0)
+      if take > 0 then return {name = n, target = holds(n) + take, amount = take} end
+    elseif not (aqu_done and n ~= "holmium-plate") then
       local in_polar = ship_hub and ship_hub.get_item_count(n) or 0
       local on_aqu = aqu_col and ((aqu_col.stock_seen or {})[n] or 0) or 0
       if n == "electromagnetic-plant" and aqu_col and aqu_col.role and aqu_col.role["quantum-processor"] and aqu_col.role["quantum-processor"].valid then on_aqu = on_aqu + 1 end
