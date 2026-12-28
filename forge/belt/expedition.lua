@@ -932,6 +932,12 @@ function X.first_silo(st)
   if second then return not (t and t.col and t.col.landed) end
   return not (t and t.col and t.col.silo and t.col.silo.valid)
 end
+-- The labs stand without this pack, it lies ready and so does the rocket for it: the ship leaves with what is aboard. (Labs that wait for nothing else, and three urgent flights stood at home for forty
+-- thousand ticks each with ammunition and fuel, for forty-eight blue chips of which home had none. Packs from Gleba lose their worth meanwhile: of 4,270 the last study got 2,500.)
+function X.hurry(s, t)
+  local silo = t and t.col and t.col.silo
+  return s.urgent_pack ~= nil and s.pick ~= s.route and silo and silo.valid and (silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready or (silo.rocket_parts or 0) >= 50) or false
+end
 -- What this load still lacks of the parts for the rocket of an engineer who waits beside his silo, nil when nothing.
 function X.ride_lacks(col, load, held)
   if not (col and col.silo and col.silo.valid and (col.silo.rocket_parts or 0) < 50 and col.hand and not col.hand.away) then return nil end
@@ -1934,6 +1940,7 @@ local function line(st)
     -- (Sent for a hundred cans of fuel, the ship left twice without them after twenty minutes, a hundred thousand ticks each time, and the engineer stood beside a silo that lacked nothing else)
     local ride = s.hauler and game.tick - s.load_t < 210000 and X.ride_lacks(t.col, s.load, held) or false
     if ride and ride["rocket-fuel"] then st.ride_fuel = game.tick end
+    if X.hurry(s, t) then full = true end
     -- What home has none of is not waited for once the rest is up, if that is at least half of the load.
     if not full and not s.mix and s.rounds > 0 and st.silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
       local none, up, sum = true, 0, 0

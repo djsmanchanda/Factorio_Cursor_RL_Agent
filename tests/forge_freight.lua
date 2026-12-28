@@ -361,6 +361,10 @@ elseif case == "delivery" then
   st.trips, st.outer_in[ag], st.bare[ag] = {lies("fulgora", EM, 0), farm}, 1, 0.8
   route(st, function() return true end)
   assert(st.ship.route == 2 and st.ship.urgent_pack == ag, "an export elsewhere cannot divert the flight")
+  farm.col.silo.rocket_parts = 50
+  assert(X.hurry(st.ship, farm), "what lies ready there is fetched without waiting for the load")
+  farm.col.silo.rocket_parts = 10; assert(not X.hurry(st.ship, farm), "its rocket has to be paid for")
+  farm.col.silo.rocket_parts = nil
   local goal, export = load(st, farm, ag, 843)
   assert(goal == 843 and not export, "bring what the labs sent us for")
   assert(select(2, load(st, farm, ag, 49)) == fiber, "too few packs for the rocket")
