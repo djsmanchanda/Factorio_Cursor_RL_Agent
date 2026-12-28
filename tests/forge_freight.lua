@@ -368,6 +368,19 @@ elseif case == "delivery" then
   local goal, export = load(st, farm, ag, 843)
   assert(goal == 843 and not export, "bring what the labs sent us for")
   assert(select(2, load(st, farm, ag, 49)) == fiber, "too few packs for the rocket")
+  -- The first packs of Aquilo come home with the first ship, though the engineer still stands there and there are not two hundred of them.
+  do
+    local cp, was = "cryogenic-science-pack", package.loaded.exports.pick
+    package.loaded.exports.pick = function() end
+    C.PLANET.aquilo = {PACK = cp, LOAD = 1000, SPARE = {}, STOCK = {["rocket-fuel"] = 100}}
+    local cold = lies("aquilo", cp, 193); cold.col.hand = {c = {valid = true}}
+    local n, was_pick2 = nil, st.ship.pick
+    st.ship.pick = nil
+    n = load(st, cold, cp, 193); assert(n == 193, "a hundred and ninety-three stayed behind: " .. tostring(n))
+    n = load(st, cold, cp, 20); assert(n == 0, "a handful waits")
+    lying[cp] = 400; n = load(st, cold, cp, 193); assert(n == 0, "while home has some a full load is waited for"); lying[cp] = nil
+    st.ship.pick, package.loaded.exports.pick = was_pick2, was
+  end
   -- Bioflux that has lain there for long goes up beside the packs, not in their place.
   local flux, bio = {name = "bioflux", amount = 60, target = 60}, require("biolabs")
   local was_over, was_pick = bio.overdue, bio.pick

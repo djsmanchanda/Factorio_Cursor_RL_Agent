@@ -1944,8 +1944,11 @@ end
 local function return_load(st, t, pack, n)
   local s, h = st.ship, t.col.hand
   if s.pick == s.route then return 0 end
-  local crew = h and not h.away and st.cfg.export_first ~= true and not Handoff.spare(t.col, C.PLANET[t.world])
-  local starving = X.starved(st, pack)
+  -- (Not on Aquilo: he stays there for good reasons and a long time. One ship left with nothing while a hundred and ninety-three packs lay beside a finished rocket, every lab at home stood without a
+  -- study, and the next round took a hundred and sixty thousand ticks. The first ones count as well as any: nobody can run out of what has never come.)
+  local cold = pack == COLD and st.cfg.cold_first ~= false
+  local crew = not cold and h and not h.away and st.cfg.export_first ~= true and not Handoff.spare(t.col, C.PLANET[t.world])
+  local starving = X.starved(st, pack) or cold and on_pad(st, pack) + holds(st, pack) < SMALL
   local science = not crew and n >= (starving and SMALL or 200)
   -- (an order of bioflux that has lain there for five minutes goes before even that, once: three urgent flights in a row left it behind, and the captured nest starved)
   local fed = not crew and Biolabs.overdue(st) and Biolabs.pick(st, t, holds, n)
