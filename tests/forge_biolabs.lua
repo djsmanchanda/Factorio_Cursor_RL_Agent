@@ -279,3 +279,8 @@ tech["advanced-asteroid-processing"] = {researched = true}
 assert(plan():find("too late"))
 tech["planet-discovery-aquilo"] = {researched = true}
 assert(plan() == "research captivity" and not B.first(st) and st.biolabs.goal == "captivity")
+do   -- modules for the uranium mine wait until no kit for an inner planet does
+  local N = require("nuclear")
+  assert(not N.settled{} and not N.settled{trips = {{world = "gleba", step = "kit"}}})
+  assert(N.settled{trips = {{world = "gleba", step = "build", col = {landed = 1}}, {world = "aquilo", step = "find"}}})
+end

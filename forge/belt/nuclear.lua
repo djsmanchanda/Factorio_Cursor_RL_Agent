@@ -143,6 +143,12 @@ function N.draw(st, acid)
   emit("nuclear-cells", kit)
   return machines
 end
+-- Every inner planet has had its engineer: no kit waits for red circuits any more.
+local function settled(st)
+  for _, t in ipairs(st.trips or {}) do if t.world ~= "aquilo" and t.step ~= "dead" and not (t.col and t.col.landed) then return false end end
+  return st.trips ~= nil
+end
+N.settled = settled
 function N.tick(st)
   if st.cfg.polar_pending or not st.robots_up then return end
   if not st.cells and game.tick >= (st.next_uranium or 0) then
@@ -155,7 +161,8 @@ function N.tick(st)
     E.log{event = "uranium", ok = not not st.cells, why = why}
   end
   -- Three pieces of uranium-235 in a hundred thousand ticks: fifteen go into the first biolabs, one into every ten cells, and the drills set the pace.
-  if st.cells and not st.cells_fast and st.cfg.uranium_fast ~= false and st.crew_up and st.silo and st.silo.valid and not K.locked("speed-module") then
+  -- (Forty modules, two hundred red circuits: ordered while the kit for Gleba was made they helped to hold it up, forty thousand ticks for two requester chests.)
+  if st.cells and not st.cells_fast and st.cfg.uranium_fast ~= false and st.crew_up and st.silo and st.silo.valid and not K.locked("speed-module") and settled(st) then
     local list, all = {}, true
     for _, u in ipairs(st.units) do if u.kind == "uranium-mine" or u.kind == "uranium-processing" then
       all = all and u.done ~= nil
