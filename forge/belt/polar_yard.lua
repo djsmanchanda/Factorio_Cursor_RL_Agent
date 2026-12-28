@@ -58,7 +58,17 @@ end
 Y._spare_rocket = spare_rocket
 -- (With chips by the thousand and a second silo nobody has to yield: cable for the last shells lay at home for three hundred thousand ticks, beside three finished rockets and fifteen hundred chips.)
 Y.PLENTY = 900
-local function plenty(st) return st.silos and #st.silos > 1 and st.silo and st.silo.valid and st.silo.use_transitional_requests and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= (st.block_t and 400 or Y.PLENTY) or false end   -- (with a bus of their own for chips and structures four hundred are a sign of full chests)
+-- (But never past the ship that supplies the colonies, as long as home has what that one still lacks: the ship for the Edge took 1,070 rockets and 4,400 magazines one after the other, and beside it the one for
+-- Aquilo hung over home for 234,000 ticks without a single piece of the superconductors, fiber and chips on its list, with all the packs of the last studies waiting there. Not for ever: a thing that does
+-- not come for another reason holds nobody up.)
+Y.YIELD = 60000
+function Y.needs(st)
+  local s, seen = st.ship, st.stock_seen or {}
+  if not (s and s.route and s.all and s.load_t) or at(s) ~= home() or s.to and s.to ~= home() or game.tick - s.load_t > Y.YIELD then return false end
+  for n, q in pairs(s.all) do local d = q - holds(s, n); if d > 0 and (seen[n] or 0) >= min(d, 10) then return true end end
+  return false
+end
+local function plenty(st) return not Y.needs(st) and st.silos and #st.silos > 1 and st.silo and st.silo.valid and st.silo.use_transitional_requests and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= (st.block_t and 400 or Y.PLENTY) or false end   -- (with a bus of their own for chips and structures four hundred are a sign of full chests)
 -- (`Y.THRIFT`: before the rocket turrets are known the ship has time, and chips go to the biolabs and their modules first)
 Y.THRIFT = 250
 local function early(st) return K.locked("rocket-turret") end

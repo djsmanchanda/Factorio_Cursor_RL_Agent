@@ -180,6 +180,15 @@ do
   assert(ordered.concrete == 1900 and ordered["heat-pipe"] == 750 and not ordered["uranium-fuel-cell"])
   locked["rocket-turret"] = false; tick(); assert(ordered["uranium-fuel-cell"] == 20)
 end
+-- Silos are not taken from the ship that supplies the colonies while home has what it lacks, and not for ever.
+do
+  local hub = {get_inventory = function() return make_inv({superconductor = 100}) end}
+  local w = {ship = {route = 4, all = {superconductor = 400}, load_t = game.tick, p = {valid = true, space_location = {name = "nauvis"}, hub = hub}}, stock_seen = {superconductor = 300}}
+  assert(Y.needs(w), "three hundred lie on the ground")
+  w.stock_seen.superconductor = 0; assert(not Y.needs(w), "home has none")
+  w.stock_seen.superconductor = 300; w.ship.to = "aquilo"; assert(not Y.needs(w), "it has left"); w.ship.to = nil
+  w.ship.load_t = game.tick - Y.YIELD - 1; assert(not Y.needs(w), "it does not come for another reason")
+end
 -- Heat pipes for Aquilo are made from the day the ship is drawn until its first load is written.
 do
   local q = {cfg = {}, polar_yard = {}, trips = {{world = "vulcanus", col = {}}, {world = "aquilo"}}}

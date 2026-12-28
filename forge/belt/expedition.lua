@@ -1971,6 +1971,8 @@ local function priority_route(st, due)
   if f and f.technologies and not f.current_research and st.cfg.idle_first ~= false and (s.idled or 0) < 2 then
     for i, q in ipairs(st.trips) do
       local pack = q.step == "run" and q.col and C.PLANET[q.world].PACK
+      -- (and not for any other pack while those of Aquilo have never come: the labs stand without these alone. One flight to Gleba took ninety thousand ticks for nothing, and the first load from Aquilo came as much later)
+      if s.polar and pack ~= COLD and (st.received and st.received[COLD] or 0) == 0 then pack = nil end
       if pack and (q.col.stock_seen[pack] or 0) >= 200 and X.starved(st, pack) and due(q) then
         s.route, s.idled, s.urgent_pack = i, (s.idled or 0) + 1, pack
         E.log{event = "ship", step = "urged", to = q.world, packs = q.col.stock_seen[pack], why = "no study"}

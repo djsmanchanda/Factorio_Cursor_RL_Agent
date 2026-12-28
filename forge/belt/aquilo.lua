@@ -14,7 +14,10 @@ A.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-
 A.SILO_KIT = true   -- its silo flies with the landing kit as far as there is room (manifest.lua)
 -- (parts for one more rocket a visit once its packs go home: those take as many as it needs)
 local MORE = {["processing-unit"] = 150, ["low-density-structure"] = 150, ["rocket-fuel"] = 150}
-function A.stock(col) return col.stock_seen and (col.stock_seen[PACK] or 0) > 0 and MORE or A.STOCK end
+-- Until its three plants stand sixty of the chips there are theirs. (They counted as stock, the first supply ship brought none, and the first rocket stood at thirty parts of fifty for 400,000 ticks beside a
+-- thousand packs.)
+local FIRST = {["processing-unit"] = 170, ["low-density-structure"] = 100, ["rocket-fuel"] = 100}
+function A.stock(col) return col.stock_seen and (col.stock_seen[PACK] or 0) > 0 and MORE or col.landed and not col.feeds and FIRST or A.STOCK end
 A.SPARE = {[ROD] = 20, ["holmium-plate"] = 100, ["solid-fuel"] = 40}
 -- (Two plates of iron short, the engineer stood beside a cold reactor for three hundred thousand ticks. The next ship knew of nothing else he lacked, and brought those two plates.)
 A.MARGIN = {["iron-plate"] = 100, pipe = 40, ["steel-plate"] = 20}
