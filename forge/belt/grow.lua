@@ -868,6 +868,9 @@ function G.tick(st, open_line, power_up)
     if not a and not lane then break end
     local n = #st.units
     local what
+    -- (Belts wait for the inner planets as modules do: five gears a tile. A hundred and twenty-five tiles of iron lanes went in just before the kit for Fulgora in two games, and both lacked some six
+    -- hundred gears for it: 200,000 ticks for what took 107,000 in the game that left its belts alone.)
+    if lane and st.cfg.belts_wait ~= false and st.miles.space and not settled(st) then break end
     if lane then widen(st, lane); what = "belts" else what = improve(st, a, open_line) end
     if what then
       E.log{event = "grow", area = a and a.key, busy = a and floor(a.busy * 100) / 100, step = what, lane = lane and lane.id, share = floor(now * 100) / 100, units = #st.units - n}
