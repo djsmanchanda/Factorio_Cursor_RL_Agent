@@ -80,7 +80,7 @@ local function reserve_ice(a, r, net)
   local hold = fuel < 16 or available < 25 or (a.conserve == true and (fuel < 32 or available < 100))
   if hold == (a.conserve == true) then return end
   local jobs = {{r.scienceIce, 12}, {r.floorIce, 50}}
-  if live(r.scienceIce2) then jobs[#jobs + 1] = {r.scienceIce2, 12} end
+  for _, k in ipairs{"scienceIce2", "scienceIce3"} do if live(r[k]) then jobs[#jobs + 1] = {r[k], 12} end end
   for _, job in ipairs(jobs) do
     local sec = job[1].get_requester_point().sections[1]
     if hold then
@@ -136,14 +136,14 @@ function M.tend(col)
   -- While quantum processors are actively crafting, prioritize lithium-plate to chipFeed whenever network stock is low so 40+ Cryo SPM doesn't starve quantum processors.
   local chip_priority = live(chip) and made < target and net.get_item_count(PLATE) < 20
   if live(r.sciencePlate1) then r.sciencePlate1.set_filter(1, chip_priority and "wood" or PLATE) end
-  if live(r.sciencePlate2) then
-    local sec = r.sciencePlate2.get_requester_point().sections[1]
+  for _, k in ipairs{"sciencePlate2", "sciencePlate3"} do if live(r[k]) then
+    local sec = r[k].get_requester_point().sections[1]
     if chip_priority then
       if sec and sec.filters_count > 0 then sec.clear_slot(1) end
     elseif not (sec and sec.filters_count > 0 and sec.get_slot(1).min == 8) then
-      E.ask(r.sciencePlate2, {[PLATE] = 8})
+      E.ask(r[k], {[PLATE] = 8})
     end
-  end
+  end end
   -- Commit home supplies once the imported plant has been installed, and forward off-world armory imports
   -- once the liner has delivered them to Nauvis stock so the polar ship hauls them to Aquilo automatically.
   a.home = {}

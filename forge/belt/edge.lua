@@ -119,6 +119,10 @@ end
 M.stores = {[M.SHELL] = 900, rocket = 1300, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 18, ["repair-pack"] = 50}
 -- Allow for the first leg and the wait at Aquilo. Beyond it the measured burn is about 750 shells, 630 rockets and 5,100 magazines.
 M.need = {[M.SHELL] = 820, rocket = 800, [Ship.AMMO] = 6000, ["uranium-fuel-cell"] = 5, ["repair-pack"] = 20}
+-- Those were flown with the seventh level for bullets. Each one more saves a quarter of them (2,000 to Aquilo and back with the seventh, 1,450 with the eighth), and a rocket lifts a hundred.
+-- `level`: the next one to learn.
+local LOADS = {{10, 4600, 3700}, {9, 5800, 4700}, {0, M.stores[Ship.AMMO], M.need[Ship.AMMO]}}
+function M.tune(level) for _, q in ipairs(LOADS) do if level >= q[1] then M.stores[Ship.AMMO], M.need[Ship.AMMO] = q[2], q[3]; return end end end
 -- It may leave when it is whole, every gun is loaded, what the last leg uses is aboard and the reactor runs with cells for the way.
 function M.ready(p, ents, roles)
   local hub = p.hub.get_inventory(defines.inventory.hub_main)
@@ -158,7 +162,8 @@ end
 M.made = {M.SHELL, "rocket"}
 -- Keep inputs for a batch at a time. All the raw materials together can fill the last slot
 -- before the final ingredient arrives, leaving neither assembler able to put its product back.
-M.BATCH = 100
+-- (A hundred at a time were nine rounds of three rockets that each held a part of one, for the shells alone. The nine bays of this hull take more.)
+M.BATCH = 250
 function M.materials(want, holds)
   local list = {}
   for n, q in pairs(want) do list[n] = q end
@@ -244,7 +249,20 @@ local function at_home(st, X)
   if X.where(st) == home then return true end
   if X.where(st) and st.ship.to ~= home then X.fly(st, home) end
 end
-local function order(st, X, o, list, from) if game.tick >= (o.ask or 0) then o.ask = game.tick + 3600; X.orders(st, st.ship, list, from) end end
+-- (Written anew every minute the list sent every robot back to the stores, and rockets stood half full for what home did not have: a hundred and thirty thousand ticks over home for five hundred
+-- explosives and four hundred plates of steel, with fifteen hundred chips for thirty launches in the chests.)
+local function order(st, X, o, list, from)
+  local s = st.ship
+  s.all = list
+  if from == (storage.world or "nauvis") and X.unstick then
+    local held = {}
+    for _, i in pairs(s.p.hub.get_inventory(defines.inventory.hub_main).get_contents()) do held[i.name] = i.count end
+    if X.unstick(st, s, held) then o.ask = math.max(o.ask or 0, game.tick + 1200) end
+  end
+  if game.tick < (o.ask or 0) or X.loading and X.loading(st) and game.tick - (o.wrote or -1e9) < 12000 then return end
+  o.ask, o.wrote = game.tick + 3600, game.tick
+  X.orders(st, s, list, from)
+end
 -- The parts first, and the refit over home: only then is there room for the stores.
 function step.kit(st, X, o)
   if not at_home(st, X) then return end
@@ -315,6 +333,7 @@ function step.fly(st, X, o)
   return "done"
 end
 function M.tick(st, X)
+  if st.edge and M.tune then local t = E.force().technologies["physical-projectile-damage-7"]; if t and t.level then M.tune(t.level) end end
   if not st.cfg.edge or not st.ship or not st.ship.polar then return false end
   local edge_tech = E.force().technologies[M.TECH].researched
   if not edge_tech then

@@ -545,6 +545,7 @@ local function lane_belts(st, id)
   for _, u in ipairs(st.units) do if u.lane == id and u.done and not u.swap then for _, e in pairs(u.ents) do out[#out + 1] = e end end end
   return out
 end
+local STORE
 local function feeder(st, a, item)
   st.fed = st.fed or {}
   for _, D in ipairs(st.designs or {}) do for _, p in ipairs(D.rows or {}) do if p.key == a.kind and p.drawn then for _, l in pairs(p.row.inp or {}) do
@@ -562,10 +563,37 @@ local function feeder(st, a, item)
     end
   end end end end
 end
+-- A feeder and the tap it lives on get the strong arms, and the chest asks for more. (One quick arm brings two in a second, a tenth of the green circuits that the row for blue chips takes: the row stood
+-- still for a third of the time, twelve hundred of them lay full in the chest at the first bus, and three quarters of the machines there rested.)
+local function strong(st, power_up)
+  if K.locked("bulk-inserter") or not st.fed then return end
+  local list, tapped = {}, {}
+  for _, u in ipairs(st.units) do if u.kind == "feeder" and u.done and not u.swap then
+    local box = u.ents[2]
+    local item = box and box.n == "requester-chest" and next(box.ask or {})
+    if item and not STORE[item] then
+      tapped[item] = true
+      if u.ents[1].n == "fast-inserter" then
+        list[#list + 1] = u.ents[1]
+        if box.e and box.e.valid then box.ask = {[item] = 800}; E.ask(box.e, box.ask) end
+      end
+    end
+  end end
+  for _, u in ipairs(st.units) do if u.done and not u.swap then for _, t in pairs(u.ents) do if t.tap and tapped[t.tap] then
+    for _, a in pairs(u.ents) do if a.n == "fast-inserter" and math.abs(a.x - t.x) + math.abs(a.y - t.y) < 1.5 then list[#list + 1] = a end end
+  end end end end
+  if #list == 0 then return end
+  local n = #st.units
+  swap(st, "up-tier", list, {["fast-inserter"] = "bulk-inserter"})
+  forward(st, n); power_up(st)
+  E.log{event = "grow", area = "feeder", step = "strong arms", units = #list}
+  return true
+end
+G.strong = strong
 -- The last four studies before the Edge take 5,500 packs of utility science and 3,500 of production science. Between the discovery of Aquilo and the first pack from there no study needs either one: the row
 -- for production packs stood still behind a full belt for a million ticks, long enough for five thousand of them, and then made two hundred in a hundred thousand while the labs waited for each.
 -- So they are laid by: an arm takes them off the belt into a chest, and another puts them back on from a chest that asks for them. While the labs eat them all they only pass through.
-local STORE = {["utility-science-pack"] = 28, ["production-science-pack"] = 18}
+STORE = {["utility-science-pack"] = 28, ["production-science-pack"] = 18}
 local function store(st)
   if st.cfg.pack_store == false or K.locked("requester-chest") or not (st.trips and settled(st)) then return end
   st.stored = st.stored or {}
@@ -659,7 +687,7 @@ local function packs(st, open_line, power_up)
 end
 local function parts(st, open_line, power_up)
   if st.trips and settled(st) and lying(st, "rocket-fuel") < 300 and refineries(st, power_up) then return end
-  if store(st) then return end
+  if store(st) or strong(st, power_up) then return end
   if not (st.trips and settled(st)) or game.tick - (st.parts_t or -1e9) < 7200 then return end
   local low = {}
   for item, key in pairs(PARTS) do

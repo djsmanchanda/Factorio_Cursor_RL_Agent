@@ -38,7 +38,7 @@ local function part(g, list)
     return e
   end
 end
-function A.cell(g, list, ports, armory, scale2)
+function A.cell(g, list, ports, armory, scale2, scale3)
   local put = part(g, list)
   local function mouth(name, x, y, d)
     local a, b = g:tile(x, y)
@@ -137,6 +137,17 @@ function A.cell(g, list, ports, armory, scale2)
     arm(32, 5, N, PACK); put(BOX, 32, 6, nil, {role = "packs2"})
     for y = 5, 8 do pipe(34, y) end
     put("pipe-to-ground", 33, 8, EAST); put("pipe-to-ground", 25, 8, W)
+    -- And a third one, ten tiles on. (Both science plants never rested for a million ticks while lithium, coolant and ice stood full behind them: five hundred packs in ninety thousand ticks, and the last
+    -- studies take fifty-five hundred.)
+    if scale3 then
+      span(34, -3, EAST, 10); span(44, -3, S, 2)
+      put(CRYO, 40, 0, S, {process = PACK, role = "science3", scale2 = true})
+      arm(40, -1, N, "ice"); put(REQ, 40, -2, nil, {ask = {ice = 12}, role = "scienceIce3"})
+      arm(39, 3, W, PLATE); put(REQ, 38, 3, nil, {ask = {[PLATE] = 8}, role = "sciencePlate3"})
+      arm(42, 5, N, PACK); put(BOX, 42, 6, nil, {role = "packs3"})
+      for y = 5, 8 do pipe(44, y) end
+      put("pipe-to-ground", 43, 8, EAST); put("pipe-to-ground", 35, 8, W)
+    end
   end
   machine("chemical-plant", 4, -7, N, "ammoniacal-solution-separation")
   mouth("sea", 4, -8, N)
@@ -214,8 +225,10 @@ end
 
 -- How many of its slots are for productivity. (Full of modules for speed both science plants and both for lithium stood still for three quarters of the time, a million ticks on end, for want of brine:
 -- 270 packs in a hundred thousand ticks where the same works on the bench made 1,100. What is left for speed is still twice what the well gives.)
-function A.thrift(e)
+-- `wells`: with two and more the plants for lithium rest half of the time, and the science plants are all that is slow: those are for speed then.
+function A.thrift(e, wells)
   if e.well or e.process ~= PACK and e.process ~= "lithium" then return 0 end
+  if e.process == PACK and (wells or 1) >= 2 then return 0 end
   return e.n ~= CRYO and 3 or e.process == PACK and 3 or 5
 end
 -- More wells of the same field on the pipe of the first. (One gave 45% of what it is rated for after two million ticks and set the pace of the whole planet, with 256% more in three others ten to twenty
@@ -478,7 +491,10 @@ local function draw(col, center, wet)
   station(g, power)
   E.claim(col, power)
   local scale2 = col.cfg.aquilo_scale2 ~= false
-  local row = scale2 and block(col, 46, 25, -10, -9, center, center.margin) or nil
+  local scale3 = scale2 and center.wide and col.cfg.aquilo_scale3 ~= false
+  local row = scale3 and block(col, 56, 25, -10, -9, center, center.margin) or nil
+  if scale3 and not row then return false, "no room for three" end
+  row = row or scale2 and block(col, 46, 25, -10, -9, center, center.margin) or nil
   if not row then
     scale2 = false
     row = block(col, 30, 25, -2, -9, center, center.margin)
@@ -489,7 +505,8 @@ local function draw(col, center, wet)
     col.armory = {waiting = {}}
     silo[3].role = "launchFeed"
   end
-  A.cell(row, works, ports, col.armory, scale2)
+  col.scale3 = scale3 or nil
+  A.cell(row, works, ports, col.armory, scale2, scale3)
   -- Fuel is primed by hand. Later deliveries reach the cores by ordinary arms.
   local add = part(g, works)
   add(ARM, -3, -1, N, {filter = ROD}); add(REQ, -3, -2, nil, {ask = {[ROD] = 5}})
@@ -663,13 +680,15 @@ function A.design(col)
   local wet = {}
   for _, k in ipairs(T.water) do wet[k] = true end
   local best, best_score
-  for i = 1, 16 do
-    local center = {x = floor(20 * math.cos(i * 2.4)), y = floor(20 * math.sin(i * 2.4))}
+  for i = 1, 32 do
+    if i == 17 and best then break end
+    -- (with a third science plant first, and as it was before when there is no ground for that)
+    local center = {x = floor(20 * math.cos(i * 2.4)), y = floor(20 * math.sin(i * 2.4)), wide = i <= 16}
     center.margin = i%3
     local q = {}
     for k, v in pairs(col) do q[k] = type(v) == "table" and k ~= "cfg" and {} or v end
     local ok, why = draw(q, center, wet)
-    E.log{event = "aquilo", try = i, ok = ok, why = why, heat = q.heat, crossing = q.crossing, annexes = q.annex_count, wells = q.wells}
+    E.log{event = "aquilo", try = i, ok = ok, why = why, heat = q.heat, crossing = q.crossing, annexes = q.annex_count, wells = q.wells, science = q.scale3 and 3 or q.scale2 and 2 or 1}
     if ok then
       local score = (q.heat or 0) + 4 * (q.crossing or 0) - (q.annex_count or 0) * 150 - 60 * ((q.wells or 1) - 1)
       if not best_score or score < best_score then best, best_score = q, score end
@@ -687,7 +706,7 @@ end
 -- orders these in addition to its standing rocket-part buffer.
 -- (Once the first science plant works, holmium for two thousand packs lies there, not for five hundred: a plate makes five lithium and a round trip takes a hundred and twenty thousand ticks. On the bench
 -- one plant made nine hundred packs in a hundred thousand ticks, and then two made three hundred and fifty, standing still between the ships.)
-A.STEADY = {["holmium-plate"] = 300, ["solid-fuel"] = 60}
+A.STEADY = {["holmium-plate"] = 500, ["solid-fuel"] = 60}
 function A.reserve(col)
   local home = col.armory and col.armory.home or {}
   if not col.hot then return home end
@@ -793,13 +812,13 @@ function A.tend(col)
           if well and well.valid then list[#list + 1] = {n = well.name, x = well.position.x, y = well.position.y, e = well, well = true} end
         end
         local prod = not K.locked("productivity-module-2") and "productivity-module-2" or nil
-        local key_m = mod .. ":" .. #list .. (prod and "+" or "")
+        local key_m = mod .. ":" .. #list .. (prod and "+" or "") .. (col.wells or 1)
         if #list > 0 and col.cryo_mod ~= key_m then
           col.cryo_mod = key_m
           local thrift = {}
-          for _, e in ipairs(list) do if prod and A.thrift(e) > 0 then thrift[#thrift + 1] = e end end
-          E.modules(col, "cryo-speed", list, mod, nil, function(e) return prototypes.entity[e.n].module_inventory_size - (prod and A.thrift(e) or 0) end)
-          if #thrift > 0 then E.modules(col, "cryo-yield", thrift, prod, nil, A.thrift) end
+          for _, e in ipairs(list) do if prod and A.thrift(e, col.wells) > 0 then thrift[#thrift + 1] = e end end
+          E.modules(col, "cryo-speed", list, mod, nil, function(e) return prototypes.entity[e.n].module_inventory_size - (prod and A.thrift(e, col.wells) or 0) end)
+          if #thrift > 0 then E.modules(col, "cryo-yield", thrift, prod, nil, function(e) return A.thrift(e, col.wells) end) end
         end
       end
     end

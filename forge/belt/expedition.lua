@@ -1011,6 +1011,13 @@ function X.ours(asked, held, count) local left = (asked or 0) - (held or 0); ret
 -- iron for thirty thousand. (Of 170,000 ticks that the ship lay over home on every round.) Robots on their way to it do not count: three plates were always coming. Next to nothing waits
 -- five times as long: one went up with a single cell of fuel.
 X.QUIET = 1800
+-- Is any rocket being filled?
+function X.loading(st)
+  for _, silo in ipairs(st.silos or X.silos(st)) do
+    if silo.valid and (X.fed(silo) or silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready and not silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty()) then return true end
+  end
+  return false
+end
 function X.unstick(st, s, held)
   local h, sent = hub(st), false
   s.quiet = s.quiet or {}

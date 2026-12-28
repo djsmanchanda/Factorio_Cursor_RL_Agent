@@ -234,6 +234,17 @@ do
   local DY = {[0] = -1, [8] = 1}
   assert(give[1].y + DY[give[1].d] == give[2].y and take[1].y - DY[take[1].d] == take[2].y, "one takes from its chest, the other fills it")
   out = {}; assert(not G.store(st) and #out == 0, "once")
+  -- The arms of a feeder and of the tap behind it become strong ones, those of the stores for packs stay.
+  local was_up, asked, up = E.upgrade, nil, nil
+  E.ask = function(_, q) asked = q end
+  E.upgrade = function(_, kind, list, to) up = list; assert(kind == "up-tier" and to["fast-inserter"] == "bulk-inserter") end
+  local box = {n = "requester-chest", x = 1, y = 1, ask = {["electronic-circuit"] = 200}, e = {valid = true}}
+  st.fed = {}
+  st.units = {{kind = "feeder", done = true, ents = {{n = "fast-inserter", x = 1, y = 2}, box}}, {kind = "feeder", done = true, ents = {{n = "fast-inserter", x = 5, y = 2}, {n = "requester-chest", x = 5, y = 1, ask = {["utility-science-pack"] = 200}}}},
+    {kind = "tap", done = true, ents = {{n = "fast-inserter", x = 9, y = 1}, {n = "passive-provider-chest", x = 9, y = 2, tap = "electronic-circuit"}, {n = "fast-inserter", x = 12, y = 1}}}}
+  assert(G.strong(st, function() end) and #up == 2 and asked["electronic-circuit"] == 800 and st.units[1].ents[1].n == "bulk-inserter" and st.units[3].ents[1].n == "bulk-inserter")
+  assert(st.units[2].ents[1].n == "fast-inserter" and not G.strong(st, function() end), "once")
+  E.upgrade = was_up
   E.emit, E.cover, E.reorder, E.spot, E.free, E.buildable, E.surface, E.log, T.ready = (table.unpack or unpack)(kept, 1, 9)
 end
 -- Two more refineries stand in the bay beside the first two and touch the rows of the right fluid only.
