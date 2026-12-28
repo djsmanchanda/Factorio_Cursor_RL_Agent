@@ -296,4 +296,16 @@ do
   end
   for p = 5, 24 do assert(occ[p .. ",10"].n == "pipe") end
 end
+-- Utility science gives way to rockets from the discovery of Aquilo until the landing there, by a condition on its machines.
+do
+  local eng, was = package.loaded.engine, package.loaded.engine.force
+  local c = {}
+  local q = {cfg = {}, trips = {{world = "aquilo"}}, areas = {["c-utility/utility-science-pack"] = {work = {{n = "assembling-machine-3", x = 1, y = 1, e = {valid = true, get_or_create_control_behavior = function() return c end}}}}}}
+  local tech = {researched = false}
+  eng.force = function() return {technologies = {["planet-discovery-aquilo"] = tech}} end
+  G.rockets_first(q); assert(not c.connect_to_logistic_network)
+  tech.researched = true; G.rockets_first(q); assert(c.connect_to_logistic_network == true and c.logistic_condition.constant == 400)
+  q.trips[1].col = {landed = 5}; G.rockets_first(q); assert(c.connect_to_logistic_network == false, "and goes on once he stands there")
+  eng.force = was
+end
 print("ok")

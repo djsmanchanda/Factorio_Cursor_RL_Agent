@@ -640,6 +640,17 @@ local function gate(st)
 end
 G.gate = gate
 STORE = {["utility-science-pack"] = 28, ["production-science-pack"] = 18}
+-- With three silos it is parts that rockets wait for, not silos: chips and structures go as fast as they are made. Two of the four slots for productivity then, a ninth less of everything in each rocket,
+-- and each silo still takes no more than seven thousand ticks for one.
+local function silo_yield(st)
+  if st.silo_yield or st.cfg.silo_yield == false or st.cfg.silo_prod or #(st.silos or {}) < 3 or K.locked("productivity-module-2") or not settled(st) or (st.silo_mod_tier or 0) < 2 then return end
+  local list = {}
+  for _, silo in ipairs(st.silos) do if silo.valid and silo.get_module_inventory then list[#list + 1] = {n = silo.name, x = silo.position.x, y = silo.position.y, e = silo} end end
+  if #list < 3 then return end
+  st.silo_yield = true
+  E.modules(st, "yield", list, "productivity-module-2", nil, function() return 2 end)
+  E.log{event = "grow", area = "silo", step = "productivity-module-2", units = #list}
+end
 local function store(st)
   if st.cfg.pack_store == false or K.locked("requester-chest") or not (st.trips and settled(st)) then return end
   st.stored = st.stored or {}
@@ -774,6 +785,35 @@ local function relieve(st)
   st.unfed[best.key .. bi] = game.tick   -- (it has all it may have, or there is no lane or no room for it: something else has its turn)
 end
 G.relieve = relieve
+-- From the day Aquilo is found until its engineer stands there rockets come before utility science. Some eighty-five of them go up in that time, one as soon as its chips and structures are made, and the row
+-- for those packs took 2,350 structures and 1,560 chips meanwhile, enough for thirty and more, for studies that wait for Aquilo themselves. Its machines work only while structures lie free: a condition on
+-- the logistic network, as any player can set one.
+local SPARED, FREE = "c-utility/utility-science-pack", 400
+local function rockets_first(st)
+  if st.cfg.rockets_first == false or not st.trips or st.rf_off then return end
+  local f = E.force and E.force()
+  local t = f and f.technologies and f.technologies["planet-discovery-aquilo"]
+  local cold
+  for _, q in ipairs(st.trips) do if q.world == "aquilo" then cold = q end end
+  local on = t and type(t) ~= "number" and t.researched and cold and not (cold.col and cold.col.landed) or false
+  if on == (st.rf_on or false) then return end
+  local a, n = st.areas[SPARED], 0
+  if not a or #a.work == 0 then return end
+  for _, w in ipairs(a.work) do
+    local e = w.e and w.e.valid and w.e or E.surface().find_entity(w.n, {w.x, w.y})
+    if e then
+      local ok, why = pcall(function()
+        local c = e.get_or_create_control_behavior()
+        if on then c.logistic_condition = {first_signal = {type = "item", name = "low-density-structure"}, comparator = ">=", constant = FREE} end
+        c.connect_to_logistic_network = on
+      end)
+      if ok then n = n + 1 else st.rf_off = true; E.log{event = "grow", step = "rockets first", why = tostring(why)}; break end
+    end
+  end
+  st.rf_on = on
+  E.log{event = "grow", area = SPARED, step = "rockets first", on = on, units = n}
+end
+G.rockets_first = rockets_first
 -- Military packs: two machines of the second kind made five hundred in a hundred thousand ticks from the day they stood, never idle, and nobody ever gave them anything. Captivity and the biolab take a
 -- thousand each, and both waited for those with Gleba's packs lying ready. (On its own, not behind the sixty red circuits the others wait for: from 1.3 million ticks on the modules for the colonies took
 -- every one there was, and this row wants no more than that once.)
@@ -800,6 +840,8 @@ local function pace(st, open_line, power_up)
   if st.cfg.early_modules or st.cfg.fuel_fast then shop_engine_mods(st) end
   fuel_mods(st)
   silo_mods(st)
+  silo_yield(st)
+  rockets_first(st)
   if arms(st, open_line, power_up) then return end
   if (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
   gate(st)
