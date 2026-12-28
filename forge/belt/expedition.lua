@@ -1289,6 +1289,9 @@ function step.kit(st, t)
   -- hundred plates of holmium its science will take half a million ticks later)
   local late, by = next(lack) ~= nil, C.PLANET[t.world] and C.PLANET[t.world].SPARE or {}
   for n, d in pairs(lack) do late = late and d <= max(t.extra and t.extra[n] or 0, by[n] or 0) end
+  -- (Chips are another matter: the chests at the silos hold two hundred each and hand theirs over, see M.lends in workshop.lua. The ship to Gleba left without three hundred of them. All but the silo
+  -- stood after seventy thousand ticks, and the engineer waited a hundred and thirty thousand for two more flights.)
+  if (lack["processing-unit"] or 0) >= 40 then st.chips_t, late = game.tick, false end
   local expired = game.tick - t.progress >= (late and 1 or 4) * REPACK
   if pending(st) > 0 then
     if X.busy(st) then check_load(st, t, expired); return end
