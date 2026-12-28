@@ -12,6 +12,7 @@ local K = require("tech")
 local Biolabs = require("biolabs")
 local G = {}
 local floor, min, max, huge = math.floor, math.min, math.max, math.huge
+local abs = math.abs
 local FAST = {["transport-belt"] = "fast-transport-belt", ["underground-belt"] = "fast-underground-belt", splitter = "fast-splitter"}
 local BETTER = {["assembling-machine-2"] = "assembling-machine-3"}
 local WORKER = {["stone-furnace"] = true, ["steel-furnace"] = true, ["assembling-machine-1"] = true, ["electric-mining-drill"] = true, ["electric-furnace"] = true, ["assembling-machine-2"] = true, ["assembling-machine-3"] = true,
@@ -662,6 +663,47 @@ local function chips_brisk(st)
   E.modules(st, "brisk", a.work, "speed-module-2", nil, function() return 2 end)
   E.log{event = "grow", area = a.key, step = "better half for speed", units = #a.work}
 end
+-- Up to two beacons beside every silo, two of the better modules in each: a rocket takes 5,700 ticks in one of them and three thousand with these. (Fifty-seven rockets for the landing on Aquilo took 157,000
+-- ticks from three silos, beside 1,300 structures and 1,600 cans of fuel. A fourth one takes two hundred chips, and those lay in the chests of the other three.)
+-- A beacon reaches three tiles past its own edge, a silo is nine wide: their middles are six to eight apart.
+local BEACONS = 2
+local function silo_beacons(st)
+  if st.cfg.silo_beacons == false or K.locked("beacon") or K.locked("speed-module-2") or not st.robots_up or not settled(st) then return end
+  local rows = st.silo_beacons
+  if not rows then rows = {n = 0}; st.silo_beacons = rows end
+  for _, b in ipairs(rows) do
+    if not b.fed and b.e and b.e.valid then b.fed = true; E.modules(st, "silo-mods", {{n = "beacon", x = b.x, y = b.y, e = b.e}}, "speed-module-2") end
+  end
+  local silos = st.silos or {st.silo}
+  if rows.n >= #silos or (st.stock_seen and st.stock_seen["processing-unit"] or 0) < 100 then return end
+  local silo = silos[rows.n + 1]
+  rows.n = rows.n + 1
+  if not (silo and silo.valid) then return end
+  if not T.ready() then T.survey(E.surface()) end
+  local mx, my, spots, got = silo.position.x, silo.position.y, {}, 0
+  for dx = -8, 8 do for dy = -8, 8 do if max(abs(dx), abs(dy)) >= 6 then spots[#spots + 1] = {dx, dy} end end end
+  table.sort(spots, function(p, q) local a, b = abs(p[1]) + abs(p[2]), abs(q[1]) + abs(q[2]); if a ~= b then return a < b end if p[1] ~= q[1] then return p[1] < q[1] end return p[2] < q[2] end)
+  local function open(e, r) return T.clear(floor(e.x - r), floor(e.y - r), 2 * r + 1, 2 * r + 1) and E.free(st, {e}) end
+  for _, q in ipairs(spots) do
+    if got == BEACONS then break end
+    local b = {n = "beacon", x = floor(mx) + q[1] + 0.5, y = floor(my) + q[2] + 0.5}
+    if open(b, 1) then
+      local pole
+      for i = -1, 1 do for _, c in ipairs{{2, i}, {-2, i}, {i, 2}, {i, -2}} do
+        local p = {n = "medium-electric-pole", x = b.x + c[1], y = b.y + c[2]}
+        if not pole and open(p, 0) then pole = p end
+      end end
+      if pole then
+        got = got + 1
+        E.MW.beacon = 0.48
+        E.cover(st, b.x, b.y, 20)
+        E.emit(st, "silo-beacon", {b, pole})
+        rows[#rows + 1] = b
+      end
+    end
+  end
+  E.log{event = "grow", area = "silo", step = "beacon", nth = rows.n, units = got}
+end
 local function silo_yield(st)
   -- (With five of them all four slots: a rocket takes twelve thousand ticks in each, that is still forty in a hundred thousand, and a quarter less of everything.)
   if st.silo_yield == true and #(st.silos or {}) >= 5 and st.cfg.silo_yield ~= false then
@@ -874,6 +916,7 @@ local function pace(st, open_line, power_up)
   fuel_mods(st)
   silo_mods(st)
   silo_yield(st)
+  silo_beacons(st)
   chips_brisk(st)
   rockets_first(st)
   if arms(st, open_line, power_up) then return end

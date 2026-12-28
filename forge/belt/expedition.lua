@@ -149,7 +149,12 @@ local function spare(st) return st.ship and st.ship.polar and Polar.spare or Shi
 local function cap(st)
   local h = hub(st)
   -- (the ship to Aquilo has no bays, and its rockets and magazines fill two thirds of the hub: what is free now is what there is)
-  if h and st.ship.polar then return max(8, h.get_inventory(HUB).count_empty_stacks() - 1) end
+  -- (and what it took on ahead of the kit is part of the kit: that room is not gone)
+  if h and st.ship.polar then
+    local n = 0
+    for item in pairs(PolarYard.KIT) do n = n + ceil(holds(st, item) / prototypes.item[item].stack_size) end
+    return max(8, h.get_inventory(HUB).count_empty_stacks() - 1 + n)
+  end
   return h and max(30, #h.get_inventory(HUB) - 36) or 30
 end
 -- What rockets have been ordered with and has not come up yet.

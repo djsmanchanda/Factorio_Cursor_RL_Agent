@@ -25,6 +25,7 @@ local Polar = {
   stores = {rocket = 1600, ["firearm-magazine"] = 2500, ["uranium-fuel-cell"] = 20},
   least = {rocket = 1500, ["firearm-magazine"] = 2400},
   spare = {["repair-pack"] = 20},
+  floor = function() return 1200 end,
 }
 local Edge = {brew = function() brewed = brewed + 1 end}
 package.loaded.engine, package.loaded.tech, package.loaded.space = E, K, S
@@ -33,6 +34,7 @@ package.loaded.ship, package.loaded.polar, package.loaded.edge = Ship, Polar, Ed
 local function make_inv(items)
   return {
     items = items,
+    count_empty_stacks = function() return 60 end,
     get_item_count = function(n) return items[n] or 0 end,
     can_insert = function() return true end,
     insert = function(q) items[q.name] = (items[q.name] or 0) + q.count; return q.count end,
@@ -156,6 +158,27 @@ assert(st.retired_hauler == nil)
 do
   local e = st.polar_yard and st.polar_yard.step
   assert(Y.KIT.concrete == 1900 and Y.KIT["heat-pipe"] == 750 and not Y.KIT["iron-plate"], "its own machine would eat the plates")
+end
+-- Long before its turrets are known: once every inner planet stands and the engineer is home. Finished magazines while chips are plenty, no cells for the reactor, and the kit for the ground with the rounds aboard.
+do
+  locked["rocket-turret"], missing, ready = true, {["rocket-turret"] = 4}, false
+  for n in pairs(polar_inv.items) do polar_inv.items[n] = nil end
+  S.tend = function() return 4 end
+  Polar.tend = function() return 4, {} end
+  local on = {col = {landed = true}, world = "gleba"}
+  local w = {cfg = {planets = {"vulcanus", "fulgora", "gleba", "aquilo"}}, silo = {valid = true, use_transitional_requests = true}, orbit = {step = "run"}, liner = {step = "run"},
+    ship = {step = "ready", p = old_p, big = true, hauler = true}, pad = st.pad, stock_seen = {["space-platform-starter-pack"] = 1, ["processing-unit"] = 900}, trips = {on, on}, hand = {away = false}}
+  local function tick() game.tick = game.tick + 7200; Y.tick(w, X) end
+  tick(); assert(not w.polar_yard, "Gleba is still to come")
+  w.trips[3] = on; w.hand.away = "gleba"; tick(); assert(not w.polar_yard, "the engineer is still there")
+  w.hand.away = false; tick(); tick(); tick(); assert(w.polar_yard.step == "arm", "four turrets are no reason to wait")
+  for _, q in ipairs(w.standing_yard or {}) do assert(q[1] ~= "rocket-turret", "nobody can make them yet") end
+  tick(); assert(ordered["firearm-magazine"] == 2500 and ordered.explosives == 400 and not ordered.concrete)
+  w.stock_seen["processing-unit"] = 100; tick(); assert(not next(ordered), "the biolabs have the first call on the last chips")
+  w.stock_seen["processing-unit"] = 900
+  polar_inv.items.rocket, polar_inv.items["firearm-magazine"] = 1300, 2500; tick()
+  assert(ordered.concrete == 1900 and ordered["heat-pipe"] == 750 and not ordered["uranium-fuel-cell"])
+  locked["rocket-turret"] = false; tick(); assert(ordered["uranium-fuel-cell"] == 20)
 end
 -- Heat pipes for Aquilo are made from the day the ship is drawn until its first load is written.
 do

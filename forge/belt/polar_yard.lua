@@ -59,7 +59,13 @@ Y._spare_rocket = spare_rocket
 -- (With chips by the thousand and a second silo nobody has to yield: cable for the last shells lay at home for three hundred thousand ticks, beside three finished rockets and fifteen hundred chips.)
 Y.PLENTY = 900
 local function plenty(st) return st.silos and #st.silos > 1 and st.silo and st.silo.valid and st.silo.use_transitional_requests and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= (st.block_t and 400 or Y.PLENTY) or false end   -- (with a bus of their own for chips and structures four hundred are a sign of full chests)
-function Y.can(st, y) return plenty(st) or idle_silo(st) or spare_rocket(st, y) end
+-- (`Y.THRIFT`: before the rocket turrets are known the ship has time, and chips go to the biolabs and their modules first)
+Y.THRIFT = 250
+local function early(st) return K.locked("rocket-turret") end
+function Y.can(st, y)
+  if early(st) and (st.stock_seen and st.stock_seen["processing-unit"] or 0) < Y.THRIFT and not (y.lease and game.tick < y.lease) then return false end
+  return plenty(st) or idle_silo(st) or spare_rocket(st, y)
+end
 -- A silo sends a rocket off by itself only when it is full. Seventy repair packs and a few tiles lay in one until the loan was over, went back to the stores, and came again: the ship for Aquilo
 -- hung over home for four hundred and eighty thousand ticks with nine hundred rockets for it in the chests, and not one on board. What lies in the rocket for half a minute, with nothing added to
 -- it, and is all of it on this ship's list, goes up as it is; and as long as such a load lies there the silo stays lent.
@@ -83,7 +89,7 @@ end
 local function publish(st, want)
   if not want or not next(want) then st.standing_yard = nil; return end
   local out = {}
-  for n, q in pairs(want) do if q > 0 then out[#out + 1] = {n, q} end end
+  for n, q in pairs(want) do if q > 0 and not (n == "rocket-turret" and K.locked(n)) then out[#out + 1] = {n, q} end end
   table.sort(out, function(a, b) return a[1] < b[1] end)
   st.standing_yard = #out > 0 and out or nil
 end
@@ -160,6 +166,13 @@ local function preload(st, X, y)
   y.ord_t = game.tick + 7200
 end
 Y.SPARE = 400
+-- Every inner planet has its base, and nobody is under way: what rockets are made of has no better use.
+function Y.settled(st)
+  if st.hand and st.hand.away or st.cfg.polar_early == false then return false end
+  local n = 0
+  for _, t in ipairs(st.trips or {}) do if t.world ~= "aquilo" and t.col and t.col.landed then n = n + 1 end end
+  return n >= #(st.cfg.planets or {}) - 1 and n > 0
+end
 -- Build and arm Polar in the background while Aquilo is being researched.
 function Y.tick(st, X)
   if st.retired_hauler then
@@ -182,7 +195,10 @@ function Y.tick(st, X)
   if not y then
     -- Start once the inner Liner is running and Polar's weapons/reactor are unlocked.
     if not (st.liner and st.liner.step == "run") then return end
-    if K.locked("rocket-turret") or (not st.cfg.polar_solar and K.locked("nuclear-reactor")) then return end
+    -- (Not when rocket turrets are known: that study ends as the one for Aquilo begins. One machine aboard makes twelve hundred rockets in 190,000 ticks and then the magazines, so the planet was found with 961 and
+    -- none, and the first piece for the ground went up 160,000 ticks later. Home had 2,500 structures and 2,000 cans of fuel lying idle for the 700,000 ticks before. The turrets come up last.)
+    if K.locked("rocket") or K.locked("explosives") or (not st.cfg.polar_solar and K.locked("nuclear-reactor")) then return end
+    if K.locked("rocket-turret") and not Y.settled(st) then return end
     local ents, tiles = Polar.plan(not st.cfg.polar_solar)
     if not ents then return end
     y = {step = "pack", big = true, polar = true, hauler = true, ents = ents, tiles = tiles, out = {}}
@@ -252,6 +268,7 @@ function Y.tick(st, X)
       y.step = "ready"
       publish(st, nil)
       X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out, {}, home())
+      y.kit_t = y.kit_t or game.tick
       E.log{event = "polar_yard", step = "ready", rockets = holds(y, "rocket"), mags = holds(y, Ship.AMMO)}
       return
     end
@@ -292,7 +309,8 @@ function Y.tick(st, X)
       end
       if m_need > 0 then
         -- Local magazine maker caps at Ship.KEEP (1000); request finished magazines for the remainder.
-        if m_have < Ship.KEEP - 50 then
+        -- (with chips to spare they come up finished from the first on: the one machine aboard has its rockets to make)
+        if m_have < Ship.KEEP - 50 and (st.stock_seen and st.stock_seen["processing-unit"] or 0) < Y.SPARE then
           if holds(y, "iron-plate") < 600 then list["iron-plate"] = 1000 end
         else
           list[Ship.AMMO] = Polar.stores[Ship.AMMO]
@@ -300,12 +318,19 @@ function Y.tick(st, X)
         end
       end
       -- Bring fuel cells once most ammo is aboard so the reactor doesn't burn cells while waiting for rockets.
-      if not st.cfg.polar_solar and r_have >= Polar.least.rocket - 300 and m_have >= Polar.least[Ship.AMMO] - 400 then
+      -- (and not before its turrets can be made: the reactor would burn one every two hundred seconds for half a million ticks)
+      if not st.cfg.polar_solar and not K.locked("rocket-turret") and r_have >= Polar.least.rocket - 300 and m_have >= Polar.least[Ship.AMMO] - 400 then
         local c_have = holds(y, "uranium-fuel-cell")
         if c_have < Polar.stores["uranium-fuel-cell"] then
           list["uranium-fuel-cell"] = Polar.stores["uranium-fuel-cell"]
           ground["uranium-fuel-cell"] = Polar.stores["uranium-fuel-cell"] - c_have
         end
+      end
+      -- With its rounds aboard it takes on what the base takes, whatever else it still waits for.
+      if r_have >= Polar.floor() and m_have >= Polar.least[Ship.AMMO] and st.cfg.aquilo_whole ~= false and st.cfg.aquilo_early ~= false
+        and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= Y.SPARE and y.p.hub.get_inventory(HUB).count_empty_stacks() > Y.FREE then
+        for n, q in pairs(Y.KIT) do local d = q - holds(y, n); if d > 0 and not K.locked(n) then list[n], ground[n] = max(list[n] or 0, q), max(ground[n] or 0, d) end end
+        if not y.kit_t then y.kit_t = game.tick; E.log{event = "polar_yard", step = "loads ahead"} end
       end
       publish(st, ground)
       y.list = list
