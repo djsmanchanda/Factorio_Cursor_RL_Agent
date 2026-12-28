@@ -17,6 +17,7 @@ game, storage = {tick = 0}, {}
 local missing = {}
 S.lay, S.missing = function() return 0 end, function() return missing end
 local ready = false
+local real_ready = M.ready
 M.tend, M.ready = function() return 0, {} end, function() return ready, "guns" end
 local brew = M.brew
 M.brew = function() end
@@ -136,6 +137,16 @@ do
   plat.last_visited_space_location, plat.speed = {name = M.PLACE}, 0
   yard.edge_yard.at = M.PLACE; go(); assert(yard.miles.edge and yard.edge_yard.step == "done")
   plat.valid = false; go(); assert(made == 1, "it has arrived"); yard.miles.edge = nil; go(); assert(made == 2 and yard.edge_lost == 1, "a lost one is built again")
+end
+do   -- a bay that is gone keeps nobody from leaving, a gun does
+  local function inv(q) return {get_item_count = function() return q end} end
+  local function thing(n, up) return {n = n, e = {valid = up, get_inventory = function() return inv(10) end}} end
+  local reach = package.loaded.ship.reach; package.loaded.ship.reach = function() return 1e9 end
+  local roles = {boiler = {temperature = 900}, turbine0 = {get_fluid_count = function() return 9 end}, water = {get_fluid_count = function() return 900 end}, reactor = {burner = {remaining_burning_fuel = 9}}}
+  local p = {hub = {get_inventory = function() return inv(1e5) end}}
+  local ok, why = real_ready(p, {thing(M.GUN, true), thing("cargo-bay", false)}, roles); assert(ok, why)
+  ok, why = real_ready(p, {thing(M.GUN, false), thing("cargo-bay", true)}, roles); assert(not ok and why == M.GUN)
+  package.loaded.ship.reach = reach
 end
 print("edge journey: ok")
 do   -- all stores together leave room in the hold for the materials of a batch (ten shells to a slot)

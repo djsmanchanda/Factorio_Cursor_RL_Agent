@@ -128,7 +128,7 @@ end
 local max = math.max
 -- (Ten shells to a slot, a hundred of everything else. With twelve hundred and fifty of them asked for, 188 of 239 slots were ammunition and 47 what a freighter gathers on its way: the four that were
 -- left did not take the next two hundred and fifty explosives, and the ship stood over home for 1.6 million ticks.)
-M.stores = {[M.SHELL] = 1040, rocket = 1560, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 40, ["repair-pack"] = 50}   -- (the pad on Aquilo takes twenty of the cells for its own reactors)
+M.stores = {[M.SHELL] = 1040, rocket = 1560, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 40, ["repair-pack"] = 50, ["cargo-bay"] = 3}   -- (the pad on Aquilo takes twenty of the cells for its own reactors; the bays stand furthest out and are what is shot off)
 -- Allow for the first leg and the wait at Aquilo. Beyond it the measured burn is about 750 shells, 630 rockets and 5,100 magazines.
 -- (Two ships that arrived burned 765 and 786 shells, 874 and 1,088 rockets on the last leg. The four guns take some 170 shells out of the hold before it is counted, the way to Aquilo and the wait there five
 -- hundred rockets: one ship with a thousand shells had 810 left of the nine hundred asked for, and stood over Aquilo till the end of the game.)
@@ -139,11 +139,14 @@ M.need = {[M.SHELL] = 810, rocket = 1050, [Ship.AMMO] = 6000, ["uranium-fuel-cel
 local LOADS = {{10, 5400, 4400}, {9, 6800, 5600}, {0, M.stores[Ship.AMMO], M.need[Ship.AMMO]}}
 function M.tune(level) for _, q in ipairs(LOADS) do if level >= q[1] then M.stores[Ship.AMMO], M.need[Ship.AMMO] = q[2], q[3]; return end end end
 -- It may leave when it is whole, every gun is loaded, what the last leg uses is aboard and the reactor runs with cells for the way.
+-- (Not for what only holds or makes things: with every gun loaded one hung over Aquilo for a million ticks, as two bays of its hold were gone, and was lost there.)
+local IDLE = {["cargo-bay"] = true, ["assembling-machine-3"] = true, accumulator = true, ["solar-panel"] = true, ["space-platform-foundation"] = true}
 function M.ready(p, ents, roles)
   local hub = p.hub.get_inventory(defines.inventory.hub_main)
   for _, e in ipairs(ents) do
-    if not (e.e and e.e.valid) then return false, e.n end
-    local shot = e.n == M.GUN and M.SHELL or e.n == "rocket-turret" and "rocket" or e.n == "gun-turret" and Ship.AMMO
+    local up = e.e and e.e.valid
+    if not up and not IDLE[e.n] then return false, e.n end
+    local shot = up and (e.n == M.GUN and M.SHELL or e.n == "rocket-turret" and "rocket" or e.n == "gun-turret" and Ship.AMMO)
     if shot and e.e.get_inventory(defines.inventory.turret_ammo).get_item_count(shot) < 5 then return false, "load " .. e.n end
   end
   for n, q in pairs(M.need) do if hub.get_item_count(n) < q then return false, n end end
