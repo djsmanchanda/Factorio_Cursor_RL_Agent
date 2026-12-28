@@ -163,5 +163,10 @@ do
   Y.early(q); assert(q.standing_early[1][1] == "heat-pipe" and q.standing_early[1][2] == 750)
   q.polar_yard, q.ship = nil, {polar = true}; Y.early(q); assert(q.standing_early)
   q.trips[2].col = {}; Y.early(q); assert(not q.standing_early)
+  -- and its modules from the day it is found until its first packs are home
+  local E = require("engine"); local was = E.force
+  E.force = function() return {technologies = {["planet-discovery-aquilo"] = {researched = true}}} end
+  Y.early(q); assert(q.standing_early == Y.MODULES)
+  q.trips[2].first = 1; Y.early(q); assert(not q.standing_early); E.force = was
 end
 print("ok")

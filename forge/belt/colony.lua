@@ -343,7 +343,10 @@ local function requests(col, have)
   local ask, all = lacks(C.bill(col), next(stay) and stay or soon)
   -- (no better machines for a colony whose packs lie there by the thousand: two hundred modules for Fulgora, a thousand chips, beside twenty-nine hundred packs)
   local seen = storage.F and storage.F.received
-  if col.world ~= "aquilo" and ((have[P.PACK] or 0) >= 1500 or seen and (seen["cryogenic-science-pack"] or 0) > 0) then
+  -- (nor from the day Aquilo is found: a hundred and seventy-seven for Fulgora stood in line before the forty-eight that Aquilo's own machines wait for)
+  local force = E.force and E.force()
+  local cold = force and force.technologies and force.technologies["planet-discovery-aquilo"]
+  if col.world ~= "aquilo" and ((have[P.PACK] or 0) >= 1500 or seen and (seen["cryogenic-science-pack"] or 0) > 0 or type(cold) ~= "number" and cold and cold.researched) then
     for i = #ask, 1, -1 do if ask[i][1]:find("%-module") then all[ask[i][1]] = nil; table.remove(ask, i) end end
   end
   local _, first = lacks(C.bill(col, #col.queue), stay)

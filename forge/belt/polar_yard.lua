@@ -127,9 +127,15 @@ end
 Y.EARLY = {{"heat-pipe", 750}}
 function Y.early(st)
   local on = st.cfg.aquilo_whole ~= false and (st.polar_yard or st.ship and st.ship.polar) and not K.locked("heat-pipe")
-  for _, t in ipairs(on and st.trips or {}) do if t.world == "aquilo" and t.col then on = false end end
+  local f, there = E.force and E.force(), nil
+  local found = f and f.technologies and f.technologies["planet-discovery-aquilo"]
+  for _, t in ipairs(st.trips or {}) do if t.world == "aquilo" then there = t; if t.col then on = false end end end
   st.standing_early = on and Y.EARLY or nil
+  -- (And the modules for its machines, from the day it is found until its first packs are home. Nobody began them before the base asked, the kit had taken 440,000 ticks by then, and with half of them
+  -- missing it made 170 packs in a hundred thousand ticks where another made 360.)
+  if not on and type(found) ~= "number" and found and found.researched and there and not there.first and not K.locked("speed-module-2") then st.standing_early = Y.MODULES end
 end
+Y.MODULES = {{"speed-module-2", 48}, {"productivity-module-2", 6}}
 -- What every base on Aquilo takes by the rocket, whatever the ground is like: with all its rounds aboard the ship takes that up before the planet is found, as long as home has chips to spare. (Fourteen
 -- hundred of them lay idle for three hundred thousand ticks of that study, and then fifty-nine rockets went up one after the other for two hundred thousand.)
 Y.KIT = {concrete = 1900, ["heat-pipe"] = 750, ["steel-plate"] = 1000, ["electric-engine-unit"] = 200, ["refined-concrete"] = 120, substation = 16, ["requester-chest"] = 18, ["fast-inserter"] = 36,
