@@ -109,6 +109,14 @@ function Y.drain_old(st, ship)
   return true
 end
 
+-- What the base on Aquilo takes most of and the mall makes slowly, from the day this ship is drawn until its first load is written: seven hundred and fifty heat pipes. (The first of them was made when the
+-- engineer stood on the ice.)
+Y.EARLY = {{"heat-pipe", 750}}
+function Y.early(st)
+  local on = st.cfg.aquilo_whole ~= false and (st.polar_yard or st.ship and st.ship.polar) and not K.locked("heat-pipe")
+  for _, t in ipairs(on and st.trips or {}) do if t.world == "aquilo" and t.col then on = false end end
+  st.standing_early = on and Y.EARLY or nil
+end
 -- Build and arm Polar in the background while Aquilo is being researched.
 function Y.tick(st, X)
   if st.retired_hauler then

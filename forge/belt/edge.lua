@@ -194,7 +194,9 @@ local function brew(hub, m, feed, out, want)
   end
   local goal = to or Ship.AMMO
   if now ~= goal then
-    if x.is_crafting() then return to end
+    -- (one kind after the other without a pause it never comes to rest between two looks: with an open arm it ate the eight hundred plates of iron the colony below waited for, twice, and explosives with
+    -- them. The arm gets its own rule back at once, and the machine runs dry)
+    if x.is_crafting() then if to == nil then feed.e.get_or_create_control_behavior().circuit_enable_disable = true end return to end
     for _, i in pairs(x.set_recipe(goal)) do hub.insert(i) end
     local hand = feed.e.held_stack
     if hand.valid_for_read then hub.insert(hand); hand.clear() end
@@ -307,8 +309,11 @@ function step.stock(st, X, o)
   X.fly(st, "aquilo")
   return "arm"
 end
+-- While this ship is on its way there and overhead the pad asks for parts of rockets only.
+local function guest(st, on) for _, t in ipairs(st.trips or {}) do if t.world == "aquilo" and t.col then t.col.guest = on or nil end end end
 function step.arm(st, X, o)
   local s = st.ship
+  guest(st, true)
   local open, roles = M.tend(s.p, s.ents)
   M.brew(s.p, s.ents, M.stores)
   if game.tick % 300 < 60 then S.lay(s.p, s.ents, s.tiles) end
@@ -318,6 +323,7 @@ function step.arm(st, X, o)
   o.why = why
   if ok and E.force().technologies[M.TECH].researched then
     X.orders(st, s, {}, "aquilo")
+    guest(st, false)
     X.fly(st, M.PLACE)
     o.left = game.tick
     E.log{event = "edge", step = "leaves", shells = X.holds(st, M.SHELL), rockets = X.holds(st, "rocket"), magazines = X.holds(st, Ship.AMMO)}

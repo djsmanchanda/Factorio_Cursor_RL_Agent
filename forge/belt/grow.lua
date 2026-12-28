@@ -565,21 +565,23 @@ local function feeder(st, a, item)
 end
 -- A feeder and the tap it lives on get the strong arms, and the chest asks for more. (One quick arm brings two in a second, a tenth of the green circuits that the row for blue chips takes: the row stood
 -- still for a third of the time, twelve hundred of them lay full in the chest at the first bus, and three quarters of the machines there rested.)
+-- The arms at the taps from the first rocket on: all that the mall makes comes through them. (Two in a second are thirty-eight hundred plates of copper in a hundred thousand ticks. The heat pipes for
+-- Aquilo take fifteen thousand: fifty of them were made in every twenty thousand ticks, and three flights waited for the rest.)
 local function strong(st, power_up)
-  if K.locked("bulk-inserter") or not st.fed then return end
-  local list, tapped = {}, {}
+  if K.locked("bulk-inserter") or not (st.crew_up and st.miles and st.miles.space) or game.tick - (st.strong_t or -1e9) < 7200 then return end
+  st.strong_t = game.tick
+  local list = {}
   for _, u in ipairs(st.units) do if u.kind == "feeder" and u.done and not u.swap then
     local box = u.ents[2]
     local item = box and box.n == "requester-chest" and next(box.ask or {})
     if item and not STORE[item] then
-      tapped[item] = true
       if u.ents[1].n == "fast-inserter" then
         list[#list + 1] = u.ents[1]
         if box.e and box.e.valid then box.ask = {[item] = 800}; E.ask(box.e, box.ask) end
       end
     end
   end end
-  for _, u in ipairs(st.units) do if u.done and not u.swap then for _, t in pairs(u.ents) do if t.tap and tapped[t.tap] then
+  for _, u in ipairs(st.units) do if u.done and not u.swap then for _, t in pairs(u.ents) do if t.tap and not STORE[t.tap] then
     for _, a in pairs(u.ents) do if a.n == "fast-inserter" and math.abs(a.x - t.x) + math.abs(a.y - t.y) < 1.5 then list[#list + 1] = a end end
   end end end end
   if #list == 0 then return end
@@ -687,7 +689,7 @@ local function packs(st, open_line, power_up)
 end
 local function parts(st, open_line, power_up)
   if st.trips and settled(st) and lying(st, "rocket-fuel") < 300 and refineries(st, power_up) then return end
-  if store(st) or strong(st, power_up) then return end
+  if store(st) then return end
   if not (st.trips and settled(st)) or game.tick - (st.parts_t or -1e9) < 7200 then return end
   local low = {}
   for item, key in pairs(PARTS) do
@@ -708,6 +710,7 @@ local function pace(st, open_line, power_up)
   fuel_mods(st)
   silo_mods(st)
   if (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
+  if strong(st, power_up) then return end
   parts(st, open_line, power_up)
   packs(st, open_line, power_up)
   if game.tick - (st.pace_t or -1e9) < 7200 then return end

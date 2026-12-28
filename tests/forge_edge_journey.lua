@@ -105,8 +105,8 @@ do
   go(); assert(yard.edge_yard.step == "stock" and #flown == 0 and not M.tick(yard, X2), "the last study is not learnt")
   tech.researched = true; go(); assert(#flown == 0, "no guns yet")
   aq.col.armory.ready = true; go(); assert(flown[1] == "aquilo" and yard.edge_yard.step == "arm" and M.tick(yard, X2), "the other ship rests")
-  yard.edge_yard.at, missing = "aquilo", {[M.GUN] = 4}; go(); assert(asked2.from == "aquilo" and asked2.list[M.GUN] == 4)
-  ready, missing = true, {}; go(); assert(yard.edge_yard.step == "fly" and flown[2] == M.PLACE)
+  yard.edge_yard.at, missing = "aquilo", {[M.GUN] = 4}; go(); assert(asked2.from == "aquilo" and asked2.list[M.GUN] == 4 and aq.col.guest, "its fuel is not for the pad")
+  ready, missing = true, {}; go(); assert(yard.edge_yard.step == "fly" and flown[2] == M.PLACE and not aq.col.guest)
   plat.last_visited_space_location, plat.speed = {name = M.PLACE}, 0
   yard.edge_yard.at = M.PLACE; go(); assert(yard.miles.edge and yard.edge_yard.step == "done")
   plat.valid = false; go(); assert(made == 2 and yard.edge_lost == 1, "a lost one is built again")

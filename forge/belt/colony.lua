@@ -316,6 +316,12 @@ local function requests(col, have)
   local ask, all = lacks(C.bill(col), next(stay) and stay or soon)
   local _, first = lacks(C.bill(col, #col.queue), stay)
   col.want, col.first = all, first
+  -- (the ship for the Edge hangs overhead with what it needs for a journey nobody brings it anything on: the pad took all forty-two of its fuel cells, and it never left)
+  if col.guest then
+    local some = {}
+    for _, q in ipairs(ask) do if (P.STOCK or {})[q[1]] then some[#some + 1] = q end end
+    ask = some
+  end
   local point = col.pad.get_requester_point()
   local sec = point.sections[1] or point.add_section()
   for i, q in ipairs(ask) do sec.set_slot(i, {value = {type = "item", name = q[1], quality = "normal"}, min = q[2], import_from = col.world}) end

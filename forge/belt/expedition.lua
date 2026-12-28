@@ -2426,6 +2426,7 @@ function X.tick(st)
     supply({ship = st.liner or st.ship})
     Liner.tick(st, X)
     PolarYard.tick(st, X)
+    PolarYard.early(st)
     Edge.yard(st, X)
   end
   if st.pad_outer and game.tick % 600 < 60 then arrive(st) end

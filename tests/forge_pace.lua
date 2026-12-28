@@ -239,11 +239,11 @@ do
   E.ask = function(_, q) asked = q end
   E.upgrade = function(_, kind, list, to) up = list; assert(kind == "up-arms" and to["fast-inserter"] == "bulk-inserter") end
   local box = {n = "requester-chest", x = 1, y = 1, ask = {["electronic-circuit"] = 200}, e = {valid = true}}
-  st.fed = {}
+  st.fed, st.crew_up, st.miles = {}, true, {space = 1}
   st.units = {{kind = "feeder", done = true, ents = {{n = "fast-inserter", x = 1, y = 2}, box}}, {kind = "feeder", done = true, ents = {{n = "fast-inserter", x = 5, y = 2}, {n = "requester-chest", x = 5, y = 1, ask = {["utility-science-pack"] = 200}}}},
     {kind = "tap", done = true, ents = {{n = "fast-inserter", x = 9, y = 1}, {n = "passive-provider-chest", x = 9, y = 2, tap = "electronic-circuit"}, {n = "fast-inserter", x = 12, y = 1}}}}
   assert(G.strong(st, function() end) and #up == 2 and asked["electronic-circuit"] == 800 and st.units[1].ents[1].n == "bulk-inserter" and st.units[3].ents[1].n == "bulk-inserter")
-  assert(st.units[2].ents[1].n == "fast-inserter" and not G.strong(st, function() end), "once")
+  assert(st.units[2].ents[1].n == "fast-inserter" and not G.strong(st, function() end), "once"); game.tick = game.tick + 7200; assert(not G.strong(st, function() end), "all of them are strong")
   E.upgrade = was_up
   E.emit, E.cover, E.reorder, E.spot, E.free, E.buildable, E.surface, E.log, T.ready = (table.unpack or unpack)(kept, 1, 9)
 end

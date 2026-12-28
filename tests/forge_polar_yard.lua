@@ -152,4 +152,11 @@ assert(pod_sent and old_inv.items["holmium-plate"] == 0 and old_inv.items.superc
 Y.tick(st, X)
 assert(st.retired_hauler == nil)
 
+-- Heat pipes for Aquilo are made from the day the ship is drawn until its first load is written.
+do
+  local q = {cfg = {}, polar_yard = {}, trips = {{world = "vulcanus", col = {}}, {world = "aquilo"}}}
+  Y.early(q); assert(q.standing_early[1][1] == "heat-pipe" and q.standing_early[1][2] == 750)
+  q.polar_yard, q.ship = nil, {polar = true}; Y.early(q); assert(q.standing_early)
+  q.trips[2].col = {}; Y.early(q); assert(not q.standing_early)
+end
 print("ok")

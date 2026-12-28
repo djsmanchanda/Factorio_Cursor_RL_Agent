@@ -40,7 +40,7 @@ function L.lends(st) local o = st.liner; return o and o.step == "run" and o.p an
 -- hauler's own reservation, plus the liner's share only while the liner is away.
 function L.reserve(st, left)
   local order, lent, away = {}, {}, L.lends(st)
-  for i, list in ipairs{st.standing or {}, st.standing_more or {}, st.standing_yard or {}} do
+  for i, list in ipairs{st.standing or {}, st.standing_more or {}, st.standing_yard or {}, st.standing_early or {}} do
     for _, q in ipairs(list) do
       local n, count = q[1], q[2]
       local have = min(left[n] or 0, count)

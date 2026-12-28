@@ -11,6 +11,7 @@ local HEAT, ROD, PLATE = "heat-pipe", "uranium-fuel-cell", "lithium-plate"
 local A = {PACK = PACK, LOAD = 1000, FLOW = {"lithium", PLATE}, DIG = {}, GATHER = {}, DUG = {[ICE] = true, [CRYO] = true, ice = true}}
 A.MADE = {["rocket-silo"] = {["steel-plate"] = 1000, concrete = 1000, pipe = 100, ["processing-unit"] = 200, ["electric-engine-unit"] = 200}}
 A.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-fuel"] = 100}
+A.SILO_KIT = true   -- its silo flies with the landing kit as far as there is room (manifest.lua)
 -- (parts for one more rocket a visit once its packs go home: those take as many as it needs)
 local MORE = {["processing-unit"] = 150, ["low-density-structure"] = 150, ["rocket-fuel"] = 150}
 function A.stock(col) return col.stock_seen and (col.stock_seen[PACK] or 0) > 0 and MORE or A.STOCK end
@@ -669,7 +670,9 @@ local function draw(col, center, wet)
     for _, e in ipairs(u.ents) do if not u.early and max(abs(e.x), abs(e.y)) > 45 then u.remote = true end end
   end
   col.crossing = 0
-  col.initial_only = true
+  -- (Everything the base needs comes with the first ship. With only what heats the place on it, five more flights followed in nine hundred thousand ticks, each with twenty-five rockets of ammunition, for
+  -- goods that went into fifty: the first pack came at 4.55 million, and the engineer had landed at 3.64.)
+  col.initial_only = col.cfg.aquilo_whole == false or nil
   paving(col)
   if col.armory then Armory.reserve(col) end
   col.heat = #pipes
