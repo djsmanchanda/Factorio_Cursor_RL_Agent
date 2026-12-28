@@ -210,6 +210,10 @@ M.defaults = {
   space = false, silo_rate = 0.3,         -- rocket silo, platform and space science; rocket parts a second the silo is fed for
   -- (24 and 175 draw a second bus half as large again. With the same settings the first landing on rich-4 came 135,000 ticks later: nothing of it works before it stands)
   campus_lanes = 19, campus_spine = 150,
+  -- A second bus that is drawn for the end of the game and built for its beginning: `silo`: rocket parts a second its rows and lanes are drawn for, the first of them that fits a spine that long; `first`: what
+  -- is built with the silo; `share`: of `campus_rate`, for its packs. The rest is built once the inner planets are settled. (Drawn for what fitted 150 tiles that map got 55 %: eight machines for blue
+  -- chips that worked 93 to 99 % of the time from 3.0 to 6.2 million ticks, and every rocket waited for those. Built at once the bigger one cost the first landing 135,000 ticks.)
+  campus_grow = {silo = {0.65, 0.5, 0.4}, spine = 210, first = 0.275, share = 0.55},
   -- steam modules on surplus solid fuel, so that no refinery ever stops on a full belt. All steam shares the load evenly: with half of
   -- these, a quiet factory burned too little, lubricant ran out and utility science with it
   burn_modules = 8,

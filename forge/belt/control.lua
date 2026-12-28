@@ -1680,6 +1680,25 @@ local function more_oil(st)
   end
 end
 
+-- What the second bus is drawn for beyond its beginning (`campus_grow`): once the inner planets are settled and nothing else is being built, rows, smelters and mines for the rest of the silos.
+-- `now`: at once, for a drawing.
+local function enlarge(st, now)
+  local d = st.D2
+  if not d or not d.first or d.whole or not st.campus_t then return end
+  if not now then
+    if game.tick % 600 >= st.cfg.plan_every or not (st.miles and st.miles.space) or not G.settled(st) or G.building(st) then return end
+    for _, t in ipairs(st.trips or {}) do if t.step == "kit" then return end end
+  end
+  d.whole = true
+  T.survey(E.surface())
+  local bus, n = st.D, #st.units
+  st.D, st.slots, st.last = d, d.ports, (st.last or #st.cfg.order) + 1
+  st.stage = st.hand and 2 * E.LATER + st.last or nil
+  for _, l in pairs(d.silo.row.inp) do require_(st, l, l.zones.silo) end
+  st.D, st.stage = bus, nil
+  power_up(st)
+  E.log{event = "campus", step = "whole", first = d.first, units = #st.units - n}
+end
 -- The second bus opens once the first one has reached its goal and the robots are free.
 local function expand(st)
   if not st.D2 or st.campus_t then return end
@@ -1856,7 +1875,7 @@ local function plan(st)
   storage_room(st)
   hold_taps(st)
   study(st)
-  expand(st)
+  expand(st); enlarge(st)
   S.tick(st, promote); S.grow(st, select(2, G.target(st)))
   PackBelt.tick(st)
   refill(st)
@@ -2781,7 +2800,7 @@ local function start()
   D.link(st)
   D.lap("release")
   if st.cfg.bench == "planets" then harbour(st) elseif st.cfg.bench then bench(st) else release(st) end
-  if st.cfg.dump == 2 and st.D2 then open_campus(st) end
+  if (st.cfg.dump or 0) == 2 and st.D2 then open_campus(st); enlarge(st, true) end
   D.lap(nil)
   if st.cfg.dump then
     local o = {}

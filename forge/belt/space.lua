@@ -386,13 +386,15 @@ end
 function S.open(st, do_, share, step, later)
   local d = st.D
   if share then
-    for _, l in pairs(d.silo.row.inp) do do_.require(st, l, l.zones.silo * share) end
+    -- (more than is left goes to what the lane feeds beside the silo; a bus drawn for later has that built later)
+    if d.first then share = math.min(share, 1 - (st.cfg.silo_share or 1)) end
+    for _, l in pairs(d.silo.row.inp) do do_.require(st, l, l.zones.silo * share * (d.first or 1)) end
     return
   end
   if not later then S.chests(st, do_) end
   local s, lab = d.silo, st.designs[1].lab
   if step then step() end
-  for _, l in pairs(s.row.inp) do do_.require(st, l, l.zones.silo * (step and st.cfg.silo_share or 1)) end
+  for _, l in pairs(s.row.inp) do do_.require(st, l, l.zones.silo * (step and st.cfg.silo_share or 1) * (d.first or 1)) end
   for _, c in ipairs(s.cuts) do do_.lane_to(st, c[1], c[2]) end
   E.emit(st, s.key .. "-belt", s.runs, {nowire = true}); E.emit(st, s.key .. "-belt", s.belts, {nowire = true, size = 40})
   E.cover(st, s.ents[1].x, s.ents[1].y, 20)

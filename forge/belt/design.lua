@@ -2636,17 +2636,24 @@ function D.campus(st)
   -- by the time it is built the labs have long done red undergrounds
   R.FAST_COST = st.cfg.red_hops and 12 or nil
   st.later = true
-  local rate, silo = st.cfg.campus_rate, st.cfg.silo_rate
-  fitting(st, function(share)
+  local rate, silo, spine = st.cfg.campus_rate, st.cfg.silo_rate, st.cfg.campus_spine
+  local function draw(share, parts)
     local spots = clusters(T.counter(st.occ))
-    st.cfg.campus_rate, st.cfg.silo_rate = {}, silo * share
+    st.cfg.campus_rate, st.cfg.silo_rate = {}, parts or silo * share
     for n, q in pairs(rate) do st.cfg.campus_rate[n] = q * share end
     local P = campus_plan(st.cfg)
     local sites = bus_sites(st, spots, P, {lx, ly, st.D.mall.x + floor(st.D.mall.w / 2), st.D.mall.y + floor(st.D.mall.h / 2)})
     E.log{event = "design", bus = P.pre, share = share, lanes = shape_of(demand(st, P)), sites = #sites, labs = {lx, ly}}
     st.D2 = settle(st, P, sites, 16)
     return st.D2
-  end)
+  end
+  local big = st.cfg.space and st.cfg.campus_grow
+  if big then
+    st.cfg.campus_spine = big.spine
+    for _, q in ipairs(big.silo) do if draw(big.share, q) then st.D2.first = min(1, big.first / q); break end end
+    if not st.D2 then st.cfg.campus_spine = spine end
+  end
+  if not st.D2 then fitting(st, draw) end
   st.later = nil
   st.hub = st.first_hub
   return st.D2

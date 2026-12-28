@@ -42,7 +42,9 @@ local function learn(st)
         if WORKER[e.n] then
           local part = u.kind:match("%-(mine)$") or u.kind:match("%-(smelt)$")
           local a = e.recipe and area(st, u.kind .. "/" .. e.recipe, u.kind) or row
-          a.work[#a.work + 1] = r
+          -- (machines that join a row whose others are better ones go before them: the first one says what the row still needs)
+          if a.step >= 2 and BETTER[e.n] and a.work[1] and a.work[1].n == BETTER[e.n] then a.step, a.full, a.mixed = 1, nil, nil; table.insert(a.work, 1, r)
+          else a.work[#a.work + 1] = r end
           a.makes = part == "mine" and "ore " .. u.kind:sub(1, -6) or part == "smelt" and u.gives or e.recipe and prototypes.recipe[e.recipe].products[1].name or e.n == "pumpjack" and "crude-oil" or nil
         elseif e.n == "inserter" then row.arms[#row.arms + 1] = r
         elseif FAST[e.n] then r.lane = u.lane; row.belts[#row.belts + 1] = r end
@@ -220,6 +222,7 @@ local function settled(st)
 end
 -- From when on what holds chips, structures and the two scarce packs back is raised, link by link. (Once it was when the last inner planet had its engineer. From 1.2 million ticks to two structures lacked copper
 -- for half of the time, as their machines took more than a yellow belt carries, while the furnaces behind it stood full, and three lines for steel had nothing to do at all.)
+G.settled = settled
 local function grown(st) return settled(st) or st.miles and st.miles.utility and st.cfg.raise_early ~= false or false end
 local function known() local st = storage.F; return st and st.miles.utility and not K.locked("speed-module-2") and settled(st) and 2 or 1 end
 local function speed_up(st, list, k, n) E.modules(st, "up-speed", list, MODULE[k or 1], nil, n and function() return n end) end
