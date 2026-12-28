@@ -338,6 +338,7 @@ local function progress(st, b, needs, left, pressed)
   if not ok then return why end
   if not (st.outer_in and st.outer_in[AG]) then return "agricultural packs in home labs" end
   local function count(n) return left[n] or 0 end
+  -- (put before the mall by `gear`, at every look and not one in ten: with fifty eggs at home, which rot, the first of these labs came 64,000 ticks later)
   b.bioflux, b.rockets, b.eggs, b.uranium, b.cells = count(FLUX), count(ROCKET), count(EGG), count("uranium-235"), count(FUEL)
   b.captured = known("biter-egg-handling")
   local asked = 0
@@ -375,7 +376,7 @@ local function progress(st, b, needs, left, pressed)
     return "research captivity"
   end
   local function order(name, amount)
-    if (st.wip[name] or 0) == 0 and E.force().recipes[name].enabled then needs[#needs + 1] = {{name, amount}, quiet = true} end
+    if (st.wip[name] or 0) == 0 and E.force().recipes[name].enabled then b.asks[#b.asks + 1] = {name, amount} end
   end
   if not b.captured then
     Capture.start(st)
@@ -426,7 +427,8 @@ end
 -- What the first nest is captured with goes before everything else the mall makes. (Asked for once in ten looks and behind all the rest, a launcher, five plates, five gears and five circuits, came 195,000 ticks
 -- after the engineer had begun to wait for it, and the study of the labs waited 85,000 of them for the nest.)
 function B.gear(st, needs, left)
-  local j = st.capture
+  local j, b = st.capture, st.biolabs
+  for i, q in ipairs(b and b.asks or {}) do if (st.wip and st.wip[q[1]] or 0) == 0 then table.insert(needs, i, {{q[1], q[2]}}) end end
   if not (st.crew_up and st.trips and known("uranium-processing")) or known("biter-egg-handling") or j and j.step ~= "find" and j.step ~= "kit" then return end
   local c, bag = st.hand.c, nil
   if live(c) and c.get_main_inventory then bag = c.get_main_inventory() end
@@ -437,7 +439,7 @@ end
 function B.plan(st, needs, left, pressed)
   if not st.cfg.biolabs then return end
   local b = st.biolabs or {}
-  st.biolabs, b.goal, b.tap = b, nil, nil
+  st.biolabs, b.goal, b.tap, b.asks = b, nil, nil, {}
   b.step = progress(st, b, needs, left, pressed)
 end
 return B

@@ -204,7 +204,7 @@ local st = {cfg = {biolabs = true, biolabs_early = true, biolabs_count = 6, indu
 st.export_pad = st.pad
 local F = frame(nil, 0, 0, 0)
 st.designs = {{labs = {{F = F, cells = 13, drawn = 13, row = {joint = {A = true, B = true, C = true, D = true}}}}}}
-local function plan() needs = {}; B.plan(st, needs, left, false); return st.biolabs.step end
+local function plan() needs = {}; B.plan(st, needs, left, false); B.gear(st, needs, left); return st.biolabs.step end
 assert(plan() == "agricultural packs in home labs" and not B.first(st))
 st.outer_in[AG] = 1
 st.cfg.biolabs_deep = false
