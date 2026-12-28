@@ -287,6 +287,29 @@ function C.needs_room(inside, missing)
 end
 -- What a pad throws out goes to slots of its own, where neither the engineer nor the count of what is here looks: only robots with a chest to go to bring it back.
 function C.can_clear(net) return net and net.valid and net.all_logistic_robots > 0 and #net.storages > 0 or false end
+-- What of a list the pad has room for, small orders first and of the big ones as much as fits: the rest follows as those are used up. (A whole base is ninety-five stacks, a pad holds eighty. Concrete and
+-- heat pipes filled it to the last slot, the one heat exchanger of the power station stayed in the ship, and the engineer stood idle for nine hundred thousand ticks and six more flights.)
+-- What the next pieces take goes before everything (`next_`).
+C.SPARE_SLOTS = 4
+function C.fitting(ask, inside, next_)
+  local room, size, need = #inside - C.SPARE_SLOTS, {}, {}
+  local asked, sum = {}, 0
+  for _, q in ipairs(ask) do asked[q[1]] = true; size[q[1]] = prototypes.item[q[1]].stack_size; need[q[1]] = ceil(q[2] / size[q[1]]); sum = sum + need[q[1]] end
+  for _, i in pairs(inside.get_contents()) do if not asked[i.name] then room = room - ceil(i.count / prototypes.item[i.name].stack_size) end end
+  if sum <= room then return ask end
+  local order, out = {}, {}
+  for _, q in ipairs(ask) do order[#order + 1] = q[1] end
+  local given = {}
+  local function give(n, stacks) local k = min(stacks, max(0, room), need[n] - (given[n] or 0)); if k > 0 then given[n] = (given[n] or 0) + k; room = room - k end end
+  table.sort(order, function(a, b) if need[a] ~= need[b] then return need[a] < need[b] end return a < b end)
+  for _, n in ipairs(order) do if next_ and next_[n] then give(n, ceil(next_[n] / size[n])) end end
+  for _, n in ipairs(order) do give(n, min(3, need[n])) end
+  -- (a stack each in turn, till nothing is left)
+  local more = true
+  while more and room > 0 do more = false; for _, n in ipairs(order) do if (given[n] or 0) < need[n] and room > 0 then give(n, 1); more = true end end end
+  for _, q in ipairs(ask) do if (given[q[1]] or 0) > 0 then out[#out + 1] = {q[1], min(q[2], given[q[1]] * size[q[1]])} end end
+  return out
+end
 -- What the landing pad asks of the ships overhead: whatever is still missing, and what the colony keeps in stock. The silo alone takes ten rockets of
 -- concrete: `col.first` is what is missing without it, and is loaded before anything else.
 local function requests(col, have)
@@ -327,6 +350,9 @@ local function requests(col, have)
     for _, q in ipairs(ask) do if (P.STOCK or {})[q[1]] then some[#some + 1] = q end end
     ask = some
   end
+  local soon_ = {}
+  for i = 1, min(6, #col.queue) do for n, q in pairs(col.units[col.queue[i]].bom or {}) do soon_[n] = (soon_[n] or 0) + q end end
+  ask = C.fitting(ask, inside, soon_)
   local point = col.pad.get_requester_point()
   local sec = point.sections[1] or point.add_section()
   for i, q in ipairs(ask) do sec.set_slot(i, {value = {type = "item", name = q[1], quality = "normal"}, min = q[2], import_from = col.world}) end

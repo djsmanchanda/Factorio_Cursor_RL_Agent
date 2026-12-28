@@ -1581,7 +1581,8 @@ function step.settle(st, t)
   -- (what a ship keeps for its own repairs does not come down, whoever asks for it. Two inserters and an accumulator, of which the colony wanted more, held the only supply ship over Fulgora for
   -- four hundred and ninety thousand ticks, with the engineer idle below)
   if not t.sinks or left ~= t.sinks.n then t.sinks = {n = left, t = game.tick} end
-  if game.tick - t.sinks.t > X.UNLOAD then open = false end
+  -- (the pad on Aquilo takes the rest of a whole base only as fast as its concrete is laid)
+  if game.tick - t.sinks.t > (t.world == "aquilo" and 5 or 1) * X.UNLOAD then open = false end
   -- (fewer and fewer magazines: home it goes with what is still on board, as long as they last for that. It once waited to be unloaded until it had none)
   local fit, flee = homeward(st)
   if flee then spare_ore(st, t, false); t.step = "run"; fly(st, storage.world or "nauvis"); return end

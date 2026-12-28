@@ -118,6 +118,16 @@ assert(not C.needs_room(pad, {}) and not C.needs_room(pad, {drill = 8}))
 assert(C.needs_room(pad, {drill = 9}) and C.needs_room(pad, {brick = 1}))
 free = 1
 assert(not C.needs_room(pad, {drill = 8, brick = 100}) and C.needs_room(pad, {drill = 9, brick = 100}))
+-- A base of more stacks than the pad has: one of everything, what the next piece takes in full, and of the bulk what fits.
+do
+  prototypes.item.exchanger, prototypes.item.pipe = {stack_size = 50}, {stack_size = 50}
+  local inside = setmetatable({get_contents = function() return {{name = "ice", count = 1}} end}, {__len = function() return 20 end})
+  prototypes.item.ice = {stack_size = 50}
+  local few = {{"brick", 300}, {"exchanger", 1}}; assert(C.fitting(few, inside, {}) == few, "all of it fits")
+  local got, n = {}, 0
+  for _, q in ipairs(C.fitting({{"brick", 2000}, {"drill", 3}, {"exchanger", 1}, {"pipe", 800}}, inside, {pipe = 300})) do got[q[1]] = q[2]; n = n + math.ceil(q[2] / prototypes.item[q[1]].stack_size) end
+  assert(got.exchanger == 1 and got.drill == 3 and got.pipe >= 300 and got.brick >= 300 and n == 15, n)
+end
 -- Before the first robots fly, nothing is thrown out: the roboports themselves would be lost in the pad's trash.
 local function net(bots, chests) return {valid = true, all_logistic_robots = bots, storages = chests} end
 assert(not C.can_clear(nil) and not C.can_clear(net(0, {1})) and not C.can_clear(net(5, {})) and C.can_clear(net(5, {1})))

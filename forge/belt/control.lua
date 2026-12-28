@@ -497,7 +497,7 @@ local function split(st, q)
   local new = {n = "splitter", x = e.x - q.dy * q.side / 2, y = e.y + q.dx * q.side / 2, d = e.d, prio = q.run.boilers and (q.side == 1 and "left" or "right") or nil}
   t[q.i] = new
   -- (that belt may be in line already: nothing of it stands yet)
-  for _, u in ipairs(st.units) do if u.kind == "steam-belt" or u.kind == "fire-belt" then for k, w in pairs(u.ents) do if w == e then
+  for _, u in ipairs(st.units) do if u.kind == "steam-belt" or u.kind == "fire-belt" or u.kind:match("^coal%d.*%-belt$") then for k, w in pairs(u.ents) do if w == e then
     u.ents[k] = new
     u.bom["transport-belt"] = u.bom["transport-belt"] - 1; u.bom.splitter = (u.bom.splitter or 0) + 1
     u.k = nil; E.reorder(st)
@@ -517,6 +517,15 @@ local function fires(st, far)
   local d, f = st.D, st.fire
   if not f or not f.runs then return end
   f.on, f.far = true, far or f.far
+  -- The line that brings coal to the bus will do as well, from the day it is drawn, and what found no way before tries again. (Where the boilers stand beside the mine the belt to them is seven tiles long and
+  -- has one place for a branch, walled in: on that map not one of eight smelters ever got coal but by hand. Three quarters of them were cold at half a million ticks, with everything waiting for steel.)
+  f.seen = f.seen or {}
+  for key, L in pairs(d.lines) do if L.item == "coal" and L.drawn and not L.smelt and not f.seen[key] and st.cfg.fires_bus ~= false then
+    f.seen[key] = true
+    for _, r in ipairs(L.runs or {}) do f.runs[#f.runs + 1] = {ents = r} end
+    if L.trunk and #L.trunk > 2 then f.runs[#f.runs + 1] = {ents = L.trunk} end
+    for _, M in pairs(d.lines) do if M.coal and M.lit == false then M.lit = nil end end
+  end end
   while true do
     -- the smelter that is nearest to any coal comes next
     local best, bk, from
@@ -991,7 +1000,8 @@ local function release(st)
       st.stage, st.pole = i + shift, i <= wood and "small-electric-pole" or nil
       DO[o[1]](o[2], o[3]); power_up(st)
       -- (what is built from plastic on will soon burn nothing at all)
-      if o[1] == "tap" and o[2] == "plastic-bar" and st.fire then st.fire.on = nil end
+      -- (soon was two hundred thousand ticks later, and the second line for steel stood cold all that time)
+      if o[1] == "tap" and o[2] == "plastic-bar" and st.fire and st.cfg.fires_late == false then st.fire.on = nil end
       if st.fire and st.fire.on then fires(st) end
     end
   end
