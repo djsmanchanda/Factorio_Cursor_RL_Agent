@@ -147,6 +147,57 @@ local function tower(col, c, rot, seed, fruit)
   return o, x, y, h(F, EA)
 end
 
+-- A second tower on the same soil. (A tower's arm takes thirty seconds for a tree and its seedling: sixteen beds and twenty-five gave the same 2,750 fruit in a hundred thousand ticks, and that fruit is
+-- what everything here is made of.) Its fruit joins the belt of the first from the side. `soil`: how much of an area the plants grow on; never saved.
+local soil = {}
+local function second(col, c, run, seed, fruit)
+  local count = soil[fruit]
+  if col.cfg.gleba_towers == false or not count then return end
+  local spots = {}
+  for i = -15, 15 do for j = -15, 15 do if (i + j) % 2 == 0 and max(abs(i), abs(j)) >= 5 then
+    local x, y = c.x + i, c.y + j
+    if T.clear(x - 1, y - 1, 3, 3) then
+      local n = Farms.beds(count, x, y, col.occ)
+      if n >= 8 then spots[#spots + 1] = {x = x, y = y, n = n, d = abs(i) + abs(j)} end
+    end
+  end end end
+  table.sort(spots, function(p, q) if min(p.n, 20) ~= min(q.n, 20) then return min(p.n, 20) > min(q.n, 20) end if p.d ~= q.d then return p.d < q.d end return k2(p.x, p.y) < k2(q.x, q.y) end)
+  -- (a run lists its pieces from the goal back: where it begins is at the end of the list)
+  local at, doors = {}, {}
+  for _, e in ipairs(run) do at[k2(floor(e.x), floor(e.y))] = e end
+  for i = #run - 1, max(2, #run - 40), -1 do
+    local e = run[i]
+    if e.n == "transport-belt" or e.n == "fast-transport-belt" then
+      local q, tx, ty = e.d / 4 + 1, floor(e.x), floor(e.y)
+      local back = at[k2(tx - R.DX[q], ty - R.DY[q])]
+      if back and back.n == e.n and back.d == e.d then for side = -1, 1, 2 do
+        local x, y = tx + side * R.DY[q], ty - side * R.DX[q]
+        if T.clear(x, y, 1, 1) and not col.occ[k2(x, y)] then for g = 1, 4 do if R.DX[g] == tx - x and R.DY[g] == ty - y then doors[#doors + 1] = {x, y, g} end end end
+      end end
+    end
+  end
+  local outer = col.journal
+  col.journal = outer or {}
+  local found
+  for i = 1, min(6, #spots) do for rot = 0, 3 do if not found then
+    local s = spots[i]
+    local e, sx, sy, sd = tower(col, s, rot, seed, fruit)
+    local free = E.free(col, e) and T.clear(sx, sy, 1, 1) and not col.occ[k2(sx, sy)]
+    for _, x in ipairs(e) do if x.n ~= "agricultural-tower" then free = free and T.clear(floor(x.x), floor(x.y), 1, 1) end end
+    if free then
+      local mark = #col.journal
+      E.claim(col, e)
+      table.sort(doors, function(p, q) local a, b = abs(p[1] - sx) + abs(p[2] - sy), abs(q[1] - sx) + abs(q[2] - sy); if a ~= b then return a < b end return k2(p[1], p[2]) < k2(q[1], q[2]) end)
+      for k = 1, min(4, #doors) do
+        local way = D.run_belt(col, fruit .. " two", sx, sy, sd, doors[k][1], doors[k][2], doors[k][3])
+        if way then found = {e = e, run = way, x = s.x, y = s.y, n = s.n}; break end
+      end
+      if not found then E.rollback(col, mark) end
+    end
+  end end end
+  col.journal = outer
+  return found
+end
 -- Set the river going, all in one visit: fruit into the hampers and a few nutrients to burn into the pilot light. The others are fed by the river.
 function G.light(col, fruit)
   local a, l, deps = col.at, {}, {}
@@ -293,10 +344,20 @@ function G.tend(col)
   if col.pack_mod and not col.yield_mod and not K.locked("productivity-module") then
     local list = {}
     for _, k in ipairs{"flux", "rich"} do local m = col.role[k]; if m and m.valid then list[#list + 1] = {n = m.name, x = m.position.x, y = m.position.y, e = m} end end
-    if #list == 2 then col.yield_mod = true; E.modules(col, "yield", list, "productivity-module") end
+    -- (With two towers to each fruit the chamber that mashes yumako never rests, 3,333 in a hundred thousand ticks, and bioflux waits for it two thirds of the time: speed for the three that fruit goes through.)
+    if #list == 2 then
+      col.yield_mod = true
+      if col.towers_two and col.cfg.gleba_flux ~= false then 
+        local fast = {table.remove(list, 1)}
+        for _, k in ipairs{"mash", "jelly"} do local m = col.role[k]; if m and m.valid then fast[#fast + 1] = {n = m.name, x = m.position.x, y = m.position.y, e = m} end end
+        E.modules(col, "fruit-speed", fast, K.locked("speed-module-2") and "speed-module" or "speed-module-2")
+      end
+      E.modules(col, "yield", list, "productivity-module")
+    end
   end
   -- The river carries no more nutrients than it does, and the second egg chamber went without for half of the time while science waited for eggs for more than half: what both make of the same counts
   -- now, not how fast. (Made by speed alone: 1,210 packs in a hundred thousand ticks, for a million and a half.)
+  -- (Speed in every slot of the three, tried with two towers to each fruit: the egg chambers ate what the belt carries, science had nothing to burn for three quarters of the time and made half as many packs.)
   if col.yield_mod and not col.thrift_mod and col.cfg.gleba_thrift ~= false then
     local list = {}
     for _, k in ipairs{"science", "egg1", "egg2"} do
@@ -371,6 +432,7 @@ function G.design(col)
   local legacy = col.cfg.gleba_farms ~= true
   local ys, js = Farms.soils("natural-yumako-soil", legacy), Farms.soils("natural-jellynut-soil", legacy)
   if #ys.near == 0 or #js.near == 0 then return false, "no soil: " .. #ys.near .. " " .. #js.near end
+  soil.yumako, soil.jellynut = ys.count, js.count
   local attempts, best, last, why = 0, nil, nil, nil
   local function try(p, pass)
     -- a try that fails leaves nothing behind
@@ -500,7 +562,7 @@ function G.draw(col, a, b)
     E.claim(col, best.e)
     local run = D.run_belt(col, n, best.sx, best.sy, best.sd, gx, gy, past and h(P, EA) or h(F, gd))
     if not run then return false, n .. " run" end
-    fruit[n] = {e = best.e, run = run, past = past}
+    fruit[n] = {e = best.e, run = run, past = past, seed = seed, c = c}
   end
   way("water")
   local wx, wy = F:tile(local_fuel and 21 or 16, 5)
@@ -584,6 +646,18 @@ function G.draw(col, a, b)
     for i = n0 + 1, #col.units do col.units[i].aside = true end
   end
   C.silo(col)
+  local got, n0 = {}, #col.units
+  for _, n in ipairs{"yumako", "jellynut"} do
+    local s = second(col, fruit[n].c, fruit[n].run, fruit[n].seed, n)
+    if s then
+      got[n] = s.n
+      E.emit(col, n .. "-belt", s.run, {nowire = true, size = 40})
+      E.emit(col, n, s.e)
+    end
+  end
+  for i = n0 + 1, #col.units do col.units[i].aside = true end
+  col.towers_two = got.yumako and got.jellynut and true or nil
+  E.log{event = "gleba", step = "second towers", yumako = got.yumako, jellynut = got.jellynut, units = #col.units - n0}
   return true
 end
 C.PLANET.gleba = G
