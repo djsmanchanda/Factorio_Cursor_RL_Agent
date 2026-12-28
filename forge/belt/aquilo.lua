@@ -12,6 +12,8 @@ local A = {PACK = PACK, LOAD = 1000, FLOW = {"lithium", PLATE}, DIG = {}, GATHER
 A.MADE = {["rocket-silo"] = {["steel-plate"] = 1000, concrete = 1000, pipe = 100, ["processing-unit"] = 200, ["electric-engine-unit"] = 200}}
 A.STOCK = {["processing-unit"] = 100, ["low-density-structure"] = 100, ["rocket-fuel"] = 100}
 A.SPARE = {[ROD] = 20, ["holmium-plate"] = 100, ["solid-fuel"] = 40}
+-- (Two plates of iron short, the engineer stood beside a cold reactor for three hundred thousand ticks. The next ship knew of nothing else he lacked, and brought those two plates.)
+A.MARGIN = {["iron-plate"] = 100, pipe = 40, ["steel-plate"] = 20}
 A.VITAL = {["holmium-plate"] = true, ["solid-fuel"] = true, [ROD] = true}
 A.OPEN = {{"cargo-landing-pad", 1}, {"nuclear-reactor", 2}, {ROD, 40}, {"heat-exchanger", 1}, {"steam-turbine", 2}}
 A.WATCH = {"ice", "lithium", PLATE, CRYO, PACK, "rocket-part", ICE}
@@ -699,6 +701,8 @@ function A.reserve(col)
 end
 
 function A.tend(col)
+  -- (what came with the first ship was only what heats the place: from the day he stands there everything is ordered, warm or not)
+  if col.landed and col.initial_only then col.initial_only = nil end
   local h, f = col.hand, E.force()
   local t = col.role.steam1
   local tank, arm = col.role.returnTank, col.role.makeup
