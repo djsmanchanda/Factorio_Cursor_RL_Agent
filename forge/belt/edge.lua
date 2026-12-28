@@ -255,6 +255,8 @@ local function gift(st, list)
   return list
 end
 local function lack(st, X, want) local l; for n, q in pairs(want) do local k = q - X.holds(st, n); if k > 0 then l = l or {}; l[n] = q end end return l end
+-- `S.missing` says how many more of each, with what lies aboard taken off. An order says how many there shall be in all: with one machine aboard and one still missing "one" was no order at all.
+local function gross(st, X, miss) local all = {}; for n, q in pairs(miss) do all[n] = q + X.holds(st, n) end return all end
 local function at_home(st, X)
   local home = storage.world or "nauvis"
   if X.where(st) == home then return true end
@@ -296,7 +298,13 @@ function step.stock(st, X, o)
   local miss = S.missing(s.p)
   local guns = miss[M.GUN] or 0
   miss[M.GUN] = nil
-  if next(miss) then return order(st, X, o, miss, home) end
+  if next(miss) then
+    -- (and home has to make what it does not have)
+    st.standing = {{"barrel", 4}, {"iron-stick", 64}}
+    for n, q in pairs(miss) do st.standing[#st.standing + 1] = {n, q} end
+    table.sort(st.standing, function(a, b) return a[1] < b[1] end)
+    return order(st, X, o, gross(st, X, miss), home)
+  end
   if open > guns then return end
   local busy = M.brew(s.p, s.ents, M.stores)
   local list = lack(st, X, gift(st, M.materials(M.stores, function(n) return X.holds(st, n) end))) or (busy or lack(st, X, M.stores)) and {}
@@ -334,7 +342,7 @@ function step.arm(st, X, o)
   -- Aquilo can only replace the railguns. Damage elsewhere is reported by
   -- readiness and cannot be repaired by ordering Nauvis parts here.
   if st.cfg.aquilo_armory then miss = {[M.GUN] = miss[M.GUN]} end
-  if next(miss) then order(st, X, o, miss, "aquilo") end
+  if next(miss) then order(st, X, o, gross(st, X, miss), "aquilo") end
 end
 function step.fly(st, X, o)
   local s = st.ship
@@ -413,7 +421,7 @@ function M.yard(st, X)
   local guns = miss[M.GUN] or 0
   miss[M.GUN] = nil
   local list, ground = nil, {}
-  if next(miss) then list, ground = miss, miss
+  if next(miss) then list, ground = gross(v, X, miss), miss
   elseif y.step == "build" and open <= max(guns, 4) then y.step = "stock"; E.log{event = "edge", step = "stocks"} end
   if y.step == "stock" then
     local holds = function(n) return X.holds(v, n) end

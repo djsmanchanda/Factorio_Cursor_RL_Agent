@@ -36,7 +36,16 @@ assert(st.edge.kit["space-platform-foundation"] > 50)
 for n, q in pairs(st.edge.kit) do assert(q > 0, n); hub[n] = q end
 tick(); assert(st.edge.step == "stock" and st.ship.edge, "refit over home: only the new hull has room for the stores")
 missing = {[M.GUN] = 4, ["cargo-bay"] = 1}
-tick(); assert(asked.list["cargo-bay"] == 1 and not asked.list[M.GUN] and not asked.list["steel-plate"], "nothing for the hold before it is built")
+tick(); assert(asked.list["cargo-bay"] == hub["cargo-bay"] + 1 and not asked.list[M.GUN] and not asked.list["steel-plate"], "nothing for the hold before it is built")
+-- One machine aboard, one still to come: the order is for two, home makes one, and both are off the lists once it is there.
+do
+  local AM, was = "assembling-machine-3", hub["assembling-machine-3"]
+  local function due(n) for _, q in ipairs(st.standing) do if q[1] == n then return q[2] end end end
+  hub[AM], missing = 1, {[M.GUN] = 4, [AM] = 1}
+  tick(); assert(asked.list[AM] == 2 and due(AM) == 1 and st.edge.step == "stock", "what lies aboard is no part of what is missing")
+  hub[AM], missing = was, {[M.GUN] = 4}
+  tick(); assert(not asked.list[AM] and not due(AM), "the old order is gone")
+end
 missing = {[M.GUN] = 4}; tick()
 local shells, rockets = M.stores[M.SHELL], M.stores.rocket
 assert(asked.from == "nauvis" and not asked.list[M.SHELL] and not asked.list.rocket and asked.list["steel-plate"] == 5 * M.BATCH
@@ -100,6 +109,7 @@ do
   go(); assert(yard.edge_yard.step == "pack" and published["space-platform-starter-pack"] == 1 and not published[M.GUN] and published["cargo-bay"] == 9 and made == 0)
   yard.stock_seen["space-platform-starter-pack"] = 1; go(); go(); assert(made == 1 and yard.edge_yard.step == "build")
   missing = {["cargo-bay"] = 2, [M.GUN] = 4}; go(); assert(asked2.list["cargo-bay"] == 2 and not asked2.list[M.GUN])
+  cargo["cargo-bay"], missing = 1, {["cargo-bay"] = 1, [M.GUN] = 4}; go(); assert(asked2.list["cargo-bay"] == 2 and published["cargo-bay"] == 1, "one aboard, one to come"); cargo["cargo-bay"] = nil
   missing, open = {[M.GUN] = 4}, 4; go(); assert(yard.edge_yard.step == "stock" and asked2.list["steel-plate"] and asked2.list["uranium-fuel-cell"] == 6 and not asked2.list["firearm-magazine"])
   for n, q in pairs(M.stores) do cargo[n] = q end
   go(); assert(yard.edge_yard.step == "stock" and #flown == 0 and not M.tick(yard, X2), "the last study is not learnt")
