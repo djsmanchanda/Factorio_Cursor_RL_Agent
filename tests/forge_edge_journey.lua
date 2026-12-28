@@ -24,7 +24,7 @@ local hub, at, asked = {}, "nauvis", nil
 local X = {where = function() return at end, holds = function(_, n) return hub[n] or 0 end, fly = function(st, to) st.ship.to, at = to, nil end,
   orders = function(_, _, list, from) asked = {list = list, from = from} end}
 local ents, tiles = Polar.plan(true)
-local st = {cfg = {edge = true}, t0 = 0, trips = {{step = "run"}, {step = "find"}}, ship = {polar = true, ents = ents, tiles = tiles, p = {hub = {}, force = {}}}}
+local st = {cfg = {edge = true}, t0 = 0, trips = {{step = "run"}, {step = "find"}}, ship = {polar = true, ents = ents, tiles = tiles, p = {hub = {get_inventory = function() return {count_empty_stacks = function() return 60 end} end}, force = {}}}}
 local function tick() game.tick = game.tick + 3600; return M.tick(st, X) end
 assert(not tick(), "not before the technology"); tech.researched = true
 assert(not tick(), "not while a colony is still to be founded"); st.trips[2].step = "run"
@@ -106,7 +106,7 @@ do
   local Yard = {can = function() return true end, publish = function(_, w) published = w end}
   tech.researched, missing, ready = false, {}, false
   local cargo, made = {}, 0
-  local plat = {valid = true, surface = {}, hub = {get_inventory = function() return {get_item_count = function(n) return cargo[n] or 0 end, get_contents = function() return {} end, count_empty_stacks = function() return 9 end} end}}
+  local plat = {valid = true, surface = {}, hub = {get_inventory = function() return {get_item_count = function(n) return cargo[n] or 0 end, get_contents = function() return {} end, count_empty_stacks = function() return 60 end} end}}
   package.loaded.engine.force = function() return {technologies = setmetatable({}, {__index = function() return tech end}), create_space_platform = function(q) made = made + 1; assert(q.name == "Edge"); return plat end} end
   local open = 5
   M.tend, M.brew = function() return open, {} end, function() end
@@ -144,4 +144,13 @@ do   -- all stores together leave room in the hold for the materials of a batch 
   for n, q in pairs(M.stores) do slots = slots + math.ceil(q / (n == M.SHELL and 10 or 100)) end
   local batch = math.ceil(5 * M.BATCH / 100) + math.ceil(10 * M.BATCH / 200) + math.ceil(2 * M.BATCH / 50)
   assert(slots + batch <= 244 - 8, "the hold is too small: " .. slots .. " + " .. batch)
+  -- (an old freighter has forty of its slots full of other things: the ammunition fits beside them, and a batch is as big as what is left takes)
+  assert(slots + 47 - 6 <= 239 - 4, "no room beside what a freighter carries: " .. slots)
+  prototypes.item = setmetatable({}, {__index = function(_, n) return {stack_size = n == "explosives" and 50 or 100} end})
+  local has = {[M.SHELL] = M.stores[M.SHELL], rocket = M.stores.rocket - 300}
+  local function parts(room) return M.materials(M.stores, function(n) return has[n] or 0 end, room) end
+  assert(parts(nil).explosives == M.BATCH and parts(40).explosives == M.BATCH, "a whole batch into an empty hold")
+  local q = parts(5)
+  assert(q.explosives <= 150 and q.explosives >= 50 and math.ceil(q.explosives / 50) + math.ceil(q["iron-plate"] / 100) <= 4, "a small one into four free slots")
+  assert(parts(1).explosives > 0, "never nothing at all")
 end

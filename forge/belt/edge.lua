@@ -126,12 +126,13 @@ function M.tend(p, ents)
   return open, roles
 end
 local max = math.max
--- (Ten shells to a slot, a hundred of everything else: twelve hundred and fifty of them left three of the two hundred and forty-four slots for what the rest is made of.)
-M.stores = {[M.SHELL] = 1100, rocket = 1600, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 40, ["repair-pack"] = 50}   -- (the pad on Aquilo takes twenty of the cells for its own reactors)
+-- (Ten shells to a slot, a hundred of everything else. With twelve hundred and fifty of them asked for, 188 of 239 slots were ammunition and 47 what a freighter gathers on its way: the four that were
+-- left did not take the next two hundred and fifty explosives, and the ship stood over home for 1.6 million ticks.)
+M.stores = {[M.SHELL] = 1040, rocket = 1560, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 40, ["repair-pack"] = 50}   -- (the pad on Aquilo takes twenty of the cells for its own reactors)
 -- Allow for the first leg and the wait at Aquilo. Beyond it the measured burn is about 750 shells, 630 rockets and 5,100 magazines.
 -- (Two ships that arrived burned 765 and 786 shells, 874 and 1,088 rockets on the last leg. The four guns take some 170 shells out of the hold before it is counted, the way to Aquilo and the wait there five
 -- hundred rockets: one ship with a thousand shells had 810 left of the nine hundred asked for, and stood over Aquilo till the end of the game.)
-M.need = {[M.SHELL] = 830, rocket = 1050, [Ship.AMMO] = 6000, ["uranium-fuel-cell"] = 5, ["repair-pack"] = 20}
+M.need = {[M.SHELL] = 810, rocket = 1050, [Ship.AMMO] = 6000, ["uranium-fuel-cell"] = 5, ["repair-pack"] = 20}
 -- Those were flown with the seventh level for bullets. Each one more saves a quarter of them (2,000 to Aquilo and back with the seventh, 1,450 with the eighth), and a rocket lifts a hundred.
 -- `level`: the next one to learn.
 -- (With 5,800 and the eighth level two ships left Aquilo with 4,900: one arrived with 456, the other with none, and with 161 and 78 shells.)
@@ -178,7 +179,16 @@ M.made = {M.SHELL, "rocket"}
 -- before the final ingredient arrives, leaving neither assembler able to put its product back.
 -- (A hundred at a time were nine rounds of three rockets that each held a part of one, for the shells alone. The nine bays of this hull take more.)
 M.BATCH = 250
-function M.materials(want, holds)
+-- `room`: free slots of the hold. A batch is no bigger than what it leaves one of them free with.
+local function slots(parts, runs, holds)
+  local n = 0
+  for _, g in ipairs(parts) do
+    local size, has = prototypes.item and prototypes.item[g[1]] and prototypes.item[g[1]].stack_size or 100, holds(g[1])
+    n = n + math.max(0, math.ceil(math.max(has, runs * g[2]) / size) - math.ceil(has / size))
+  end
+  return n
+end
+function M.materials(want, holds, room)
   local list = {}
   for n, q in pairs(want) do list[n] = q end
   for _, n in ipairs(M.made) do
@@ -186,6 +196,8 @@ function M.materials(want, holds)
     list[n] = nil
     if k > 0 then
       local parts, gives = M.recipe(n)
+      while room and k > 10 and slots(parts, math.ceil(k / gives), holds) > math.max(1, room - 1) do k = math.ceil(k / 2) end
+      if room then room = room - slots(parts, math.ceil(k / gives), holds) end
       for _, g in ipairs(parts) do list[g[1]] = (list[g[1]] or 0) + math.ceil(k / gives) * g[2] end
     end
   end
@@ -303,8 +315,19 @@ function step.kit(st, X, o)
   o.ask = nil
   return "stock"
 end
+local function free(p) return p.hub.get_inventory(defines.inventory.hub_main).count_empty_stacks() end
+-- What its reactor has burnt goes down to the pad at home: six slots of it lay in the hold of one, for nothing.
+local SPENT = "depleted-uranium-fuel-cell"
+local function tidy(st, X, o)
+  if o.tidy or not (st.pad and st.pad.valid) or X.holds(st, SPENT) == 0 then return end
+  o.tidy = true
+  local sec = st.pad.get_requester_point().add_section()
+  if sec then sec.set_slot(1, {value = {type = "item", name = SPENT, quality = "normal"}, min = 1000, import_from = storage.world or "nauvis"}) end
+  E.log{event = "edge", step = "tidies", cells = X.holds(st, SPENT), free = free(st.ship.p)}
+end
 function step.stock(st, X, o)
   local s, home = st.ship, storage.world or "nauvis"
+  tidy(st, X, o)
   S.lay(s.p, s.ents, s.tiles)
   local open = M.tend(s.p, s.ents)
   local miss = S.missing(s.p)
@@ -319,7 +342,7 @@ function step.stock(st, X, o)
   end
   if open > guns then return end
   local busy = M.brew(s.p, s.ents, M.stores)
-  local list = lack(st, X, gift(st, M.materials(M.stores, function(n) return X.holds(st, n) end))) or (busy or lack(st, X, M.stores)) and {}
+  local list = lack(st, X, gift(st, M.materials(M.stores, function(n) return X.holds(st, n) end, free(s.p)))) or (busy or lack(st, X, M.stores)) and {}
   -- (and home makes what is on this list: it had neither cable nor magazines left after the first thousands, and nothing more came up)
   st.standing = {{"barrel", 4}, {"iron-stick", 64}}
   for n, q in pairs(list or {}) do st.standing[#st.standing + 1] = {n, q - X.holds(st, n)} end
@@ -462,7 +485,7 @@ function M.yard(st, X)
     local lift = (stock["processing-unit"] or 0) >= 1200 and (stock.rocket or 0) >= 50
     M.brew(y.p, y.ents, {[M.SHELL] = want[M.SHELL], rocket = not lift and want.rocket or nil})
     if not next(miss) then
-      local full = M.materials(want, holds)
+      local full = M.materials(want, holds, free(y.p))
       if lift then full.rocket = want.rocket end
       -- (its own machine makes the first thousand magazines, two and a half times as many out of one rocket)
       if holds(Ship.AMMO) < Ship.KEEP - 50 then full[Ship.AMMO] = nil; full["iron-plate"] = (full["iron-plate"] or 0) + 500 end
