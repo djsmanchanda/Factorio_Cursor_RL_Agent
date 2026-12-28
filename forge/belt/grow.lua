@@ -218,6 +218,9 @@ local function settled(st)
   for _, t in ipairs(st.trips) do if t.world ~= "aquilo" and t.step ~= "dead" and not (t.col and t.col.landed) then return false end end
   return true
 end
+-- From when on what holds chips, structures and the two scarce packs back is raised, link by link. (Once it was when the last inner planet had its engineer. From 1.2 million ticks to two structures lacked copper
+-- for half of the time, as their machines took more than a yellow belt carries, while the furnaces behind it stood full, and three lines for steel had nothing to do at all.)
+local function grown(st) return settled(st) or st.miles and st.miles.utility and st.cfg.raise_early ~= false or false end
 local function known() local st = storage.F; return st and st.miles.utility and not K.locked("speed-module-2") and settled(st) and 2 or 1 end
 local function speed_up(st, list, k, n) E.modules(st, "up-speed", list, MODULE[k or 1], nil, n and function() return n end) end
 local function swap(st, kind, list, to)
@@ -296,7 +299,7 @@ local function widen(st, l)
   end
   local plain, dives = couples(list)
   swap(st, "up-belts", plain, FAST); swap(st, "up-belts", dives, FAST)
-  st.reds_on = st.trips and settled(st) or st.reds_on   -- (a bench of its own for them, workshop.lua)
+  st.reds_on = st.trips and grown(st) or st.reds_on   -- (a bench of its own for them, workshop.lua)
 end
 -- What lies there for the next launch: in the chest of the bus, that is. (The count of everything has the two hundred cans in it that the arm beside the silo keeps for itself. It never fell below three
 -- hundred while the other chest stood empty for a million ticks.)
@@ -528,7 +531,7 @@ local function beside(st, belts, give, chest)
     local belt = e.e
     if belt and belt.valid and belt.type == "transport-belt" then for q = 1, 4 do if (R.DIR[q] - belt.direction) % 8 ~= 0 then
       local x, y = e.x + R.DX[q], e.y + R.DY[q]
-      local ents = {{n = "fast-inserter", x = x, y = y, d = give and R.DIR[q] or (R.DIR[q] + 8) % 16}, {n = chest.n, x = x + R.DX[q], y = y + R.DY[q], ask = chest.ask, bar = chest.bar}}
+      local ents = {{n = chest.arm or "fast-inserter", x = x, y = y, d = give and R.DIR[q] or (R.DIR[q] + 8) % 16}, {n = chest.n, x = x + R.DX[q], y = y + R.DY[q], ask = chest.ask, bar = chest.bar}}
       local free = E.free(st, ents)
       for _, z in ipairs(ents) do free = free and E.buildable(floor(z.x), floor(z.y), 1, 1) and s.count_entities_filtered{force = "player", position = {z.x, z.y}, radius = 0.4, limit = 1} == 0 end
       if free then
@@ -547,12 +550,16 @@ local function lane_belts(st, id)
   return out
 end
 local STORE
+local MOST = 3
 local function feeder(st, a, item)
   st.fed = st.fed or {}
   for _, D in ipairs(st.designs or {}) do for _, p in ipairs(D.rows or {}) do if p.key == a.kind and p.drawn then for _, l in pairs(p.row.inp or {}) do
-    if l.id and l.id:sub(1, #item + 1) == item .. "@" and not st.fed[l.id] then
-      st.fed[l.id] = true
-      local ents = beside(st, lane_belts(st, l.id), true, {n = "requester-chest", ask = {[item] = 200}})
+    -- (one strong arm brings a sixth of the green circuits that eight good machines for blue chips take: up to three of them, a while apart)
+    local n0 = st.fed[l.id] == true and 1 or st.fed[l.id] or 0
+    if l.id and l.id:sub(1, #item + 1) == item .. "@" and n0 < MOST and game.tick - (st.fed_t and st.fed_t[l.id] or -1e9) >= 20000 then
+      st.fed_t = st.fed_t or {}
+      st.fed[l.id], st.fed_t[l.id] = n0 + 1, game.tick
+      local ents = beside(st, lane_belts(st, l.id), true, {n = "requester-chest", ask = {[item] = 800}, arm = not K.locked("bulk-inserter") and "bulk-inserter" or nil})
       if ents then
         E.cover(st, ents[2].x, ents[2].y, 23)
         local n = #st.units
@@ -708,7 +715,7 @@ end
 -- hundred thousand ticks for a million and a half, since two plants for batteries that never rested had not been given one module. A row that rests with full outlets is let be.
 local PACKS = {"c-utility/utility-science-pack", "purple/production-science-pack"}
 local function packs(st, open_line, power_up)
-  if not (st.trips and settled(st)) or game.tick - (st.packs_t or -1e9) < 7200 then return end
+  if not (st.trips and grown(st)) or game.tick - (st.packs_t or -1e9) < 7200 then return end
   st.packs_i = (st.packs_i or 0) % #PACKS + 1
   for k = 0, #PACKS - 1 do
     local key = PACKS[(st.packs_i + k - 1) % #PACKS + 1]
@@ -720,7 +727,7 @@ end
 local function parts(st, open_line, power_up)
   if st.trips and settled(st) and lying(st, "rocket-fuel") < 300 and refineries(st, power_up) then return end
   if store(st) then return end
-  if not (st.trips and settled(st)) or game.tick - (st.parts_t or -1e9) < 7200 then return end
+  if not (st.trips and grown(st)) or game.tick - (st.parts_t or -1e9) < 7200 then return end
   local low = {}
   for item, key in pairs(PARTS) do
     local q = lying(st, item)
@@ -742,14 +749,14 @@ local function relieve(st)
   if st.cfg.relieve == false or K.locked("requester-chest") or not (st.miles and st.miles.space) or game.tick - (st.relief_t or -1e9) < 3600 then return end
   local best, bq, bi
   for key, a in pairs(st.areas) do if #a.work > 0 and a.kind ~= "lab" then for item, q in pairs(a.miss or {}) do
-    if q > 0.2 and not item:find("%-plate$") and item ~= "stone-brick" and item ~= "coal" and (st.stock_seen and st.stock_seen[item] or 0) >= ENOUGH and not (st.unfed and st.unfed[key .. item])
+    if q > 0.2 and not item:find("%-plate$") and item ~= "stone-brick" and item ~= "coal" and (st.stock_seen and st.stock_seen[item] or 0) >= ENOUGH and not (st.unfed and (st.unfed[key .. item] == true or game.tick - (st.unfed[key .. item] or -1e9) < 20000))
       and (not best or q > bq or q == bq and key .. item < best.key .. bi) then best, bq, bi = a, q, item end
   end end end
   if not best then return end
   st.relief_t = game.tick
   if feeder(st, best, bi) then return true end
   st.unfed = st.unfed or {}
-  st.unfed[best.key .. bi] = true   -- (it has one already, or there is no lane or no room for it)
+  st.unfed[best.key .. bi] = game.tick   -- (it has all it may have, or there is no lane or no room for it: something else has its turn)
 end
 G.relieve = relieve
 local function pace(st, open_line, power_up)

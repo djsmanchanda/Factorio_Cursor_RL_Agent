@@ -62,7 +62,7 @@ do
   st.designs = {{demand = {lanes = {}}, rows = {{key = "c-circuit", drawn = 5, row = {inp = {A = {id = "iron-plate@8,0", lines = {{key = "c-iron3"}}}}}}}}}
   st.trips, st.stock_seen["processing-unit"] = {{world = "vulcanus", step = "fly"}}, 0
   local function go() log = nil; tick(game.tick + 7200); return log end
-  assert(not go(), "the inner planets come first")
+  st.cfg.raise_early = false; assert(not go(), "the inner planets come first"); st.cfg.raise_early = nil
   st.trips[1] = {world = "vulcanus", step = "run", col = {landed = 1}}
   st.stock_seen["processing-unit"], st.stock_seen["low-density-structure"], st.stock_seen["rocket-fuel"] = 300, 300, 300
   assert(not go(), "there are some")
@@ -270,7 +270,7 @@ do
     st.stock_seen = {["low-density-structure"] = 300, ["iron-plate"] = 9000}
     assert(not G.relieve(st), "too few of them")
     st.stock_seen["low-density-structure"] = 2500
-    assert(G.relieve(st) and #out == 1 and out[1][2].ask["low-density-structure"] == 200)
+    assert(G.relieve(st) and #out == 1 and out[1][2].ask["low-density-structure"] == 800 and out[1][1].n == "bulk-inserter")
     game.tick = game.tick + 3600; assert(not G.relieve(st) and #out == 1)
   end
   E.emit, E.cover, E.reorder, E.spot, E.free, E.buildable, E.surface, E.log, T.ready = (table.unpack or unpack)(kept, 1, 9)
