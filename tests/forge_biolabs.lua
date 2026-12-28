@@ -162,6 +162,18 @@ assert(not h.captured and j.step == "find" and (j.shots or 0) == 0, "not within 
 -- What the errand takes stays in the bag as long as it lasts, and nothing before or after.
 do
   local Capture = require("capture")
+  do   -- launcher and rocket for the first nest stand before everything the mall makes, and only until he has them
+    local was, wasr = force.technologies, force.recipes
+    local learnt = {["uranium-processing"] = {researched = true}, captivity = {researched = false}, ["biter-egg-handling"] = {researched = false}}
+    force.technologies, force.recipes = learnt, setmetatable({}, {__index = function() return {enabled = true} end})
+    local bag = {}
+    local st = {crew_up = true, trips = {}, wip = {}, hand = {c = {valid = true, get_main_inventory = function() return {get_item_count = function(n) return bag[n] or 0 end} end}}}
+    local function first(left) local needs = {{{"solar-panel", 9}}}; B.gear(st, needs, left); return needs[1][1][1], #needs end
+    assert(first{} == "rocket-launcher"); learnt.captivity.researched = true
+    local name, n = first{bioflux = 40}; assert(name == "capture-robot-rocket" and n == 3)
+    bag["rocket-launcher"], st.wip["capture-robot-rocket"] = 1, 1; assert(first{bioflux = 40} == "solar-panel")
+    force.technologies, force.recipes = was, wasr
+  end
   do   -- the labs take their order back while he is on the way: he turns round
     local body, halted = {valid = true, health = 250, position = {x = 40, y = 0}}, false
     local st = {capture = {step = "fetch", e = {valid = true, name = "captive-biter-spawner"}, x = 0, y = 0, t = 0, bad = {}, c = body}}

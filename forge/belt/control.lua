@@ -2358,6 +2358,7 @@ local function plan(st)
   -- (and what flies next, from machines nobody else needs)
   if st.hand and st.cargo and #st.cargo > 0 then needs[#needs + 1] = st.cargo end
   if st.hand and st.cfg.biolabs and game.tick % 300 < st.cfg.plan_every then Biolabs.plan(st, needs, left, pressed) end
+  if st.hand and st.cfg.biolabs then Biolabs.gear(st, needs, left) end
   st.held = held
   if clear and not st.units[clear].placed and game.tick - (st.cleared or -1e9) > 1800 then st.cleared = game.tick; promote(st, {clear}) end
   st.wall = wall and {wall, ahead}

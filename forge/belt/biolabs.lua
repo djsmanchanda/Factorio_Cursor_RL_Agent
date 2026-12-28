@@ -423,6 +423,17 @@ local function progress(st, b, needs, left, pressed)
   return "fetch eggs"
 end
 
+-- What the first nest is captured with goes before everything else the mall makes. (Asked for once in ten looks and behind all the rest, a launcher, five plates, five gears and five circuits, came 195,000 ticks
+-- after the engineer had begun to wait for it, and the study of the labs waited 85,000 of them for the nest.)
+function B.gear(st, needs, left)
+  local j = st.capture
+  if not (st.crew_up and st.trips and known("uranium-processing")) or known("biter-egg-handling") or j and j.step ~= "find" and j.step ~= "kit" then return end
+  local c, bag = st.hand.c, nil
+  if live(c) and c.get_main_inventory then bag = c.get_main_inventory() end
+  local function lacks(n) local r = E.force().recipes[n]; return r and r.enabled and (left[n] or 0) + (st.wip and st.wip[n] or 0) + (bag and bag.get_item_count(n) or 0) == 0 end
+  if lacks("rocket-launcher") then table.insert(needs, 1, {{"rocket-launcher", 1}}) end
+  if known("captivity") and (left[FLUX] or 0) >= 20 and lacks(ROCKET) then table.insert(needs, 1, {{ROCKET, 1}}) end
+end
 function B.plan(st, needs, left, pressed)
   if not st.cfg.biolabs then return end
   local b = st.biolabs or {}
