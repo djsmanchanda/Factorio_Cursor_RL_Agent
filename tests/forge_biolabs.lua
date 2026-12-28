@@ -162,6 +162,11 @@ assert(not h.captured and j.step == "find" and (j.shots or 0) == 0, "not within 
 -- What the errand takes stays in the bag as long as it lasts, and nothing before or after.
 do
   local Capture = require("capture")
+  do   -- the labs take their order back while he is on the way: he turns round
+    local body, halted = {valid = true, health = 250, position = {x = 40, y = 0}}, false
+    local st = {capture = {step = "fetch", e = {valid = true, name = "captive-biter-spawner"}, x = 0, y = 0, t = 0, bad = {}, c = body}}
+    assert(Capture.tick(st, {c = body, goal = {}, stats = {}}, {halt = function() halted = true end}) == false and st.capture.step == "captive" and halted)
+  end
   local function keeps(step, eggs) return Capture.keeps{capture = {step = step, eggs = eggs}} end
   assert(next(Capture.keeps{}) == nil and next(keeps("find")) == nil and next(keeps("captive")) == nil)
   for _, step in ipairs{"kit", "walk", "shoot"} do assert(keeps(step)["rocket-launcher"] == 1 and keeps(step)["capture-robot-rocket"] == 1 and keeps(step).bioflux == 40, step) end

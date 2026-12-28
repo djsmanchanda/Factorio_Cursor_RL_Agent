@@ -364,6 +364,7 @@ function step.arm(st, X, o)
   if X.where(st) ~= "aquilo" then return end
   s.to = nil
   local ok, why = M.ready(s.p, s.ents, roles)
+  if why ~= o.why then E.log{event = "edge", step = "waits", what = why, lacks = S.missing(s.p)} end
   o.why = why
   if ok and E.force().technologies[M.TECH].researched then
     X.orders(st, s, {}, "aquilo")

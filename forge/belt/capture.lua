@@ -226,6 +226,11 @@ function STEP.captive(st, h, A, j)
 end
 function STEP.fetch(st, h, A, j)
   if not live(j.e) then return drop(st, h, A, j, "went wild") end
+  -- (the labs take an order back when their last egg is out or their parts are gone, also while he is on the way: one game ended there, at 3,051,883)
+  if not j.eggs then
+    if h.goal then A.halt(h); h.goal = nil end
+    say(j, "captive", {why = "nobody wants them"}); return false
+  end
   local there = reach(st, h, A, j, j.x, j.y, 7)
   if there == nil then return drop(st, h, A, j, "no way to the nest") end
   if not there then return true end
