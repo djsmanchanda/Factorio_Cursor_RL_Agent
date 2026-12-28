@@ -31,6 +31,17 @@ assert(third({down, {world = "gleba", step = "find"}, {world = "aquilo", step = 
 assert(third({down, {world = "gleba", step = "run", col = {landed = 5}}, {world = "aquilo", step = "find"}}) == "speed-module-2")
 storage.F, st.cfg.planets, st.trips = nil, nil, nil
 st.cfg.pace = false; a.step = 0; tick(30000); assert(not log, "switched off")
+-- Blue chips: raised as soon as home has none, though the row seems to rest now and then, and before all others.
+do
+  local c = row(1); c.kind, c.key = "c-processing", "c-processing/processing-unit"; c.work[1].recipe = "processing-unit"
+  prototypes.recipe["processing-unit"] = {ingredients = {}}
+  st.cfg.pace, st.areas[c.key], st.areas["c-processing"], st.silo, st.pace_t = nil, c, row(1), {valid = true}, nil
+  a.busy, a.full = 1, nil
+  local function chips(stock, busy) c.busy, c.full, st.pace_t, st.stock_seen["processing-unit"] = busy, nil, nil, stock; local s0 = c.step; tick(game.tick + 7200); return c.step > s0 end
+  assert(not chips(150, 1), "there are some")
+  assert(chips(0, 0.7) and log.area == c.key and log.pace, "none left")
+  st.areas[c.key], st.areas["c-processing"], st.stock_seen["processing-unit"], a.full = nil, nil, nil, nil
+end
 -- A row behind a piece that was put off for later is learnt all the same, and that piece as soon as it stands. Fuel for rockets is raised as soon as there is a silo.
 st.cfg.pace, st.miles, st.silo, st.pace_t, a.full = nil, {}, {valid = true}, nil, true
 prototypes.recipe["rocket-fuel"] = {ingredients = {}, products = {{name = "rocket-fuel"}}}

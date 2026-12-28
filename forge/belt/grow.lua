@@ -335,7 +335,10 @@ end
 -- So is rocket fuel, from the day the silo stands: its row makes two cans for every three of the other parts of a rocket. With none in the chests and four hundred units lying ready
 -- the hauler waited seventy thousand ticks for a hundred cans, and the engineer on Vulcanus two hundred thousand for his ride.
 local PACK_PACE = {"green/logistic-science-pack", "blue/chemical-science-pack", "red/automation-science-pack", "engine/engine-unit", "advanced/advanced-circuit"}
-local PACE = {"c-rocketfuel/rocket-fuel", "c-structure/low-density-structure", "c-utility/utility-science-pack"}
+-- And blue chips before all of them, whenever home has none left. (Eight machines of the second kind with productivity modules made twelve hundred in a hundred thousand ticks to the end of a game of
+-- five million: every rocket takes fifty, a round trip to Aquilo two dozen rockets. They passed for idle a quarter of the time, as slow arms brought the twenty circuits for each.)
+local CHIP = "c-processing/processing-unit"
+local PACE = {CHIP, "c-rocketfuel/rocket-fuel", "c-structure/low-density-structure", "c-utility/utility-science-pack"}
 -- (`fuel_fast`: everything the first rockets wait for. Fuel most of all: two refineries and five plants make fourteen cans a minute on the second bus where its silo takes thirty, and the bench
 -- five. Structures and chips lay by the hundred for four hundred thousand ticks while the engineer on Vulcanus waited for one load of a hundred cans.)
 local SHOP_FAST = {["electric-engine-unit"] = 1, ["processing-unit"] = 1, ["rocket-fuel"] = 2, ["solid-fuel-from-light-oil"] = 2, ["low-density-structure"] = 2, ["advanced-oil-processing"] = 2}
@@ -440,8 +443,10 @@ local function pace(st, open_line, power_up)
   end
   for _, key in ipairs(PACE) do
     local a = st.areas[key]
-    local time = st.miles.utility or key == PACE[1] and st.silo and st.silo.valid
-    if time and a and #a.work > 0 and a.busy >= 0.9 and not a.full and not (a.step >= 1 and K.locked("automation-3")) then
+    local chips = key == CHIP
+    local time = not chips and st.miles.utility or (chips or key == PACE[2]) and st.silo and st.silo.valid
+    if chips and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= 100 then time = false end
+    if time and a and #a.work > 0 and a.busy >= (chips and 0.5 or 0.9) and not a.full and not (a.step >= 1 and K.locked("automation-3")) then
       st.pace_t = game.tick
       local n = #st.units
       local what = improve(st, a, open_line)
