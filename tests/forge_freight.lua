@@ -203,6 +203,38 @@ elseif case == "unloading" then
   assert(leaving(3900, cargo, true), "a retreat takes precedence")
   t.col.handoff = "power"
   assert(leaving(1860, cargo), "power failure cannot be treated as local construction")
+elseif case == "first-return" then
+  local line, pack = upvalue(X.tick, "line"), "electromagnetic-science-pack"
+  X.fit, X.BACK = function() return true end, 500
+  local gap, request
+  package.loaded.handoff.ride_gap = function() return gap end
+  hub.get_requester_point = function()
+    return {add_section=function() return {index=1, set_slot=function(_, q) request=q end} end}
+  end
+  st.hand, st.silo = {c={surface=surface}}, nil
+  C.PLANET.fulgora = {PACK=pack}
+  t.world, t.step = "fulgora", "run"
+  t.col = {silo={valid=true,rocket_parts=8,get_inventory=function() return inventory({}) end}, hand={},stock_seen={}}
+  st.trips = {t}
+  local function pickup(n, missing, low)
+    request, gap = nil, missing or {}
+    t.col.stock_seen[pack] = n
+    local s = {p={valid=true,hub=hub,surface=surface,space_location={name=t.world}},route=1,pick=1,
+      there=game.tick-5000,up=game.tick-3600,goal=0,load={}}
+    st.ship = s
+    aboard["firearm-magazine"] = low and 390 or 750
+    if low then s.mags = {to=t.world, n=500, t=game.tick-3700} end
+    line(st)
+    assert(s.aboard, "passenger must already be on the ship")
+    return s.post_lift and request
+  end
+  assert(not pickup(49), "leave a trickle for the liner")
+  assert(not pickup(197, {["rocket-fuel"]=1}), "no funded second rocket")
+  assert(not pickup(197, nil, true), "leave if the ammunition is falling")
+  local q = pickup(197)
+  assert(q and q.value.name==pack and q.min==197 and q.minimum_delivery_count==197, "take a useful first batch after boarding")
+  assert(pickup(50).min==50 and pickup(300).minimum_delivery_count==200)
+  t.first=1; assert(not pickup(197), "later shipments follow normal dispatch")
 elseif case == "pickup" then
   local pocket, cargo, stock = {[gear]=98}, {[gear]=2,["processing-unit"]=47}, {[gear]=534}
   local inv = inventory(pocket)

@@ -2018,7 +2018,9 @@ local function line(st)
       local avail = min(demand(st, pack), t.col.stock_seen[pack] or 0)
       local spare_rocket = col_ready(t) and (t.col.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready
         or not next(Handoff.ride_gap(t.col, C.PLANET[t.world])))
-      if not t.first and not flee and fit and spare_rocket and avail >= 200
+      -- The passenger is aboard. A small first shipment can reach the labs
+      -- before the next freight round, even as the colony builds its next rocket.
+      if not t.first and not flee and fit and spare_rocket and avail >= SMALL
         and hub(st).get_inventory(HUB).count_empty_stacks() >= 5 then
         local base = holds(st, pack)
         s.post_lift = {t = game.tick, base = base, seen = base, seen_t = game.tick}
