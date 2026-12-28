@@ -1225,6 +1225,7 @@ end
 -- After one quiet interval isolate missing assembly inputs from ready
 -- cargo. After four without a smaller shortfall, let resupply take over.
 local REPACK = 15000
+X.DEAD = 12000
 local function repack(st, t, expired)
   local want, core = on_way(st), t.core or t.kit
   local free, go_, stay, short = freight_stock(st, want), {}, {}, false
@@ -1286,7 +1287,11 @@ local function check_load(st, t, expired)
       local free = freight_stock(st, want, u.placed ~= game.tick)
       for _, l in ipairs(u.loads) do l.commit = min(l.q, max(0, free[l.n] - (taken[l.n] or 0))); taken[l.n] = (taken[l.n] or 0) + l.commit end
       if left ~= u.left then u.left, u.changed = left, game.tick end
-      if expired and game.tick - u.changed >= REPACK and silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready then
+      -- (Nothing of what it still lacks lies anywhere, nothing has come for three minutes, and others wait behind it: it goes as it is, and the rest with a later one. A rocket stood sixty-two thousand ticks for
+      -- a few modules nobody had made, with fifty-five loads behind it. Not for what rockets are made of: that comes all the time.)
+      local dead = left > 0 and game.tick - u.changed >= X.DEAD and pending(st) > #st.active - i + 1
+      for _, l in ipairs(u.loads) do if l.q > 0 and (l.commit > 0 or PART[l.n]) then dead = false end end
+      if (expired and game.tick - u.changed >= REPACK or dead) and silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready then
         for _, l in ipairs(u.loads) do l.q, l.commit = 0, 0 end
         if silo.get_inventory(defines.inventory.rocket_silo_rocket).is_empty() then
           table.remove(st.active, i)

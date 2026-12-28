@@ -645,6 +645,8 @@ STORE = {["utility-science-pack"] = 28, ["production-science-pack"] = 18}
 -- The two slots for speed in the chip machines take the better kind once all inner planets are settled: sixteen modules for a seventh more of what everything waits for.
 local function chips_brisk(st)
   local a = st.areas["c-processing/processing-unit"]
+  -- (not while a landing kit goes up: it wants some of the same modules, and the first rocket stood for them)
+  for _, t in ipairs(st.trips or {}) do if t.step == "kit" then return end end
   if st.chips_brisk or st.cfg.chips_brisk == false or not a or not a.mixed or #a.work == 0 or a.busy < 0.95 or K.locked("speed-module-2") or not settled(st) then return end
   st.chips_brisk = true
   E.modules(st, "brisk", a.work, "speed-module-2", nil, function() return 2 end)
