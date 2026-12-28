@@ -156,6 +156,8 @@ local function available(st, i, X)
   return running(t) and t.col.pad and t.col.pad.valid and (not taken(st, i) or X.rots and X.rots(st, t))
 end
 local function armory_pick(st, view, t, X)
+  local first = Exports.pressing and Exports.pressing(st, t, function(n) return X.holds(view, n) end)
+  if first then return first end
   if not Exports.liner_pick then return nil end
   return Exports.liner_pick(st, t, function(n) return X.holds(view, n) end)
 end
@@ -192,6 +194,12 @@ local function next_stop(st, o, view, X)
   local function open(i) return available(st, i, X) and (o.retry ~= i or game.tick >= o.retry_t) end
   -- First where the pack comes from that the labs stand without, three times out of four: a flight takes sixty thousand ticks and the labs are through with a load in thirty. Of two such
   -- colonies the one it did not just come from. (Every second flight only: a pack was on average half rotten when it reached a lab.)
+  for i, t in ipairs(st.trips) do
+    if i ~= o.last and open(i) and Exports.pressing and Exports.pressing(st, t, function(n) return X.holds(view, n) end) then
+      E.log{event = "liner", step = "urged", to = t.world, why = "holmium"}
+      return i
+    end
+  end
   for i, t in ipairs(st.trips) do
     local pack = C.PLANET[t.world] and C.PLANET[t.world].PACK
     if pack and i ~= o.last and open(i) and X.short and X.short(st, pack) and science(st, view, t, X) >= 600 then
@@ -370,7 +378,7 @@ local function serve(st, o, X)
   if here == home() and not pickup and t.world == "gleba" and t.first and X.starved(st, pack) then there = max(there, FEW) end
   local few = X.starved(st, pack) and SMALL or FEW
   local exp = not pickup and (there < few or o.multi) and armory_pick(st, view, t, X) or nil
-  if exp and (there < few or (exp.name == "electromagnetic-plant")) then
+  if exp and (there < few or exp.pressing or (exp.name == "electromagnetic-plant")) then
     order(st, view, o.back, {[exp.name] = exp.target}, t.world, exp.amount, X)
   else
     local back = there >= few and {[pack] = held + there} or {}

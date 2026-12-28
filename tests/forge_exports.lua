@@ -120,4 +120,16 @@ do
   M.receive(st2)
   assert(slots[6].min == 500 and slots[8].value.name == 'tungsten-carbide' and slots[12].value.name == 'electromagnetic-plant', 'armory pad slots registered')
 end
+-- Aquilo stands without holmium and home has none: what lies on Fulgora goes before everything.
+do
+  prototypes = {item = {['holmium-plate'] = {weight = 1000}}}
+  local f3, a3 = trip('fulgora'), trip('aquilo')
+  f3.first = f3.first or 1
+  local st3 = {cfg = {edge = true, planets = {'fulgora', 'aquilo'}}, ship = {polar = true}, trips = {f3, a3}, stock_seen = {}}
+  local none = function() return 0 end
+  f3.col.stock_seen['holmium-plate'], a3.col.want = 700, {['holmium-plate'] = 600}
+  local p = M.pressing(st3, f3, none); assert(p and p.amount == 600 and p.pressing)
+  st3.stock_seen['holmium-plate'] = 250; assert(not M.pressing(st3, f3, none), 'home has some for the next flight')
+  st3.stock_seen['holmium-plate'] = nil; a3.col.want['holmium-plate'] = 200; assert(not M.pressing(st3, f3, none), 'it is not that short')
+end
 print('ok')

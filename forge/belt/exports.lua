@@ -112,6 +112,20 @@ function M.pick(st,t,holds,now)
     end
   end
 end
+-- Aquilo stands without holmium and home has none for it: lithium is made of it, and coolant, science, chips and guns of that. (Six hundred plates were on its list for three hundred thousand ticks and not
+-- one lay at home. Fulgora had a chest full, all its machines stood behind that, and the liner flew to Gleba and Vulcanus.) What a flight there takes along then, before anything else.
+local HOLMIUM = "holmium-plate"
+function M.pressing(st, t, holds)
+  if not M.enabled(st) or not t or t.world ~= "fulgora" or not t.first or not (t.col and t.col.silo and t.col.silo.valid) then return end
+  local want, there = 0, 0
+  for _, q in ipairs(st.trips or {}) do if q.world == "aquilo" and q.col then want = (q.col.want or {})[HOLMIUM] or 0 end end
+  if want < 300 then return end
+  local hub = st.ship and st.ship.p and st.ship.p.valid and st.ship.p.hub and st.ship.p.hub.get_inventory(defines.inventory.hub_main)
+  local coming = home(st, HOLMIUM) + holds(HOLMIUM) + (hub and hub.get_item_count(HOLMIUM) or 0)
+  local take = math.min(want, (t.col.stock_seen or {})[HOLMIUM] or 0, 800, math.floor(1e6 / prototypes.item[HOLMIUM].weight))
+  if coming >= 200 or take < 100 then return end
+  return {name = HOLMIUM, target = holds(HOLMIUM) + take, amount = take, pressing = true}
+end
 -- Collect remaining armory and holmium supplies on the liner's regular inner-planet runs
 -- and drop them at the Nauvis landing pad for the polar ship to carry to Aquilo.
 function M.liner_pick(st, t, holds)
