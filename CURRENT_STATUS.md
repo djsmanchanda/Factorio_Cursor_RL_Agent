@@ -577,3 +577,8 @@ The departure test failed first, then 16 focused and all 205 fast tests passed. 
 All 32 lines in rec28-quality-r4 and rec28-quality-meter delivered 396 items each into grade-specific bins.
 Quality 2 reached 1,430 MJ 11,610 ticks sooner than Speed 1 with metered batteries and 41,235 ticks later at full supply.
 Seven focused and 205 fast tests passed. The separate test mod leaves normal layouts and running games unchanged.
+
+## 2026-12-28 06:06 IST — Forge Polar turnaround
+With credit for installed turrets, rec28-fiber-r4 landed on Aquilo at 3,932,880. Wave 1 and rec28-slots-r4 had no landing by 4.7M. No cryogenic packs were made.
+The first two return loads had their cargo aboard 79,200 and 54,780 ticks before departure while magazines remained below 2,400 in the last samples.
+The home mall now forecasts spent Polar magazines in flight. The regression failed first, then 15 focused and 205 fast tests passed. Measure turnaround in new games.

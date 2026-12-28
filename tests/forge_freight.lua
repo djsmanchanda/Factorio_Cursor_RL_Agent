@@ -346,6 +346,16 @@ elseif case == "hold" then
   aboard.rocket, aboard["firearm-magazine"], aboard["uranium-fuel-cell"], free = 600, 1000, 20, 25
   st.ship.polar = true
   assert(due(st, {world = "gleba"}) > due(st, {world = "aquilo"}) + 15)
+  -- While Polar is away the mall can use spare capacity for the next turnaround.
+  st.ship.step, st.ship.p.space_location = "ready", nil
+  local preview = X.cargo(st)
+  assert(preview and preview.quiet and #preview == 1 and preview[1][1] == "firearm-magazine" and preview[1][2] == 1000,
+    "forecast only the missing magazines in flight")
+  st.ship.p.space_location = {name="aquilo"}
+  aboard["firearm-magazine"] = 2000; assert(not X.cargo(st), "already stocked")
+  aboard["firearm-magazine"] = 1000; st.ship.edge = true; assert(not X.cargo(st), "Edge sets its own target")
+  st.ship.edge = nil; st.ship.p.space_location = {name="nauvis"}
+  assert(not X.cargo(st), "home loading owns the order")
   aboard.rocket = 1580; local small = upvalue(step.commission, "polar_stores")(st, {})
   assert(not small.explosives and not small["iron-plate"], "nothing to brew, nothing in the way")
   -- An order is not written anew before the silo had time to fill a rocket, and what lies at home stands in front.

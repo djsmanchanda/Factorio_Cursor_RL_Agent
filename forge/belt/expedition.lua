@@ -334,6 +334,13 @@ end
 function X.cargo(st)
   local s = st.ship
   if not s or not (s.step == "build" or s.step == "ready") or not hub(st) then return end
+  -- Polar spends most of its magazines on the round trip. Give idle mall machines
+  -- the observed shortfall while it flies. At home the loading order takes over.
+  if s.polar and not s.edge and not at_home(st) then
+    local missing = Polar.stores[Ship.AMMO] - holds(st, Ship.AMMO)
+    if missing > 0 then return {quiet = true, {Ship.AMMO, missing}} end
+    return
+  end
   local t = first_trip(st)
   if not t or t.kit then return end
   local order, kit_items = kit_order(st, t)
