@@ -118,6 +118,11 @@ do
   go(); assert(not yard.edge_yard, "Aquilo has sent nothing yet")
   aq.col.stock_seen["cryogenic-science-pack"] = 100
   go(); assert(yard.edge_yard.step == "pack" and published["space-platform-starter-pack"] == 1 and not published[M.GUN] and published["cargo-bay"] == 9 and made == 0)
+  do   -- with everything learnt it begins though no pack lies on Aquilo, and with a quarter of the chips
+    local late = {cfg = yard.cfg, trips = {{world = "aquilo", step = "run", col = {stock_seen = {}, armory = {}}}}, stock_seen = {["processing-unit"] = 160, ["low-density-structure"] = 80}, ship = {polar = true}, miles = {}, t0 = 0}
+    M.yard(late, X2); assert(not late.edge_yard)
+    tech.researched = true; M.yard(late, X2); assert(late.edge_yard); tech.researched = false
+  end
   yard.stock_seen["space-platform-starter-pack"] = 1; go(); go(); assert(made == 1 and yard.edge_yard.step == "build")
   missing = {["cargo-bay"] = 2, [M.GUN] = 4}; go(); assert(asked2.list["cargo-bay"] == 2 and not asked2.list[M.GUN])
   cargo["cargo-bay"], missing = 1, {["cargo-bay"] = 1, [M.GUN] = 4}; go(); assert(asked2.list["cargo-bay"] == 2 and published["cargo-bay"] == 1, "one aboard, one to come"); cargo["cargo-bay"] = nil

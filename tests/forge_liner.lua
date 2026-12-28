@@ -261,6 +261,15 @@ v.col.stock_seen = {}
 o.last, o.route, o.urged = 2, 0, nil
 visit("nauvis")
 assert(L.serves(st, g) and not o.p.paused and asked.gleba[G] == 200)
+-- Everything is learnt: no flight for belts or packs.
+do
+  st.pad = store{}; v.col.want, v.col.stock_seen = {pipe = 3}, {[P] = 900}
+  g.col.stock_seen, f.col.stock_seen, g.col.want, f.col.want, lacking[G], lacking[F] = {}, {}, {}, {}, nil, nil
+  o.last, o.route, o.urged = 3, 0, nil; visit("nauvis"); assert(L.serves(st, v))
+  X.learnt = function() return true end
+  o.last, o.route, o.urged = 3, 0, nil; visit("nauvis"); assert(not L.serves(st, v) and o.p.paused, "its rockets are for the last ship")
+  X.learnt = nil
+end
 -- Stuck over a colony: the rocket that stands loaded for it goes up, and later the ship is torn loose.
 do
   local t = v

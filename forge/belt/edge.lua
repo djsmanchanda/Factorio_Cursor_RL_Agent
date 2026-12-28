@@ -387,7 +387,8 @@ M.SPARE, M.KEEP = 600, 450
 M.FREE = 150   -- both of them, once the last study is through: nobody else needs a chip then but the base on Aquilo
 local function learned() local t = E.force().technologies["physical-projectile-damage-7"]; if t and t.level then M.tune(t.level) end end
 local function armed(st) for _, t in ipairs(st.trips or {}) do if t.world == "aquilo" and t.col and t.col.armory then return t.col.armory.ready or false end end return not st.cfg.aquilo_armory end
-local function sends(st) for _, t in ipairs(st.trips or {}) do if t.world == "aquilo" then return t.col and t.col.stock_seen and (t.col.stock_seen["cryogenic-science-pack"] or 0) > 0 or false end end return false end
+-- (Or everything is learnt: its science rests from then on, all its packs are home, and "none lies there" kept this ship from ever being begun.)
+local function sends(st) if E.force().technologies[M.TECH].researched then return true end for _, t in ipairs(st.trips or {}) do if t.world == "aquilo" then return t.col and t.col.stock_seen and (t.col.stock_seen["cryogenic-science-pack"] or 0) > 0 or false end end return false end
 -- Has the last study been learnt, and is everything ready on Aquilo? Then the ship that supplied it rests.
 function M.rest(st) return st.edge_yard ~= nil and E.force().technologies[M.TECH].researched and armed(st) end
 function M.spare(keep) return E.force().technologies[M.TECH].researched and M.FREE or keep and M.KEEP or M.SPARE end
