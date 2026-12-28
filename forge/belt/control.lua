@@ -1684,12 +1684,14 @@ end
 
 -- The bus for rockets (`block`). Its taps are chests like any other: robots take from there what silos and ships ask for. They do not stand in for the taps of the second bus, whose stock decides what is built.
 local function rockets_bus(st)
-  if st.cfg.block == false or st.block_t or not st.campus_t or game.tick % 600 >= st.cfg.plan_every or not (st.miles and st.miles.space) or not st.trips or not G.settled(st) or #st.queue > 80 then return end
-  st.block_t = game.tick
-  local d, n = D.block(st), #st.units
+  -- (the one for fuel first, whether the other stands or not)
+  local bare = not st.fuel_bus and not (st.D3 and st.D3.fueled)
+  if st.cfg.block == false or st.block_t and not bare or not st.campus_t or game.tick % 600 >= st.cfg.plan_every or not (st.miles and st.miles.space) or not st.trips or not G.settled(st) or #st.queue > 160 and not bare then return end
+  if bare then st.fuel_bus = game.tick else st.block_t = game.tick end
+  local d, n = D.block(st, bare and D.FUEL_BUS or nil), #st.units
   if not d then E.log{event = "block", step = "no ground"}; return end
   local bus = st.D
-  st.D, st.D3, st.slots = d, d, d.ports
+  st.D, st.D3, st.slots = d, bare and st.D3 or d, d.ports
   st.designs[#st.designs + 1] = d
   st.last = (st.last or #st.cfg.order) + 1
   st.stage = 2 * E.LATER + st.last
@@ -2298,9 +2300,9 @@ local function plan(st)
       if u.bom["electric-furnace"] and (bare[ukind:match("^(.*)%-smelt$") or ""] or 1e9) <= ustage then ready = false end
       if ok and later_utility and ukind:find("^c%-utility") then ready = false end
       if ukind == "retire" and game.tick - (st.tapped[u.tag] or -1e9) > 1200 then ready = false end
-      -- (The bus for rockets may take a tenth more: 432 robots slept beside half of it for 400,000 ticks, with 170 to 245 megawatts in use out of 312, as 266 were counted. The fields that would have ended
+      -- (The bus for rockets may take a quarter more: 432 robots slept beside half of it for 400,000 ticks, with 170 to 245 megawatts in use out of 312, as 266 were counted. The fields that would have ended
       -- it lay where only an engineer comes, and he was on Aquilo.)
-      if u.mw > 0.2 and not STEADY[ukind] and st.live_mw + u.mw > (ukind:sub(1, 2) == "k-" and 1.1 * cap or cap) and u.mw > 0.2 and game.tick - st.t0 > 5400 then ready = false; held = held or i end
+      if u.mw > 0.2 and not STEADY[ukind] and st.live_mw + u.mw > (ukind:sub(1, 2) == "k-" and 1.25 * cap or cap) and u.mw > 0.2 and game.tick - st.t0 > 5400 then ready = false; held = held or i end
       -- with every robot out, one more open piece only holds up those before it
       if (st.robots_out and #active - gone >= st.cfg.crew or st.hand and #active - gone >= open_cap and not rich) and not u.vital and not u.poles then ready = false end
       if ok and ready and not Fleet.can_open(st, u, rich and bulk_cap or open_cap) then ready = false end

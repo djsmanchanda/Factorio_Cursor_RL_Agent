@@ -122,14 +122,15 @@ end
 -- (The second bus got 55 % of its size on one map: eight machines for blue chips that worked 93 to 99 % of the time from 3.0 to 6.2 million ticks, and every rocket waited for those. Drawn bigger from the
 -- start its site lay further off, and the first landing came 168,000 ticks later.) `cfg.block = false`: none.
 -- (`fuel`: with a refinery and a row for rocket fuel of its own. The second bus makes 1,150 cans in a hundred thousand ticks, twenty-three rockets, whatever else there is: from 4.5 to 5.8 million not one lay
--- to spare beside 1,900 chips, and the ship for the Edge waited 300,000 ticks for forty-seven of them. Without it where there is no oil or no ground.)
-D.BLOCK = {{0.6, fuel = true}, {0.45, fuel = true}, {0.6}, {0.45}, {0.3}}   -- the first of these that finds ground
+-- to spare beside 1,900 chips, and the ship for the Edge waited 300,000 ticks for forty-seven of them. That is a bus of its own, sixty-three pieces, and comes before the five hundred of the other.)
+D.BLOCK = {{0.6}, {0.45}, {0.3}}   -- the first of these that finds ground
 local ROCKETS = {circuit = true, oil = true, advanced = true, acid = true, processing = true, structure = true}
+D.FUEL_BUS = {{0.6, fuel = "only"}, {0.45, fuel = "only"}, {0.3, fuel = "only"}}
 local FUEL = {fuel = true, rocketfuel = true}
 local function block_plan(cfg, rate, fuel)
-  local rows = {}
-  for _, r in ipairs(ROWS2) do if ROCKETS[r.key] or fuel and FUEL[r.key] then rows[#rows + 1] = r end end
-  return {pre = "k-", rows = rows, silo = 0, packs = {}, rate = {}, mall = {["processing-unit"] = rate, ["low-density-structure"] = rate, ["rocket-fuel"] = fuel and rate or nil}, lanes = cfg.campus_lanes, spine = cfg.campus_spine, arm = 44, campus = true, block = true}
+  local rows, only = {}, fuel == "only"
+  for _, r in ipairs(ROWS2) do if ROCKETS[r.key] and not only or fuel and FUEL[r.key] then rows[#rows + 1] = r end end
+  return {pre = "k-", rows = rows, silo = 0, packs = {}, rate = {}, mall = {["processing-unit"] = not only and rate or nil, ["low-density-structure"] = not only and rate or nil, ["rocket-fuel"] = fuel and rate or nil}, lanes = only and 5 or cfg.campus_lanes, spine = only and 60 or cfg.campus_spine, arm = 44, campus = true, block = true}
 end
 -- Work backwards from the science rate to every supply lane and assembly row.
 -- A lane is one production area's output. It carries at most `cap` items a second and feeds at most `fan` different zones;
@@ -2081,8 +2082,10 @@ local function attempt(st, site, P)
       if p.spec.export then shut_way(st, ways, p.key, p.F, B.row_len(p.cells), 7, 1, 0) end
     end
     local a, f = d.acid, d.fuel
-    shut_way(st, ways, "acid water", a.F, a.o.water_goal[1] + 1, a.o.water_goal[2], 1, 0)
-    shut_way(st, ways, "acid", a.F, a.o.acid_start[1] + 1, a.o.acid_start[2], 1, 0)
+    if a then
+      shut_way(st, ways, "acid water", a.F, a.o.water_goal[1] + 1, a.o.water_goal[2], 1, 0)
+      shut_way(st, ways, "acid", a.F, a.o.acid_start[1] + 1, a.o.acid_start[2], 1, 0)
+    end
     if f then
     -- lubricant leaves along the belt line, beyond the belt's end
     for p = 21, B.FUEL_W - 1 do st.occ[k2(f.F:tile(p, 21))] = nil end
@@ -2202,7 +2205,7 @@ local function attempt(st, site, P)
   end
   lap("oil")
   -- pipes between the areas, then crude and process water
-  if d.acid then
+  if d.acid or d.fuel then
     local by = {}
     for _, p in ipairs(d.rows) do if p.spec.fluid == "water" then
       open_way(st, ways, p.key)
@@ -2218,9 +2221,11 @@ local function attempt(st, site, P)
         if not d.nets[n[1]] then return nil, "net " .. n[1] .. " " .. tostring(R.why) end
       end
     end
-    open_way(st, ways, "acid water")
-    d.acid.water = wash(st, d.acid.F, d.acid.o.water_goal, nil, "acid")
-    if not d.acid.water then return nil, "acid water" end
+    if d.acid then
+      open_way(st, ways, "acid water")
+      d.acid.water = wash(st, d.acid.F, d.acid.o.water_goal, nil, "acid")
+      if not d.acid.water then return nil, "acid water" end
+    end
   end
   for i, o in ipairs(d.oils) do
     open_way(st, ways, "oil crude" .. i); open_way(st, ways, "sulfur water" .. i)
@@ -2667,7 +2672,7 @@ function D.campus(st)
   return st.D2
 end
 -- That bus for rockets. What stands by now without having been claimed (the feet of a camp, a chest put down by hand) keeps its ground while the site is looked for.
-function D.block(st)
+function D.block(st, list)
   local cfg, s, marks = st.cfg, E.surface(), {}
   T.survey(s)
   local MOVES = {character = true, ["construction-robot"] = true, ["logistic-robot"] = true, ["tile-ghost"] = true, ["item-request-proxy"] = true, car = true}
@@ -2682,7 +2687,7 @@ function D.block(st)
   R.FAST_COST = cfg.red_hops and 12 or nil
   st.later = true
   local got
-  for _, q in ipairs(cfg.block or D.BLOCK) do
+  for _, q in ipairs(list or cfg.block or D.BLOCK) do
     local P, spots = block_plan(cfg, q[1], q.fuel), clusters(T.counter(st.occ))
     local sites = bus_sites(st, spots, P, {at.x, at.y, at.x, at.y})
     E.log{event = "design", bus = P.pre, share = q[1], fuel = q.fuel, lanes = shape_of(demand(st, P)), sites = #sites}
