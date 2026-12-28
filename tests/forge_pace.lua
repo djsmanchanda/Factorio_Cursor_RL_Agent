@@ -185,6 +185,17 @@ do
   st3.areas[C].work[1].n, green.name = "assembling-machine-2", "assembling-machine-2"
   st3.units, st3.queue = {}, {}
   assert(not go(), "the new machine is on its way")
+  -- What lives on steel gets the better ones once chips lie there by the hundred.
+  st3.areas[C] = nil
+  local R, held = "rail/rail", {["speed-module"] = 4}
+  local rail = machine("assembling-machine-3", held, 20)
+  package.loaded.engine.surface = function() return {find_entity = function(_, p) return p[1] == 20 and rail or green end, find_entities_filtered = function() return {} end} end
+  prototypes.recipe["rail/rail"] = {ingredients = {}}; prototypes.recipe.rail = {ingredients = {}}
+  st3.areas[P], st3.areas[R] = nil, area(R, "rail", "assembling-machine-3", 20, "rail", 2)
+  l = go(); assert(l.area == R and l.step == "productivity-module")
+  st3.units, st3.queue, st3.stock_seen["processing-unit"], held["speed-module"], held["productivity-module"] = {}, {}, 700, nil, 4
+  l = go(); assert(l.area == R and l.step == "productivity-module-2")
+  st3.units, st3.queue, st3.areas[R] = {}, {}, nil
   st3.areas[C] = nil; st3.silos[2] = machine("rocket-silo", silo2, 60)
   assert(not go(), "silos have to be quick")
 end

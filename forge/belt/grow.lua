@@ -227,8 +227,11 @@ end
 -- second takes five chips and a quarter of the pace.
 local YIELD = {"c-processing/processing-unit", "c-structure/low-density-structure", "c-utility/utility-science-pack", "c-advanced/advanced-circuit", "c-circuit/electronic-circuit",
   "c-circuit/copper-cable", "c-advanced/copper-cable"}
+-- Production science lives on two lines of steel that never rest: ten rails and a third of a furnace for every pack. Its rows stand still for four fifths of the time, so theirs are the better modules,
+-- as soon as there are chips to spare. (With speed modules in their place 580 packs in a hundred thousand ticks became 300.)
+local STEELY = {"purple/production-science-pack", "rail/rail", "furnace/electric-furnace", "rail/iron-stick"}
 local YIELDS = {}
-for _, key in ipairs(YIELD) do YIELDS[key] = true end
+for _, l in ipairs{YIELD, STEELY} do for _, key in ipairs(l) do YIELDS[key] = true end end
 local function thrifty(st) return st.trips and st.cfg.yield ~= false and settled(st) and not K.locked("productivity-module") end
 -- The ladder of one area. Returns a word for the log, or nil when nothing is left to improve.
 local function improve(st, a, open_line)
@@ -290,6 +293,12 @@ local function widen(st, l)
   local plain, dives = couples(list)
   swap(st, "up-belts", plain, FAST); swap(st, "up-belts", dives, FAST)
   st.reds_on = st.trips and settled(st) or st.reds_on   -- (a bench of its own for them, workshop.lua)
+end
+-- What lies there for the next launch: in the chest of the bus, that is. (The count of everything has the two hundred cans in it that the arm beside the silo keeps for itself. It never fell below three
+-- hundred while the other chest stood empty for a million ticks.)
+local function lying(st, item)
+  local c = st.tap_chest and st.tap_chest[item]
+  return c and c.valid and c.get_item_count(item) or st.stock_seen and st.stock_seen[item] or 0
 end
 -- Proactive productivity modules once bots fly: labs first (+8%/+12% free science on every pack), then rocket-part workshop benches,
 -- then high-value bus rows. One batch at a time, yielding whenever a rocket load is waiting or red circuits are tight.
@@ -375,16 +384,22 @@ local function prods(st)
   -- 4. All rows between ore and rocket, whatever is in them. (Not the silos: what the ships load comes in bursts, and with three of these a rocket takes seven thousand ticks and not four.)
   local upto
   if #list == 0 and not space_busy and red >= 120 and thrifty(st) then
-    item = PROD_MOD[1]
-    local function few(m, most)
+    local rich = not K.locked(PROD_MOD[2]) and lying(st, "processing-unit") >= 600
+    local best
+    local function few(m)
       local inv = m and m.valid and m.get_module_inventory()
-      if not inv or #inv == 0 or inv.get_item_count(PROD_MOD[1]) + inv.get_item_count(PROD_MOD[2]) >= (most or #inv) then return false end
+      if not inv or #inv == 0 or (best and 0 or inv.get_item_count(PROD_MOD[1])) + inv.get_item_count(PROD_MOD[2]) >= #inv then return false end
       return not s.find_entities_filtered{name = "item-request-proxy", position = m.position, radius = 0.5, limit = 1}[1]
     end
     -- (the best machine first: it has four slots and not two, and is as quick with four of these as the lesser one with two for speed. One row at a time.)
     local swaps = K.locked("automation-3")
     for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do swaps = swaps or st.units[id].kind == "up-assemblers" end end
-    for _, key in ipairs(YIELD) do
+    local all = {}
+    for _, key in ipairs(STEELY) do all[#all + 1] = {key, rich} end
+    for _, key in ipairs(YIELD) do all[#all + 1] = {key, false} end
+    for _, q in ipairs(all) do
+      local key = q[1]
+      best, item = q[2], PROD_MOD[q[2] and 2 or 1]
       local a, n0 = st.areas and st.areas[key], #st.units
       if a and a.work[1] and a.work[1].n == "assembling-machine-2" and a.step < 2 and not swaps then
         E.log{event = "grow", area = key, step = improve(st, a), units = #st.units - n0}
@@ -396,7 +411,7 @@ local function prods(st)
       end
       if #list > 0 then tag = key; break end
     end
-    upto = function(e) local inv = e.e.get_module_inventory(); return #inv - inv.get_item_count(PROD_MOD[2]) end
+    upto = function(e) local inv = e.e.get_module_inventory(); return best and #inv or #inv - inv.get_item_count(PROD_MOD[2]) end
   end
   if #list > 0 then
     E.modules(st, "up-prod", list, item, tag, upto)
@@ -495,12 +510,6 @@ end
 -- second bus had one line that never rested. Its drills and the pumps for its plastic had never been given a module.)
 -- The second kind of speed modules is left out: five chips each.
 local PARTS = {["processing-unit"] = "c-processing/processing-unit", ["low-density-structure"] = "c-structure/low-density-structure", ["rocket-fuel"] = "c-rocketfuel/rocket-fuel"}
--- What lies there for the next launch: in the chest of the bus, that is. (The count of everything has the two hundred cans in it that the arm beside the silo keeps for itself. It never fell below three
--- hundred while the other chest stood empty for a million ticks.)
-local function lying(st, item)
-  local c = st.tap_chest and st.tap_chest[item]
-  return c and c.valid and c.get_item_count(item) or st.stock_seen and st.stock_seen[item] or 0
-end
 local function refineries(st, power_up)
   for _, D in ipairs(st.designs or {}) do local f = D.fuel
     if f and f.drawn and f.F and f.o and not f.more then
@@ -525,13 +534,15 @@ local function refineries(st, power_up)
   end
 end
 -- One step for whatever holds area `root` back, nearest to the ground first. True when something was ordered.
+-- (Better modules for speed, five chips each, only out of a full chest.)
 local function raise(st, root, part, spent, open_line, power_up)
+  local most = lying(st, "processing-unit") >= 1000 and known() or 1
   for _ = 1, 8 do
     local a, lane = culprit(st, root, {}, spent)
     if not a and not lane then return end
     local n, what = #st.units, nil
     if lane then widen(st, lane); what = "belts"
-    elseif a.step < (a.work[1].recipe and a.work[1].n:find("^assembling") and 2 or 1) then what = improve(st, a, open_line) end
+    elseif a.step < (a.work[1].recipe and a.work[1].n:find("^assembling") and 2 or most) then what = improve(st, a, open_line) end
     if what then
       forward(st, n)
       E.log{event = "grow", area = a and a.key, busy = a and floor(a.busy * 100) / 100, step = what, lane = lane and lane.id, part = part, units = #st.units - n}
