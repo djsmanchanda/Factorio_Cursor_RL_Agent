@@ -848,6 +848,9 @@ local function open_campus(st)
     -- (`parts_first`: what every rocket is made of before all that. The rows for it stood 450,000 ticks after the silo: twenty-eight rockets for the freighter and its first kit took fourteen
     -- thousand ticks each with no structures and no fuel in the chests, while the weapon studies were through 250,000 ticks before the ship left)
     local function military() for _, x in ipairs(d.exports) do if x.item == "military-science-pack" then export(x) end end end
+    -- (`structures_first`: the row for structures before the silo. Until it stood three machines filled by hand made forty in twenty thousand ticks, fifty go into every rocket, and the first
+    -- platform took a hundred and seventy thousand ticks to put up)
+    if st.cfg.structures_first then step(); tap("low-density-structure"); power_up(st) end
     if not st.cfg.parts_first then military() end
     if d.silo then S.open(st, own, nil, step, shop); Workshop.hopper(st, d.silo); power_up(st) end
     step(); for _, item in ipairs{"rocket-fuel", "low-density-structure", not shop and "flying-robot-frame" or nil} do tap(item) end; power_up(st)
