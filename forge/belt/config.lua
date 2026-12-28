@@ -7,6 +7,7 @@ M.defaults = {
   biolabs = false,                        -- capture a nest and move research into beaconed biolabs, in the gap behind the discovery of Aquilo (BIOLABS.md)
   biolabs_early = true,                   -- the same before it, as soon as Gleba's packs are in the labs and the engineer is home
   biolabs_count = 6,                      -- labs in the row
+  biolabs_keep = true,                    -- the four tiles beside the lab rows stay free for them when the second bus is drawn
   biolabs_strip = false,                  -- ground for them kept free behind every lab row when the factory is drawn
   max_ticks = 400000, stop_at = "mp4",
   speed = nil,                             -- game speed to set at the start, for watching: /forge {"speed": 10}

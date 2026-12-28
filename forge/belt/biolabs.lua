@@ -192,34 +192,6 @@ local function site(st)
   return best
 end
 B.site = site
--- The coal belt of the last smelters runs along the only free side of the lab rows on some maps: thirty-six tiles right where the labs would stand, and no furnace has burnt any coal since 1.58M. When
--- every smelter is electric what lies there is taken up.
-local function sweep(st)
-  if st.bio_swept or not st.occ then return false end
-  for _, L in pairs(st.designs[1].lines or {}) do if L.coal and L.lit and L.drawn and not L.swept then return false end end
-  local way, n = {}, 0
-  for _, row in ipairs(st.designs[1].labs or {}) do if row.row.joint and row.row.joint.D then
-    local x, y, w, h = row.F:rect(3, 9, 4 * (min(row.drawn or 0, row.cells - 1) - 1) + 6, 4)
-    local own, other = {}, 0
-    for ix = x, x + w - 1 do for iy = y, y + h - 1 do
-      local v = st.occ[ix * 4096 + iy]
-      if type(v) == "string" and v:find("^run .* coal$") then own[#own + 1] = ix * 4096 + iy elseif v and v ~= "biolabs" then other = other + 1 end
-    end end
-    if #own > 0 and other <= 0.1 * w * h then for _, k in ipairs(own) do way[k] = true; n = n + 1 end end
-  end end
-  if n == 0 then return false end
-  local gone = {}
-  for _, u in ipairs(st.units) do if u.kind == "fire-belt" and u.done then for _, e in pairs(u.ents) do
-    if way[floor(e.x) * 4096 + floor(e.y)] then gone[#gone + 1] = {n = e.n, x = e.x, y = e.y} end
-  end end end
-  if #gone == 0 then return false end
-  for k in pairs(way) do st.occ[k] = "biolabs" end
-  st.bio_swept = game.tick
-  E.add(st, {kind = "clear", ents = {}, remove = gone})
-  E.log{event = "biolabs", step = "takes up a coal belt", pieces = #gone}
-  return true
-end
-B.sweep = sweep
 
 local function standing(st)
   local r, up, work = st.bio_row, {}, 0
@@ -362,9 +334,8 @@ local function progress(st, b, needs, left, pressed)
   if pressed or st.blackout then return "freight or power" end
   -- (no ground for them: said before the first pack is spent)
   if not st.bio_row then
-    if game.tick < (b.look or 0) then return b.step or "no free joint lab row" end
+    if game.tick < (b.look or 0) then return "no free joint lab row" end
     local r = site(st)
-    if not r and (sweep(st) or st.bio_swept and game.tick - st.bio_swept < 36000) then b.look = game.tick + 1200; return "clears the ground" end
     if not r then b.look = game.tick + 36000; return "no free joint lab row" end
     E.claim_rect(st, r.F:rect(r.labs[#r.labs].p - 5, 9, r.labs[1].p - r.labs[#r.labs].p + 11, 4))
     st.bio_row = r
