@@ -366,11 +366,13 @@ end
 -- (`KEEP`: it stops loading below that many chips. Down to a hundred and fifty it took them all, the liner flew to Gleba four times without those for the rocket there, and the labs stood for four hundred and
 -- fifty thousand ticks with twenty-six hundred packs on the ground.)
 M.SPARE, M.KEEP = 600, 450
+M.FREE = 150   -- both of them, once the last study is through: nobody else needs a chip then but the base on Aquilo
 local function learned() local t = E.force().technologies["physical-projectile-damage-7"]; if t and t.level then M.tune(t.level) end end
 local function armed(st) for _, t in ipairs(st.trips or {}) do if t.world == "aquilo" and t.col and t.col.armory then return t.col.armory.ready or false end end return not st.cfg.aquilo_armory end
 local function sends(st) for _, t in ipairs(st.trips or {}) do if t.world == "aquilo" then return t.col and t.col.stock_seen and (t.col.stock_seen["cryogenic-science-pack"] or 0) > 0 or false end end return false end
 -- Has the last study been learnt, and is everything ready on Aquilo? Then the ship that supplied it rests.
 function M.rest(st) return st.edge_yard ~= nil and E.force().technologies[M.TECH].researched and armed(st) end
+function M.spare(keep) return E.force().technologies[M.TECH].researched and M.FREE or keep and M.KEEP or M.SPARE end
 function M.yard(st, X)
   if st.cfg.edge_yard == false or not st.cfg.edge or not (st.ship and st.ship.polar) or st.ship.edge or st.edge or st.miles and st.miles.edge then return end
   local Yard, home = X.Yard, storage.world or "nauvis"   -- (nothing can be required while the game runs)
@@ -380,7 +382,7 @@ function M.yard(st, X)
     st.edge_yard, st.edge_lost, y = nil, (st.edge_lost or 0) + 1, nil
   end
   if not y then
-    if (st.edge_lost or 0) >= 2 or not sends(st) or (stock["processing-unit"] or 0) < M.SPARE or (stock["low-density-structure"] or 0) < M.SPARE / 2 then return end
+    if (st.edge_lost or 0) >= 2 or not sends(st) or (stock["processing-unit"] or 0) < M.spare(false) or (stock["low-density-structure"] or 0) < M.spare(false) / 2 then return end
     local ents, tiles = M.plan()
     if not ents then st.edge_lost = 2; return end
     y = {step = "pack", ents = ents, tiles = tiles, big = true, polar = true, hauler = true, edge = true, o = {}}
@@ -396,7 +398,7 @@ function M.yard(st, X)
     return
   end
   if y.step == "done" then return end
-  local can = M.rest(st) or (stock["processing-unit"] or 0) >= M.KEEP and Yard.can(st, y)
+  local can = M.rest(st) or (stock["processing-unit"] or 0) >= M.spare(true) and Yard.can(st, y)
   if y.step == "pack" then
     local want = S.bill(y.ents)
     want["space-platform-starter-pack"], want["space-platform-foundation"], want[M.GUN] = 1, 0, nil

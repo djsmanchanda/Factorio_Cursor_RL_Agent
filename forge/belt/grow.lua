@@ -795,7 +795,8 @@ local function rockets_first(st)
   local t = f and f.technologies and f.technologies["planet-discovery-aquilo"]
   local cold
   for _, q in ipairs(st.trips) do if q.world == "aquilo" then cold = q end end
-  local on = t and type(t) ~= "number" and t.researched and cold and not (cold.col and cold.col.landed) or false
+  local last = f and f.technologies and f.technologies["stellar-discovery-solar-system-edge"]
+  local on = t and type(t) ~= "number" and t.researched and cold and (not (cold.col and cold.col.landed) or st.cfg.edge and last and last.researched) or false   -- (and for good once nothing is left to learn)
   if on == (st.rf_on or false) then return end
   local a, n = st.areas[SPARED], 0
   if not a or #a.work == 0 then return end

@@ -1208,6 +1208,8 @@ local function study(st)
   if game.tick % 60 >= st.cfg.plan_every then return end
   if st.hand then Hand.triggers(st) end
   if not (st.lab_up or Pilot.stands(st)) then return end
+  -- (Nothing is left to learn on the way to the Edge: chips, structures and rockets are for the ship now.)
+  if X.learnt and X.learnt(st) then if f.current_research then f.research_queue = {}; E.log{event = "study", name = "none", why = "the way is learnt"} end return end
   local all = Config.research_goals(st)
   local goals = Config.bullets(st, all, f.technologies)
   if goals ~= st.goals_now then if st.goals_now and (goals ~= all or st.bullet_goals) then st.study_i = f.current_research and 0 or nil end; st.goals_now = goals end

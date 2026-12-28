@@ -135,7 +135,7 @@ end
 local function science(st, view, t, X)
   if view.ship.multi and not (t.col.silo and t.col.silo.valid) then return 0 end
   local pack = C.PLANET[t.world].PACK
-  if t.world == "gleba" and X.eats and not X.eats(st) then return 0 end
+  if t.world == "gleba" and X.eats and not X.eats(st) or X.learnt and X.learnt(st) then return 0 end
   local room = 2 * PACKS
   for _, q in ipairs(st.trips) do
     if q.col then room = room - X.holds(view, C.PLANET[q.world].PACK) end

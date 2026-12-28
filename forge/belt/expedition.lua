@@ -1620,7 +1620,16 @@ function X.short(st, pack)
   local o = st.liner
   return X.hoard(st, pack) and on_pad(st, pack) + holds(st, pack) + (o and o.p and o.p.valid and holds({ship = o}, pack) or 0) < PACK_LOAD
 end
+-- The way to the Edge is learnt: no pack is worth a rocket any more. (After that study four flights went to Gleba and two to Fulgora for packs, the labs went on with mining productivity, and the ship for the
+-- last journey was not begun for want of six hundred chips.)
+function X.learnt(st)
+  if not (st.cfg and st.cfg.edge) or st.cfg.edge_only == false then return false end
+  local f = E.force and E.force()
+  local t = f and f.technologies and f.technologies["stellar-discovery-solar-system-edge"]
+  return t and type(t) ~= "number" and t.researched or false
+end
 local function demand(st, pack)
+  if X.learnt(st) then return 0 end
   if pack == "agricultural-science-pack" and not X.eats(st) then return 0 end
   if not (st.pad and st.pad.valid) then return PACK_LOAD end
   local cap_n = (pack == "cryogenic-science-pack" or pack == "agricultural-science-pack") and PACK_LOAD or X.hoard(st, pack) and 2 * PACK_LOAD or 400
@@ -1633,6 +1642,7 @@ end
 -- Do the labs stand without this pack, and none is on its way? (`st.bare`, control.lua: the share of them that hold none.) Then a small load is worth a flight.
 local SMALL = 50
 function X.starved(st, pack)
+  if X.learnt(st) then return false end
   if pack == "agricultural-science-pack" and not X.eats(st) then return false end
   if not (st.bare and (st.bare[pack] or 0) >= 0.3 and st.outer_in and st.outer_in[pack]) or on_pad(st, pack) >= SMALL then return false end
   local o = st.liner
@@ -1652,6 +1662,7 @@ end
 -- Gleba's packs rot from the hour they are made, and the labs stood without any for two thirds of the way to Aquilo while six to twelve hundred lay there: of 12,700 packs that arrived two and a half
 -- did the work of one. So while labs ran out of them not long ago both ships go there, one behind the other, each with what there is. (Not to a colony whose rocket waits for the engineer.)
 function X.rots(st, t)
+  if X.learnt(st) then return false end
   local s = st.ship
   return t.world == "gleba" and X.eats(st) and t.first and t.col and t.col.silo and t.col.silo.valid and not (s and s.pick and st.trips[s.pick] == t)
     and st.bare_t and game.tick - (st.bare_t[AGRI] or -1e9) < 40000 or false

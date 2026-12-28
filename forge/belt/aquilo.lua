@@ -729,7 +729,28 @@ function A.reserve(col)
   return all
 end
 
+-- The way to the Edge is learnt: lithium, coolant and holmium are for the guns now, not for packs nobody studies with. (A condition on the network that never holds, as a player would set it.)
+function A.rest_science(col)
+  if col.science_off or not (col.cfg and col.cfg.edge) or col.cfg.edge_only == false then return end
+  local t = E.force().technologies["stellar-discovery-solar-system-edge"]
+  if not t or type(t) == "number" or not t.researched then return end
+  col.science_off = true
+  local n = 0
+  for _, m in pairs(E.surface().find_entities_filtered{name = CRYO, force = "player"}) do
+    local r = m.get_recipe()
+    if r and r.name == PACK then
+      local ok = pcall(function()
+        local c = m.get_or_create_control_behavior()
+        c.logistic_condition = {first_signal = {type = "item", name = PACK}, comparator = "<", constant = 0}
+        c.connect_to_logistic_network = true
+      end)
+      if ok then n = n + 1 end
+    end
+  end
+  E.log{event = "armory", step = "science rests", plants = n}
+end
 function A.tend(col)
+  if col.landed and game.tick % 600 < 60 then A.rest_science(col) end
   -- (what came with the first ship was only what heats the place: from the day he stands there everything is ordered, warm or not)
   if col.landed and col.initial_only then col.initial_only = nil end
   local h, f = col.hand, E.force()
