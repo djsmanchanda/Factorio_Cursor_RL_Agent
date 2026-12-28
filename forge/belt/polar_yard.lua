@@ -56,6 +56,7 @@ local function spare_rocket(st, y)
   return true
 end
 Y._spare_rocket = spare_rocket
+function Y.can(st, y) return idle_silo(st) or spare_rocket(st, y) end
 -- A silo sends a rocket off by itself only when it is full. Seventy repair packs and a few tiles lay in one until the loan was over, went back to the stores, and came again: the ship for Aquilo
 -- hung over home for four hundred and eighty thousand ticks with nine hundred rockets for it in the chests, and not one on board. What lies in the rocket for half a minute, with nothing added to
 -- it, and is all of it on this ship's list, goes up as it is; and as long as such a load lies there the silo stays lent.
@@ -84,6 +85,7 @@ local function publish(st, want)
   st.standing_yard = #out > 0 and out or nil
 end
 
+Y.publish = publish
 -- Drop any off-world exports left in a retired Hauler's hub down to Nauvis pad after swapping ships.
 function Y.drain_old(st, ship)
   local s, pad = ship or st.retired_hauler or st.ship, st.pad

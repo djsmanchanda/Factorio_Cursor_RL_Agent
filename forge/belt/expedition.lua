@@ -2425,6 +2425,7 @@ function X.tick(st)
     supply({ship = st.liner or st.ship})
     Liner.tick(st, X)
     PolarYard.tick(st, X)
+    Edge.yard(st, X)
   end
   if st.pad_outer and game.tick % 600 < 60 then arrive(st) end
   launch(st)
@@ -2553,6 +2554,7 @@ function X.report(st)
     for i = 1, sec and s.slots or 0 do local f = sec.get_slot(i); if f and f.value then o.asks[f.value.name] = {f.min, f.minimum_delivery_count} end end
   end
   o.trips, o.liner, o.polar_yard = {}, Liner.report(st), PolarYard.report(st)
+  o.edge = Edge.report(st)
   if Exports.enabled(st) then
     local world, item, missing = Exports.gap(st, holds)
     o.industrial = {from = world, item = item, missing = missing, loading = s.export}

@@ -41,6 +41,8 @@ missing = {[M.GUN] = 4}; tick()
 local shells, rockets = M.stores[M.SHELL], M.stores.rocket
 assert(asked.from == "nauvis" and not asked.list[M.SHELL] and not asked.list.rocket and asked.list["steel-plate"] == 5 * M.BATCH
   and asked.list.explosives == 3 * M.BATCH and asked.list["iron-plate"] == 2 * M.BATCH, "one batch of each recipe, sharing explosives")
+local due = {}; for _, q in ipairs(st.standing) do due[q[1]] = q[2] end
+assert(due["copper-cable"] == 10 * M.BATCH and due["firearm-magazine"] == M.stores["firearm-magazine"], "home makes what is on the list")
 for n, q in pairs(M.stores) do hub[n] = q end
 hub[M.SHELL], hub["steel-plate"], hub["copper-cable"], hub.explosives = shells - 1, 5, 10, 2
 tick(); assert(st.edge.step == "stock" and not next(asked.list), "waits for the last of them, with nothing more to ask for")
@@ -78,4 +80,35 @@ assert(M.brew(p, st.ship.ents, want) == M.SHELL and recipe == M.SHELL and on.fee
 hub[M.SHELL] = 10; assert(M.brew(p, st.ship.ents, want) == M.SHELL, "no change halfway")
 hub[M.SHELL] = 20; assert(M.brew(p, st.ship.ents, want) == "rocket" and on.feed3 == nil)
 hub.explosives = 0; assert(M.brew(p, st.ship.ents, want) == nil and recipe == "firearm-magazine" and on.feed1 == "iron-plate" and on.out.circuit_enable_disable == true)
+-- A ship of its own: drawn once Aquilo sends packs and chips are spare, built and loaded while the studies run, and off as soon as the last one is learnt and the guns are there.
+do
+  local list_of, published, asked2, flown = nil, nil, nil, {}
+  package.loaded.polar_yard = {can = function() return true end, publish = function(_, w) published = w end}
+  tech.researched, missing, ready = false, {}, false
+  local cargo, made = {}, 0
+  local plat = {valid = true, surface = {}, hub = {get_inventory = function() return {get_item_count = function(n) return cargo[n] or 0 end, get_contents = function() return {} end, count_empty_stacks = function() return 9 end} end}}
+  package.loaded.engine.force = function() return {technologies = setmetatable({}, {__index = function() return tech end}), create_space_platform = function(q) made = made + 1; assert(q.name == "Edge"); return plat end} end
+  local open = 5
+  M.tend, M.brew = function() return open, {} end, function() end
+  local aq = {world = "aquilo", step = "run", col = {stock_seen = {}, armory = {ready = false}}}
+  local X2 = {where = function(v) return v.ship.at end, holds = function(v, n) return v.ship.edge and cargo[n] or 0 end, fly = function(v, to) v.ship.at, v.ship.to = nil, to; flown[#flown + 1] = to end,
+    orders = function(v, s, list, from) assert(s.edge and v.ship == s); asked2 = {list = list, from = from}; s.slots = 1 end}
+  local yard = {cfg = {edge = true, aquilo_armory = true}, trips = {aq}, stock_seen = {["processing-unit"] = 900, ["low-density-structure"] = 900}, ship = {polar = true, at = "nauvis"}, miles = {}, t0 = 0}
+  local function go() game.tick = game.tick + 14400; M.yard(yard, X2) end
+  go(); assert(not yard.edge_yard, "Aquilo has sent nothing yet")
+  aq.col.stock_seen["cryogenic-science-pack"] = 100
+  go(); assert(yard.edge_yard.step == "pack" and published["space-platform-starter-pack"] == 1 and not published[M.GUN] and published["cargo-bay"] == 9 and made == 0)
+  yard.stock_seen["space-platform-starter-pack"] = 1; go(); go(); assert(made == 1 and yard.edge_yard.step == "build")
+  missing = {["cargo-bay"] = 2, [M.GUN] = 4}; go(); assert(asked2.list["cargo-bay"] == 2 and not asked2.list[M.GUN])
+  missing, open = {[M.GUN] = 4}, 4; go(); assert(yard.edge_yard.step == "stock" and asked2.list["steel-plate"] and asked2.list["uranium-fuel-cell"] == 6 and not asked2.list["firearm-magazine"])
+  for n, q in pairs(M.stores) do cargo[n] = q end
+  go(); assert(yard.edge_yard.step == "stock" and #flown == 0 and not M.tick(yard, X2), "the last study is not learnt")
+  tech.researched = true; go(); assert(#flown == 0, "no guns yet")
+  aq.col.armory.ready = true; go(); assert(flown[1] == "aquilo" and yard.edge_yard.step == "arm" and M.tick(yard, X2), "the other ship rests")
+  yard.edge_yard.at, missing = "aquilo", {[M.GUN] = 4}; go(); assert(asked2.from == "aquilo" and asked2.list[M.GUN] == 4)
+  ready, missing = true, {}; go(); assert(yard.edge_yard.step == "fly" and flown[2] == M.PLACE)
+  plat.last_visited_space_location, plat.speed = {name = M.PLACE}, 0
+  yard.edge_yard.at = M.PLACE; go(); assert(yard.miles.edge and yard.edge_yard.step == "done")
+  plat.valid = false; go(); assert(made == 2 and yard.edge_lost == 1, "a lost one is built again")
+end
 print("edge journey: ok")

@@ -116,6 +116,7 @@ function M.tend(p, ents)
   end
   return open, roles
 end
+local max = math.max
 M.stores = {[M.SHELL] = 900, rocket = 1300, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 18, ["repair-pack"] = 50}
 -- Allow for the first leg and the wait at Aquilo. Beyond it the measured burn is about 750 shells, 630 rockets and 5,100 magazines.
 M.need = {[M.SHELL] = 820, rocket = 800, [Ship.AMMO] = 6000, ["uranium-fuel-cell"] = 5, ["repair-pack"] = 20}
@@ -289,6 +290,10 @@ function step.stock(st, X, o)
   if open > guns then return end
   local busy = M.brew(s.p, s.ents, M.stores)
   local list = lack(st, X, M.materials(M.stores, function(n) return X.holds(st, n) end)) or (busy or lack(st, X, M.stores)) and {}
+  -- (and home makes what is on this list: it had neither cable nor magazines left after the first thousands, and nothing more came up)
+  st.standing = {{"barrel", 4}, {"iron-stick", 64}}
+  for n, q in pairs(list or {}) do st.standing[#st.standing + 1] = {n, q - X.holds(st, n)} end
+  table.sort(st.standing, function(a, b) return a[1] < b[1] end)
   if list then return order(st, X, o, list, home) end
   X.orders(st, s, {}, home)
   o.ask = nil
@@ -332,8 +337,117 @@ function step.fly(st, X, o)
   st.miles.edge = game.tick - st.t0
   return "done"
 end
+-- A ship of its own for the last journey, built and loaded in orbit over home while the last studies run. (The one ship there was supplied Aquilo until those were through. Only then was it rebuilt, with
+-- nine more bays, and took on four thousand magazines, thirteen hundred rockets and nine hundred shells that its two machines make at one in three hundred ticks: more than half a million ticks, with
+-- fifteen hundred blue chips in full chests for all that time.)
+-- It begins when Aquilo sends packs and home has chips to spare, and takes only silos nobody else is waiting for.
+M.SPARE = 500
+local function learned() local t = E.force().technologies["physical-projectile-damage-7"]; if t and t.level then M.tune(t.level) end end
+local function armed(st) for _, t in ipairs(st.trips or {}) do if t.world == "aquilo" and t.col and t.col.armory then return t.col.armory.ready or false end end return not st.cfg.aquilo_armory end
+local function sends(st) for _, t in ipairs(st.trips or {}) do if t.world == "aquilo" then return t.col and t.col.stock_seen and (t.col.stock_seen["cryogenic-science-pack"] or 0) > 0 or false end end return false end
+-- Has the last study been learnt, and is everything ready on Aquilo? Then the ship that supplied it rests.
+function M.rest(st) return st.edge_yard ~= nil and E.force().technologies[M.TECH].researched and armed(st) end
+function M.yard(st, X)
+  if st.cfg.edge_yard == false or not st.cfg.edge or not (st.ship and st.ship.polar) or st.ship.edge or st.edge then return end
+  local Yard, home = require("polar_yard"), storage.world or "nauvis"
+  local y, stock = st.edge_yard, st.stock_seen or {}
+  if y and y.p and not y.p.valid then
+    E.log{event = "edge", step = "lost", at = y.step}
+    st.edge_yard, st.edge_lost, y = nil, (st.edge_lost or 0) + 1, nil
+  end
+  if not y then
+    if (st.edge_lost or 0) >= 2 or not sends(st) or (stock["processing-unit"] or 0) < M.SPARE or (stock["low-density-structure"] or 0) < M.SPARE / 2 then return end
+    local ents, tiles = M.plan()
+    if not ents then st.edge_lost = 2; return end
+    y = {step = "pack", ents = ents, tiles = tiles, big = true, polar = true, hauler = true, edge = true, o = {}}
+    st.edge_yard = y
+    E.log{event = "edge", step = "yard"}
+  end
+  learned()
+  local learnt = E.force().technologies[M.TECH].researched
+  local v = setmetatable({ship = y}, {__index = st})
+  if y.step == "arm" or y.step == "fly" then
+    local to = step[y.step](v, X, y.o)
+    if to then E.log{event = "edge", step = to}; y.step = to end
+    return
+  end
+  if y.step == "done" then return end
+  local can = M.rest(st) or (stock["processing-unit"] or 0) >= 150 and Yard.can(st, y)
+  if y.step == "pack" then
+    local want = S.bill(y.ents)
+    want["space-platform-starter-pack"], want["space-platform-foundation"], want[M.GUN] = 1, 0, nil
+    for _, q in pairs(y.tiles) do if q[1] < -5 or q[1] > 4 or q[2] < -5 or q[2] > 4 then want["space-platform-foundation"] = want["space-platform-foundation"] + 1 end end
+    for _, e in ipairs(y.ents) do if e.mods then want["speed-module"] = (want["speed-module"] or 0) + e.mods end end
+    Yard.publish(st, want)
+    if not can or (stock["space-platform-starter-pack"] or 0) < 1 then return end
+    y.p = E.force().create_space_platform{name = "Edge", planet = home, starter_pack = "space-platform-starter-pack"}
+    y.step = "hub"
+    return
+  end
+  if not y.p.hub then return end
+  if y.step == "hub" then
+    S.lay(y.p, y.ents, y.tiles)
+    y.step = "build"
+    E.log{event = "edge", step = "build"}
+    return
+  end
+  local open = M.tend(y.p, y.ents)
+  if open > 0 and game.tick % 300 < 60 then S.lay(y.p, y.ents, y.tiles) end
+  local miss = S.missing(y.p, y.ents)
+  local guns = miss[M.GUN] or 0
+  miss[M.GUN] = nil
+  local list, ground = nil, {}
+  if next(miss) then list, ground = miss, miss
+  elseif y.step == "build" and open <= max(guns, 4) then y.step = "stock"; E.log{event = "edge", step = "stocks"} end
+  if y.step == "stock" then
+    local holds = function(n) return X.holds(v, n) end
+    local want = {}
+    for n, q in pairs(M.stores) do want[n] = q end
+    -- (finished rockets only out of a full chest of chips: twenty-five fly at a time, or what five hundred are made of)
+    local lift = (stock["processing-unit"] or 0) >= 1200 and (stock.rocket or 0) >= 50
+    M.brew(y.p, y.ents, {[M.SHELL] = want[M.SHELL], rocket = not lift and want.rocket or nil})
+    if not next(miss) then
+      local full = M.materials(want, holds)
+      if lift then full.rocket = want.rocket end
+      -- (its own machine makes the first thousand magazines, two and a half times as many out of one rocket)
+      if holds(Ship.AMMO) < Ship.KEEP - 50 then full[Ship.AMMO] = nil; full["iron-plate"] = (full["iron-plate"] or 0) + 500 end
+      -- (the reactor burns one in twelve thousand ticks from the first on: a few for the machines, all of them at the end)
+      local short = false
+      for n, q in pairs(want) do short = short or n ~= "uranium-fuel-cell" and holds(n) < q end
+      if short then full["uranium-fuel-cell"] = 6 end
+      list = lack(v, X, full)
+      for n, q in pairs(list or {}) do ground[n] = q - holds(n) end
+      if not list and not short and learnt and armed(st) then
+        X.orders(v, y, {}, home)
+        Yard.publish(st, nil)
+        X.fly(v, "aquilo")
+        y.o, y.step = {}, "arm"
+        E.log{event = "edge", step = "arm", yard = true}
+        return
+      end
+    end
+  end
+  Yard.publish(st, list and ground or nil)
+  if can and list then order(v, X, y.o, list, home)
+  elseif (y.slots or 0) > 0 and not can then X.orders(v, y, {}, home); y.o.ask = nil end
+end
+function M.report(st)
+  local y = st.edge_yard
+  if not y then return st.edge and st.edge.step or nil end
+  local h, o = y.p and y.p.valid and y.p.hub and y.p.hub.get_inventory(defines.inventory.hub_main), {step = y.step}
+  if h then
+    for n in pairs(M.stores) do o[n] = h.get_item_count(n) end
+    o.free, o.lacks = h.count_empty_stacks(), y.all
+  end
+  return o
+end
 function M.tick(st, X)
-  if st.edge and M.tune then local t = E.force().technologies["physical-projectile-damage-7"]; if t and t.level then M.tune(t.level) end end
+  if st.edge or st.edge_yard then learned() end
+  if st.edge_yard then
+    local rest = M.rest(st)
+    if rest and (st.ship.slots or 0) > 0 and X.where(st) == (storage.world or "nauvis") then X.orders(st, st.ship, {}, storage.world or "nauvis") end
+    return rest
+  end
   if not st.cfg.edge or not st.ship or not st.ship.polar then return false end
   local edge_tech = E.force().technologies[M.TECH].researched
   if not edge_tech then
