@@ -166,13 +166,16 @@ function S.solid(tiles)
   return tiles
 end
 -- What the platform still misses, as items: blueprints less what its hub holds.
+-- Which modules a machine of a ship is meant to have (`mods` of them), and all of them for a list.
+function S.module(e) return e.module and not K.locked(e.module) and e.module or "speed-module" end
+function S.modules(ents, want) for _, e in ipairs(ents) do if e.mods then local n = S.module(e); want[n] = (want[n] or 0) + e.mods end end return want end
 function S.missing(p, ents)
   local want = {}
   -- The proxy appears only after the machine stands. Until then keep its modules
   -- in the bill, or in_line cancels the ground order as soon as the hub arrives.
   if ents and not K.locked("speed-module") then
     for _, e in ipairs(ents) do
-      if e.mods and e.g and e.g.valid then want["speed-module"] = (want["speed-module"] or 0) + e.mods end
+      if e.mods and e.g and e.g.valid then want[S.module(e)] = (want[S.module(e)] or 0) + e.mods end
     end
   end
   for _, g in pairs(p.surface.find_entities_filtered{type = {"entity-ghost", "tile-ghost"}}) do want[g.ghost_name] = (want[g.ghost_name] or 0) + 1 end
@@ -299,14 +302,19 @@ function S.steer(p, ents, eager)
 end
 -- Has it the speed modules it is meant to have? The hub hands out what a proxy asks for.
 local function fast(e)
-  local x, item = e.e, "speed-module"
+  local x, item = e.e, S.module(e)
   local inv = x.get_module_inventory()
   local have = inv.get_item_count(item)
   if have >= e.mods then return true end
   if not x.surface.find_entities_filtered{type = "item-request-proxy", position = x.position, radius = 0.6, limit = 1}[1] then
-    local at = {}
-    for i = 1, e.mods do if not inv[i].valid_for_read then at[#at + 1] = {inventory = inv.index, stack = i - 1, count = 1} end end
-    x.surface.create_entity{name = "item-request-proxy", position = x.position, force = x.force, target = x, modules = {{id = {name = item}, items = {in_inventory = at}}}}
+    local at, old, out = {}, {}, {}
+    for i = 1, e.mods do local q = inv[i]; if not q.valid_for_read or q.name ~= item then
+      local slot = {inventory = inv.index, stack = i - 1, count = 1}
+      at[#at + 1] = slot
+      if q.valid_for_read then old[q.name] = old[q.name] or {}; table.insert(old[q.name], slot) end
+    end end
+    for n, l in pairs(old) do out[#out + 1] = {id = {name = n}, items = {in_inventory = l}} end
+    x.surface.create_entity{name = "item-request-proxy", position = x.position, force = x.force, target = x, modules = {{id = {name = item}, items = {in_inventory = at}}}, removal_plan = #out > 0 and out or nil}
   end
   return false
 end

@@ -9,8 +9,10 @@ local Polar = require("polar")
 local E = require("engine")
 local S = require("space")
 local frame = require("frame")
+local K = require("tech")
 local M = {PLACE = "solar-system-edge", TECH = "stellar-discovery-solar-system-edge", GUN = "railgun-turret", SHELL = "railgun-ammo"}
 local N, EA, SO, W = 0, 4, 8, 12
+local FASTER = "speed-module-2"
 -- Shells on the way from the hub to the guns. A lane full of them would be a hundred that never get fired.
 M.STREAM = 8
 M.targets = {}
@@ -56,7 +58,7 @@ function M.arm(ents)
   local gone = {{9, 1, 16, 13}, {8, 1, 9, 5}, {4, 1, 8, 2}, {4, -3, 7, 1}, {7, -2, 11, 1}}
   for i = #ents, 1, -1 do
     local e = ents[i]
-    if e.recipe == Ship.AMMO then e.n, e.mods = "assembling-machine-3", 4 end
+    if e.recipe == Ship.AMMO then e.n, e.mods, e.module = "assembling-machine-3", 4, FASTER end
     if e.n == "transport-belt" and e.x == -13.5 and e.y < top then top = e.y end
     for _, q in ipairs(gone) do if e.x >= q[1] and e.y >= q[2] and e.x < q[3] and e.y < q[4] then table.remove(ents, i); break end end
   end
@@ -74,17 +76,11 @@ function M.arm(ents)
   -- every shot takes ten megajoules out of the net at once
   for x = 13, 15, 2 do for y = -9, -5, 2 do put("accumulator", x, y, N, 2, 2) end end
   if not hold(ents, put, 9) then return nil, "no room for cargo bays" end
-  -- Three more machines for ammunition, each beside a cargo bay, which gives and takes like the hub itself. (Twelve hundred and fifty shells take two machines four hundred and fifteen thousand ticks, with
-  -- the rockets and magazines six hundred thousand: that was all the ship waited for, with nine hundred chips lying at home and its guns ready.)
-  for _, q in ipairs(M.SHOPS) do
-    put("assembling-machine-3", q[1], q[2], N, 3, 3, {recipe = Ship.AMMO, mods = 4})
-    put("fast-inserter", q[3], q[4], q[7], 1, 1, {filter = "iron-plate", gate = "iron-plate", above = 0})
-    put("inserter", q[5], q[6], (q[7] + 8) % 16, 1, 1, {gate = Ship.AMMO, keep = 1000})
-  end
+  -- Two machines make all the shells, and an arm reaches into the hub only, never into a bay of a ship: three more that stood beside bays made not one piece in 800,000 ticks. So those two are as quick as
+  -- they can be: the better modules, and a beacon where the nearer one is reached.
+  if not K.locked("beacon") then put("beacon", 8, 2, N, 3, 3, {mods = 2, module = FASTER}) end
   return ents
 end
--- the machine, the arm that feeds it, the one that takes from it, and where the bay lies as seen from the first
-M.SHOPS = {{8, 2, 11, 2, 11, 4, EA}, {17, 11, 16, 11, 16, 13, W}, {17, -6, 17, -3, 19, -3, SO}}
 function M.plan()
   local ents, why = Polar.plan(true, 5)
   if not ents then return nil, why end
@@ -128,7 +124,7 @@ end
 local max = math.max
 -- (Ten shells to a slot, a hundred of everything else. With twelve hundred and fifty of them asked for, 188 of 239 slots were ammunition and 47 what a freighter gathers on its way: the four that were
 -- left did not take the next two hundred and fifty explosives, and the ship stood over home for 1.6 million ticks.)
-M.stores = {[M.SHELL] = 1040, rocket = 1560, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 40, ["repair-pack"] = 50, ["cargo-bay"] = 3}   -- (the pad on Aquilo takes twenty of the cells for its own reactors; the bays stand furthest out and are what is shot off)
+M.stores = {[M.SHELL] = 1040, rocket = 1560, [Ship.AMMO] = 7400, ["uranium-fuel-cell"] = 40, ["repair-pack"] = 50, ["cargo-bay"] = 3, ["space-platform-foundation"] = 100}   -- (the pad on Aquilo takes twenty of the cells for its own reactors; the bays stand furthest out and are what is shot off, and none is put back without the tiles below it)
 -- Allow for the first leg and the wait at Aquilo. Beyond it the measured burn is about 750 shells, 630 rockets and 5,100 magazines.
 -- (Two ships that arrived burned 765 and 786 shells, 874 and 1,088 rockets on the last leg. The four guns take some 170 shells out of the hold before it is counted, the way to Aquilo and the wait there five
 -- hundred rockets: one ship with a thousand shells had 810 left of the nine hundred asked for, and stood over Aquilo till the end of the game.)
@@ -177,8 +173,7 @@ function M.recipe(item)
   return list, r.products[1].amount
 end
 -- What has to be carried so that the stores can be made: ingredients for what is not there yet. `made`: which stores the ship makes itself.
--- (Magazines too: a rocket lifts a hundred, or plates for two hundred and fifty. Fifty-eight rockets with finished ones were the last 290,000 ticks of one ship at home.)
-M.made = {M.SHELL, "rocket", Ship.AMMO}
+M.made = {M.SHELL, "rocket"}
 -- Keep inputs for a batch at a time. All the raw materials together can fill the last slot
 -- before the final ingredient arrives, leaving neither assembler able to put its product back.
 -- (A hundred at a time were nine rounds of three rockets that each held a part of one, for the shells alone. The nine bays of this hull take more.)
@@ -196,7 +191,7 @@ function M.materials(want, holds, room)
   local list = {}
   for n, q in pairs(want) do list[n] = q end
   for _, n in ipairs(M.made) do
-    local k = math.min(n == Ship.AMMO and 2 * M.BATCH or M.BATCH, (want[n] or 0) - holds(n))
+    local k = math.min(M.BATCH, (want[n] or 0) - holds(n))
     list[n] = nil
     if k > 0 then
       local parts, gives = M.recipe(n)
@@ -208,8 +203,7 @@ function M.materials(want, holds, room)
   return list
 end
 local function up(e) return e.e and e.e.valid end
--- `plates`: this machine makes magazines before anything else; the others when there is nothing else for them.
-local function brew(hub, m, feed, out, want, plates)
+local function brew(hub, m, feed, out, want)
   if not (up(m) and up(feed) and up(out)) then return end
   local x, now, to, least = m.e, m.e.get_recipe(), nil, 1
   now = now and now.name
@@ -219,17 +213,11 @@ local function brew(hub, m, feed, out, want, plates)
       local can = true
       for _, g in ipairs(M.recipe(n)) do can = can and hub.get_item_count(g[1]) + x.get_item_count(g[1]) >= g[2] end
       -- (it stays with what it is at until there is enough of that: every change empties the machine)
-      if n == Ship.AMMO then if can and (plates or not to) then to = n end
-      elseif can and (n == now and least >= 0 or ready < least) then to, least = n, n == now and -1 or ready end
+      if can and (n == now and least >= 0 or ready < least) then to, least = n, n == now and -1 or ready end
     end
   end
   local goal = to or Ship.AMMO
-  if now == goal and goal == Ship.AMMO and m.free ~= (to ~= nil) then   -- (the same recipe, by the hub's own rule or for the stores)
-    m.free = to ~= nil
-    for _, arm in ipairs{feed, out} do arm.e.get_or_create_control_behavior().circuit_enable_disable = not m.free end
-  end
   if now ~= goal then
-    m.free = to ~= nil
     -- (one kind after the other without a pause it never comes to rest between two looks: with an open arm it ate the eight hundred plates of iron the colony below waited for, twice, and explosives with
     -- them. The arm gets its own rule back at once, and the machine runs dry)
     if x.is_crafting() then if to == nil then feed.e.get_or_create_control_behavior().circuit_enable_disable = true end return to end
@@ -247,7 +235,7 @@ end
 -- Sets every machine beside the hub to what is lacking most. Returns what one of them works on, or nil when all of it lies there and they are back at their magazines.
 function M.brew(p, ents, want)
   local hub, to = p.hub.get_inventory(defines.inventory.hub_main), nil
-  for i, q in ipairs(makers(ents)) do to = brew(hub, q[1], q[2], q[3], want, i == 1) or to end
+  for _, q in ipairs(makers(ents)) do to = brew(hub, q[1], q[2], q[3], want) or to end
   return to
 end
 
@@ -271,7 +259,7 @@ function M.kit(ship)
   local plan, tiles = M.plan()
   if not plan then return nil end
   local want, old, n = S.bill(plan), S.bill(ship.ents), 0
-  for _, e in ipairs(plan) do if e.mods then want["speed-module"] = (want["speed-module"] or 0) + e.mods end end
+  S.modules(plan, want)
   for k, q in pairs(want) do want[k] = q > (old[k] or 0) and q - (old[k] or 0) or nil end
   for k in pairs(tiles) do if not ship.tiles[k] then n = n + 1 end end
   want["space-platform-foundation"] = n
@@ -467,7 +455,7 @@ function M.yard(st, X)
     local want = S.bill(y.ents)
     want["space-platform-starter-pack"], want["space-platform-foundation"], want[M.GUN] = 1, 0, nil
     for _, q in pairs(y.tiles) do if q[1] < -5 or q[1] > 4 or q[2] < -5 or q[2] > 4 then want["space-platform-foundation"] = want["space-platform-foundation"] + 1 end end
-    for _, e in ipairs(y.ents) do if e.mods then want["speed-module"] = (want["speed-module"] or 0) + e.mods end end
+    S.modules(y.ents, want)
     Yard.publish(st, want)
     if not can or (stock["space-platform-starter-pack"] or 0) < 1 then return end
     y.p = E.force().create_space_platform{name = "Edge", planet = home, starter_pack = "space-platform-starter-pack"}
@@ -495,10 +483,11 @@ function M.yard(st, X)
     for n, q in pairs(M.stores) do want[n] = q end
     -- (finished rockets only out of a full chest of chips: twenty-five fly at a time, or what five hundred are made of)
     local lift = (stock["processing-unit"] or 0) >= 1200 and (stock.rocket or 0) >= 50
-    M.brew(y.p, y.ents, {[M.SHELL] = want[M.SHELL], rocket = not lift and want.rocket or nil, [Ship.AMMO] = want[Ship.AMMO]})
+    M.brew(y.p, y.ents, {[M.SHELL] = want[M.SHELL], rocket = not lift and want.rocket or nil})
     if not next(miss) then
       local full = M.materials(want, holds, free(y.p))
       if lift then full.rocket = want.rocket end
+      -- (Magazines come finished, a hundred to a rocket, while the two machines are at the shells: asked for only when those were done they took 290,000 ticks more.)
       -- (the reactor burns one in twelve thousand ticks from the first on: a few for the machines, all of them at the end)
       local short = false
       for n, q in pairs(want) do short = short or n ~= "uranium-fuel-cell" and holds(n) < q end

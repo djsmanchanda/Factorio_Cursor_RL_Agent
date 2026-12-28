@@ -916,7 +916,7 @@ local function rows(sec, list, from, least, ahead, st)
   local names, i = {}, 0
   for n in pairs(list) do names[#names + 1] = n end
   -- (explosives before anything: a silo sends five hundred of them at once, ten slots, and behind the cargo there was no room for them. The ship waited for its rockets for 325,000 ticks)
-  local function rank(n) return n == "explosives" and -1 or ahead and ahead[n] and 0 or n == "iron-plate" and 1 or 2 end   -- (plates are magazines, and those take long: next after what the colony waits for)
+  local function rank(n) return n == "explosives" and -1 or n == "firearm-magazine" and st and st.ship and st.ship.edge and 3 or ahead and ahead[n] and 0 or n == "iron-plate" and 1 or 2 end   -- (plates are magazines, and those take long: next after what the colony waits for)
   table.sort(names, function(a, b) local p, q = rank(a), rank(b); if p ~= q then return p < q end return a < b end)
   -- (a rocket begins only when all of its smallest load lies where robots see it. Home keeps some five hundred plates there and was asked for a thousand at a time: they never came)
   local net = st.silo and st.silo.valid and st.silo.surface.find_logistic_network_by_position(st.silo.position, st.silo.force)

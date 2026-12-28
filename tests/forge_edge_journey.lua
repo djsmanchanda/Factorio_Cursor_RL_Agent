@@ -25,14 +25,14 @@ local hub, at, asked = {}, "nauvis", nil
 local X = {where = function() return at end, holds = function(_, n) return hub[n] or 0 end, fly = function(st, to) st.ship.to, at = to, nil end,
   orders = function(_, _, list, from) asked = {list = list, from = from} end}
 local ents, tiles = Polar.plan(true)
-local st = {cfg = {edge = true}, t0 = 0, trips = {{step = "run"}, {step = "find"}}, ship = {polar = true, ents = ents, tiles = tiles, p = {hub = {get_inventory = function() return {count_empty_stacks = function() return 120 end} end}, force = {}}}}
+local st = {cfg = {edge = true}, t0 = 0, trips = {{step = "run"}, {step = "find"}}, ship = {polar = true, ents = ents, tiles = tiles, p = {hub = {get_inventory = function() return {count_empty_stacks = function() return 60 end} end}, force = {}}}}
 local function tick() game.tick = game.tick + 3600; return M.tick(st, X) end
 assert(not tick(), "not before the technology"); tech.researched = true
 assert(not tick(), "not while a colony is still to be founded"); st.trips[2].step = "run"
 st.ship.to = "gleba"; assert(not tick(), "not in the middle of a delivery"); st.ship.to = nil
 assert(tick() and st.edge.step == "kit" and asked.from == "nauvis" and not st.ship.edge, "the parts come first, from home")
 assert(not asked.list[M.GUN], "railguns are not made at home")
-assert(asked.list["assembling-machine-3"] == 5 and asked.list["speed-module"] == 20, "both ammunition machines are refitted, and three more come")
+assert(asked.list["assembling-machine-3"] == 2 and asked.list["speed-module"] == 8, "both ammunition machines are refitted")
 assert(st.edge.kit["space-platform-foundation"] > 50)
 for n, q in pairs(st.edge.kit) do assert(q > 0, n); hub[n] = q end
 tick(); assert(st.edge.step == "stock" and st.ship.edge, "refit over home: only the new hull has room for the stores")
@@ -50,9 +50,9 @@ end
 missing = {[M.GUN] = 4}; tick()
 local shells, rockets = M.stores[M.SHELL], M.stores.rocket
 assert(asked.from == "nauvis" and not asked.list[M.SHELL] and not asked.list.rocket and asked.list["steel-plate"] == 5 * M.BATCH
-  and asked.list.explosives == 3 * M.BATCH and asked.list["iron-plate"] == 2 * M.BATCH + 4 * 2 * M.BATCH and not asked.list["firearm-magazine"], "one batch of each recipe, sharing explosives")
+  and asked.list.explosives == 3 * M.BATCH and asked.list["iron-plate"] == 2 * M.BATCH, "one batch of each recipe, sharing explosives")
 local due = {}; for _, q in ipairs(st.standing) do due[q[1]] = q[2] end
-assert(due["copper-cable"] == 10 * M.BATCH and not due["firearm-magazine"], "home makes what is on the list")
+assert(due["copper-cable"] == 10 * M.BATCH and due["firearm-magazine"] == M.stores["firearm-magazine"], "home makes what is on the list")
 for n, q in pairs(M.stores) do hub[n] = q end
 hub[M.SHELL], hub["steel-plate"], hub["copper-cable"], hub.explosives = shells - 1, 5, 10, 2
 tick(); assert(st.edge.step == "stock" and not next(asked.list), "waits for the last of them, with nothing more to ask for")
@@ -101,13 +101,6 @@ assert(M.brew(p, st.ship.ents, want) == M.SHELL and recipe == M.SHELL and on.fee
 hub[M.SHELL] = 10; assert(M.brew(p, st.ship.ents, want) == M.SHELL, "no change halfway")
 hub[M.SHELL] = 20; assert(M.brew(p, st.ship.ents, want) == "rocket" and on.feed3 == nil)
 hub.explosives = 0; assert(M.brew(p, st.ship.ents, want) == nil and recipe == "firearm-magazine" and on.feed1 == "iron-plate" and on.out.circuit_enable_disable == true)
--- With shells to make it is at those, then at magazines for the stores, and its arms go back to the hub's own rule when all of them lie there.
-hub = {["steel-plate"] = 500, ["copper-cable"] = 500, explosives = 500, ["iron-plate"] = 500, [M.SHELL] = 0}
-want = {[M.SHELL] = 20, ["firearm-magazine"] = 50}
-assert(M.brew(p, st.ship.ents, want) == M.SHELL); hub[M.SHELL] = 20
-assert(M.brew(p, st.ship.ents, want) == "firearm-magazine" and recipe == "firearm-magazine" and on.feed.circuit_enable_disable == false and on.out.circuit_enable_disable == false)
-hub["firearm-magazine"], hub[M.SHELL] = 50, 20
-assert(M.brew(p, st.ship.ents, want) == nil and recipe == "firearm-magazine" and on.feed.circuit_enable_disable == true and on.out.circuit_enable_disable == true)
 -- A ship of its own: drawn once Aquilo sends packs and chips are spare, built and loaded while the studies run, and off as soon as the last one is learnt and the guns are there.
 do
   local list_of, published, asked2, flown = nil, nil, nil, {}
@@ -134,7 +127,7 @@ do
   yard.stock_seen["space-platform-starter-pack"] = 1; go(); go(); assert(made == 1 and yard.edge_yard.step == "build")
   missing = {["cargo-bay"] = 2, [M.GUN] = 4}; go(); assert(asked2.list["cargo-bay"] == 2 and not asked2.list[M.GUN])
   cargo["cargo-bay"], missing = 1, {["cargo-bay"] = 1, [M.GUN] = 4}; go(); assert(asked2.list["cargo-bay"] == 2 and published["cargo-bay"] == 1, "one aboard, one to come"); cargo["cargo-bay"] = nil
-  missing, open = {[M.GUN] = 4}, 4; go(); assert(yard.edge_yard.step == "stock" and asked2.list["steel-plate"] and asked2.list["uranium-fuel-cell"] == 6 and not asked2.list["firearm-magazine"])
+  missing, open = {[M.GUN] = 4}, 4; go(); assert(yard.edge_yard.step == "stock" and asked2.list["steel-plate"] and asked2.list["uranium-fuel-cell"] == 6 and asked2.list["firearm-magazine"] == M.stores["firearm-magazine"])
   for n, q in pairs(M.stores) do cargo[n] = q end
   go(); assert(yard.edge_yard.step == "stock" and #flown == 0 and not M.tick(yard, X2), "the last study is not learnt")
   tech.researched = true; go(); assert(#flown == 0, "no guns yet")
