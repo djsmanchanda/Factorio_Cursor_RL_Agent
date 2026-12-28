@@ -187,6 +187,18 @@ local F = frame(nil, 0, 0, 0)
 st.designs = {{labs = {{F = F, cells = 13, drawn = 13, row = {joint = {A = true, B = true, C = true, D = true}}}}}}
 local function plan() needs = {}; B.plan(st, needs, left, false); return st.biolabs.step end
 assert(plan() == "agricultural packs in home labs" and not B.first(st))
+do   -- a coal belt nobody needs any more lies where the labs would stand
+  local d, x, y = st.designs[1], F:tile(20, 9)
+  local was, had = st.occ, st.units
+  st.occ, st.units = {[x * 4096 + y] = "run stone-brick1 coal"}, {{kind = "fire-belt", done = 1, ents = {{n = "transport-belt", x = x + 0.5, y = y + 0.5}, {n = "transport-belt", x = x + 0.5, y = y + 9.5}}}}
+  d.lines = {brick = {coal = true, lit = true, drawn = {}}}
+  assert(not B.sweep(st), "as long as somebody burns coal it stays")
+  d.lines.brick.swept = true
+  local add, got = E.add, nil
+  E.add = function(_, u) got = u end
+  assert(B.sweep(st) and #got.remove == 1 and st.occ[x * 4096 + y] == "biolabs" and not B.sweep(st))
+  E.add, st.occ, st.units, d.lines, st.bio_swept = add, was, had, nil, nil
+end
 st.outer_in[AG] = 1
 assert(plan() == "uranium processing" and st.bio_row and #st.bio_row.labs == 6 and #st.bio_row.gaps == 7)
 assert(point.min == 360, "13 rockets and a stack for the nest: " .. tostring(point.min))
