@@ -67,7 +67,8 @@ local function learn(st)
   st.pack_learnt = st.pack_learnt or {}
   for i = (st.learnt or 0) + 1, #st.units do
     local u = st.units[i]
-    if u.done and EARLY[u.kind] and not st.pack_learnt[i] then
+    -- (nor does the bus for rockets wait for every piece before it: three hundred thousand ticks after it was drawn no row of it was known, and none got a better machine)
+    if u.done and (EARLY[u.kind] or u.kind:sub(1, 2) == "k-") and not st.pack_learnt[i] then
       st.pack_learnt[i] = true
       take(u)
     end
