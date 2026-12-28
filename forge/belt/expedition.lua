@@ -933,7 +933,8 @@ local function rows(sec, list, from, least, ahead, st)
   local net = st.silo and st.silo.valid and st.silo.surface.find_logistic_network_by_position(st.silo.position, st.silo.force)
   -- (What rockets are made of lies in the chests beside the silos as well, and the network counts those: nobody takes anything out of them. By that count 484 structures were ready, the silos waited for the first
   -- hundred and fifty, and four hundred superconductors behind them on the list stayed on the ground for 190,000 ticks. What is free counts.)
-  local function free_of(n) return net and X.supply(net, n) or 0 end
+  -- (For those three only. What lies in the landing pad is in none of the engine's four kinds: by this count home had no superconductors, 680 lay in the pad, and the ship left without the 460 on its list.)
+  local function free_of(n) return net and (PART[n] and X.supply(net, n) or net.get_item_count(n)) or 0 end
   if net and not least and from == (storage.world or "nauvis") and st.cfg and st.cfg.ready_first ~= false then
     local ready = X.ready_first(list, function(n) return holds(st, n) end, free_of, function(n)
       -- (explosives are never there by the five hundred: a hundred of them fly with whatever else is on the list)
