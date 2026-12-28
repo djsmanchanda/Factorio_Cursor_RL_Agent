@@ -356,6 +356,11 @@ elseif case == "hold" then
   hub.create_cargo_pod = function() return {get_inventory = function() return inventory(sent) end} end
   assert(tidy(st) and sent.belt == 52 and sent.inserter == 13 and not sent.rocket and aboard.belt == 2, "what the hull still takes, its spares and its ammunition stay")
   assert(not tidy(st), "nothing more")
+  -- On a supply stop the load stays, and of the plates what its machine still works up.
+  aboard["iron-plate"], aboard["speed-module-2"], aboard["iron-gear-wheel"] = 777, 23, 152
+  sent["iron-plate"], sent["iron-gear-wheel"] = nil, nil
+  assert(tidy(st, {["iron-plate"] = 300, ["speed-module-2"] = 23}) and aboard["iron-plate"] == 400 and aboard["speed-module-2"] == 23 and aboard["iron-gear-wheel"] == 0)
+  aboard["iron-plate"], aboard["speed-module-2"], aboard["iron-gear-wheel"] = nil, nil, nil
   aboard.belt, room = 50, false; assert(not tidy(st) and aboard.belt == 50, "the pad is full")
   -- Seven hundred of its rockets are made on board, in two batches; the rest comes up finished.
   local brew, orders = upvalue(step.commission, "brew"), {}

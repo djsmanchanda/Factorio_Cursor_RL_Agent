@@ -112,7 +112,9 @@ function M.tend(col)
   end
   reserve_ice(a, r, net)
   for name, id in pairs(a.waiting) do
-    if net.get_item_count(name) > 0 then
+    -- (the plant that will make the guns has nothing to do before the processors are known: it took the fifth of five, and the second one for science, which doubles the packs, was never built)
+    local early = name == CRYO and (not extra or col.scale_waiting and #col.scale_waiting > 0)
+    if not early and net.get_item_count(name) > 0 then
       col.queue[#col.queue + 1] = id
       a.waiting[name] = nil
     end

@@ -1313,7 +1313,9 @@ end
 -- (Whatever rose into a full hold was gone: eight hundred rockets, launched again and again, and all four rocket turrets with the only fiber there was.)
 local KEEP = {[Ship.AMMO] = Polar.stores[Ship.AMMO] + 100, rocket = Polar.stores.rocket + 100, ["uranium-fuel-cell"] = 1e9, ["cargo-landing-pad"] = 1e9, carbon = 200, ice = 200, ["iron-ore"] = 200, ["iron-plate"] = 1000, explosives = 500,
   superconductor = 60, ["holmium-plate"] = 100, ["carbonic-asteroid-chunk"] = 20, ["oxide-asteroid-chunk"] = 20, ["metallic-asteroid-chunk"] = 20}
-local function tidy(st)
+-- (`load`: on a supply stop. What was asked for stays, of the plates only what the machine still works up. A hold without a slot takes nothing more, and no silo sends anything: with burnt cells, gears and
+-- seven hundred plates in there the ship lay over home for 440,000 ticks, eighty-six rockets short, and the speed modules of the whole colony with it)
+local function tidy(st, load)
   local h, pad = hub(st), st.pad
   if not (h and pad and pad.valid) or where(st) ~= (storage.world or "nauvis") then return false end
   local inv, below = h.get_inventory(HUB), pad.get_inventory(defines.inventory.cargo_landing_pad_main)
@@ -1321,7 +1323,8 @@ local function tidy(st)
   for _, g in pairs(st.ship.p.surface.find_entities_filtered{type = {"entity-ghost", "tile-ghost"}}) do need[g.ghost_name] = (need[g.ghost_name] or 0) + 1 end
   for _, i in ipairs(inv.get_contents()) do
     local n = i.name
-    local q = inv.get_item_count(n) - max(KEEP[n] or 0, (spare(st)[n] or 0) + (need[n] or 0))
+    local keep = load and n == "iron-plate" and (load[n] or 0) + 100 or max(KEEP[n] or 0, load and load[n] or 0)
+    local q = inv.get_item_count(n) - max(keep, (spare(st)[n] or 0) + (need[n] or 0))
     if (i.quality or "normal") == "normal" and q > 0 and below.can_insert{name = n, count = q} then
       pod = pod or h.create_cargo_pod()
       if not pod then return false end
@@ -1907,6 +1910,9 @@ local function line(st)
     table.sort(st.standing, function(a, b) return a[1] < b[1] end)
     -- (what its own machine still makes rockets of is written anew as they are made: without plates it hung over home for three hundred thousand ticks, seventy-five short)
     if t.world == "aquilo" and s.polar and s.all and brewed(st) > 0 then batch(st, s.all, s.load["iron-plate"] or 0) end
+    if t.world == "aquilo" and s.polar and s.all and game.tick - (s.tidied or 0) > 3600 and hub(st).get_inventory(HUB).count_empty_stacks() < 6 then
+      s.tidied = game.tick; tidy(st, s.all)
+    end
     -- waits for its orders, but not for ever; for what the colony cannot go on without, twice as long. A silo is of no use before its last slab is
     -- there: for that alone it flies once, full, instead of five times with a few rockets' worth.
     local full, most = true, true
@@ -2385,6 +2391,7 @@ function X.report(st)
   end end
   for i = 1, min(6, #st.active) do local u = st.units[st.active[i]]; o.open[i] = {u.kind, u.loads, game.tick - u.placed} end
   if hub(st) then
+    o.free = hub(st).get_inventory(HUB).count_empty_stacks()
     o.at, o.fuel, o.hub = where(st) or "flight", floor(s.p.surface and fuel(st) or 0), {}
     for _, i in pairs(hub(st).get_inventory(HUB).get_contents()) do o.hub[i.name] = i.count end
   end

@@ -106,6 +106,10 @@ assert(not next(A.reserve(col)))
 assert(a.imports.superconductor == 487 and a.imports["processing-unit"] == 287 and a.imports["refined-concrete"] == 40)
 assert(a.imports["carbon-fiber"] == 347 and a.imports["tungsten-carbide"] == 267 and a.imports["tungsten-plate"] == 120)
 assert(not a.imports["lithium-plate"] and not a.imports[CHIP] and not a.imports["fluoroketone-cold"] and not next(col.want))
+-- The next cryogenic plants are for science; the gun plant comes when processors are known and those stand.
+stock[CRYO], col.scale_waiting = 1, {99}; M.tend(col); assert(a.waiting[CRYO], "science first")
+col.scale_waiting, force.recipes[CHIP].enabled = {}, false; M.tend(col); assert(a.waiting[CRYO], "nothing to make guns of yet")
+force.recipes[CHIP].enabled = true
 stock[M.EMP], stock[CRYO] = 1, 1
 M.tend(col); M.tend(col)
 assert(#col.queue == 3 and not next(a.waiting) and not a.imports[M.EMP])
