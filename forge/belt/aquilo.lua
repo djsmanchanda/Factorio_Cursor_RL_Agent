@@ -207,10 +207,61 @@ local function block(col, w, h, x0, y0, near, margin)
   return best
 end
 
+-- How many of its slots are for productivity. (Full of modules for speed both science plants and both for lithium stood still for three quarters of the time, a million ticks on end, for want of brine:
+-- 270 packs in a hundred thousand ticks where the same works on the bench made 1,100. What is left for speed is still twice what the well gives.)
+function A.thrift(e)
+  if e.well or e.process ~= PACK and e.process ~= "lithium" then return 0 end
+  return e.n ~= CRYO and 3 or e.process == PACK and 3 or 5
+end
+-- More wells of the same field on the pipe of the first. (One gave 45% of what it is rated for after two million ticks and set the pace of the whole planet, with 256% more in three others ten to twenty
+-- tiles further on.) What does not fit is left out.
+A.WELLS, A.FIELD = 2, 32
+local function more_wells(col, layout, first, run)
+  local owned, joints, n = {}, {}, 0
+  local function learn(list) for _, e in ipairs(list) do
+    owned[key(floor(e.x), floor(e.y))] = true
+    if e.n == "pipe" then joints[#joints + 1] = {floor(e.x), floor(e.y)} end
+  end end
+  learn(run)
+  local near = {}
+  for _, e in ipairs(E.surface().find_entities_filtered{name = "lithium-brine", position = {first.x, first.y}, radius = A.FIELD}) do
+    local p = e.position
+    if p.x ~= first.x or p.y ~= first.y then near[#near + 1] = {x = p.x, y = p.y, v = abs(p.x - first.x) + abs(p.y - first.y) - min(40, e.amount / 1e4)} end
+  end
+  table.sort(near, function(a, b) if a.v ~= b.v then return a.v < b.v end return key(a.x, a.y) < key(b.x, b.y) end)
+  for _, w in ipairs(near) do
+    if n >= A.WELLS then break end
+    local jack = {n = "pumpjack", x = w.x, y = w.y, role = "brine" .. n + 2}
+    if E.free(col, {jack}) then
+      local ends = {}
+      for _, j in ipairs(joints) do for q = 1, 4 do
+        local x, y = j[1] + R.DX[q], j[2] + R.DY[q]
+        local own = not col.occ[key(x, y)] and T.clear(x, y, 1, 1)
+        for d = 1, 4 do local k = key(x + R.DX[d], y + R.DY[d]); if col.fl[k] and not owned[k] then own = false end end
+        if own then ends[#ends + 1] = {x, y, abs(x - w.x) + abs(y - w.y)} end
+      end end
+      table.sort(ends, function(a, b) if a[3] ~= b[3] then return a[3] < b[3] end return key(a[1], a[2]) < key(b[1], b[2]) end)
+      local finish, pipes = E.provisional(col, {jack}), nil
+      for t = 1, min(3, #ends) do
+        local tag
+        pipes, tag = R.pipe(col, D.jack_starts(w), ends[t][1], ends[t][2], true)
+        if pipes then jack.d = R.DIR[tag]; E.claim(col, pipes); break end
+      end
+      finish(pipes ~= nil)
+      if pipes then
+        learn(pipes); n = n + 1
+        layout[#layout + 1] = jack
+        for _, e in ipairs(pipes) do layout[#layout + 1] = e end
+      end
+    end
+  end
+  col.wells = 1 + n
+end
 -- Start at the works so the first piece can dive beneath surrounding machines.
 -- A clear tile beside each actual well and the shore pump is the other end.
 local function plumbing(col, layout, ports)
   local s = E.surface()
+  local first, field
   for _, name in ipairs{"brine", "fluorine"} do
     local goal = ports[name][1]
     local choices = {}
@@ -230,6 +281,7 @@ local function plumbing(col, layout, ports)
         local x, y = g:at(1, -2)
         ports[name][2] = {floor(x), floor(y), 1 + d / 4}
         E.claim(col, {e}); layout[#layout + 1] = e
+        if name == "brine" then first = e end
         break
       end
     end
@@ -270,7 +322,9 @@ local function plumbing(col, layout, ports)
     if not run then return false, name .. " " .. R.why end
     E.claim(col, run)
     for _, e in ipairs(run) do layout[#layout + 1] = e end
+    if name == "brine" then field = run end
   end
+  more_wells(col, layout, first, field)
   return true
 end
 
@@ -610,9 +664,9 @@ function A.design(col)
     local q = {}
     for k, v in pairs(col) do q[k] = type(v) == "table" and k ~= "cfg" and {} or v end
     local ok, why = draw(q, center, wet)
-    E.log{event = "aquilo", try = i, ok = ok, why = why, heat = q.heat, crossing = q.crossing, annexes = q.annex_count}
+    E.log{event = "aquilo", try = i, ok = ok, why = why, heat = q.heat, crossing = q.crossing, annexes = q.annex_count, wells = q.wells}
     if ok then
-      local score = (q.heat or 0) + 4 * (q.crossing or 0) - (q.annex_count or 0) * 150
+      local score = (q.heat or 0) + 4 * (q.crossing or 0) - (q.annex_count or 0) * 150 - 60 * ((q.wells or 1) - 1)
       if not best_score or score < best_score then best, best_score = q, score end
     end
   end
@@ -720,10 +774,19 @@ function A.tend(col)
         for _, fe in ipairs(col.furnace_ents or (col.furnace_ent and {col.furnace_ent} or {})) do
           if fe.e and fe.e.valid then list[#list + 1] = fe end
         end
-        local key_m = mod .. ":" .. #list
+        -- (the pump as well: all of it hangs on one well that gives less from day to day)
+        for _, k in ipairs{"brine", "brine2", "brine3"} do
+          local well = col.role[k]
+          if well and well.valid then list[#list + 1] = {n = well.name, x = well.position.x, y = well.position.y, e = well, well = true} end
+        end
+        local prod = not K.locked("productivity-module-2") and "productivity-module-2" or nil
+        local key_m = mod .. ":" .. #list .. (prod and "+" or "")
         if #list > 0 and col.cryo_mod ~= key_m then
           col.cryo_mod = key_m
-          E.modules(col, "cryo-speed", list, mod)
+          local thrift = {}
+          for _, e in ipairs(list) do if prod and A.thrift(e) > 0 then thrift[#thrift + 1] = e end end
+          E.modules(col, "cryo-speed", list, mod, nil, function(e) return prototypes.entity[e.n].module_inventory_size - (prod and A.thrift(e) or 0) end)
+          if #thrift > 0 then E.modules(col, "cryo-yield", thrift, prod, nil, A.thrift) end
         end
       end
     end
