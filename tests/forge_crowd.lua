@@ -26,4 +26,12 @@ c, l = run(180, true); assert(c == 0 and l == 0, "but not beyond the limit")
 c, l = run(105, true, 250); assert(l == 0, "no carriers for the freighter either")
 c, l = run(105, false); assert(c == 25 and l == 25, "with power to spare both grow")
 dim = nil; c, l = run(105, true); assert(c == 0 and l == 0, "nobody at all unless told so")
+-- The hangar asks for nobody any more once enough fly, also while power is short and the engineer away.
+local cleared = {}
+local section = {clear_slot = function(i) cleared[i] = true end}
+local st = {cfg = {plan_every = 30, bots = {strain = 0.45, step = 25, most = 600}}, hand = {away = true}, robots_up = true, held = true, tapped = {["flying-robot-frame"] = 1}, stock_seen = {},
+  queue = {}, active = {}, units = {}, fleet = {want = {["construction-robot"] = 260, ["logistic-robot"] = 250}},
+  hangar = {valid = true, get_requester_point = function() return {sections = {section}} end}}
+Fleet.robots(st, {available_construction_robots = 0, all_construction_robots = 258, available_logistic_robots = 9, all_logistic_robots = 251}, function() end)
+assert(cleared[2] and not cleared[1], "the order for carriers is taken back, the one for builders stands")
 print("crowd: ok")

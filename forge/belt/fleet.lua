@@ -248,6 +248,15 @@ function M.first(st, promote)
     end
   end
 end
+-- Takes back what the hangar asks for once that many fly.
+function M.enough(st, net)
+  local want = st.fleet and st.fleet.want
+  if not want or not (st.hangar and st.hangar.valid) then return end
+  local sec = st.hangar.get_requester_point().sections[1]
+  if not sec then return end
+  local have = {net.all_construction_robots, net.all_logistic_robots}
+  for i, n in ipairs{"construction-robot", "logistic-robot"} do if have[i] >= (want[n] or 0) then sec.clear_slot(i) end end
+end
 -- `strain`: how long every robot of a kind has been out while work was waiting, smoothed over some minutes.
 function M.robots(st, net, promote)
   local c = st.cfg.bots
@@ -258,6 +267,9 @@ function M.robots(st, net, promote)
   -- five were out from 770,000 to 1,035,000 with thirty boilers and forty engines still to place, and none was added all that time; with a hundred and eighty the shortage was over in 40,000. Off by default: with this and robot speed learnt before the silo two
   -- games out of two landed 47,000 and 56,000 ticks later than the same without.)
   local short = st.hand and st.held
+  -- (Before anything returns: the order of the hangar stood as it was for as long as power was short and the engineer away, and the inserter emptied the chest as fast as it was filled. One home had
+  -- two thousand and five hundred carriers instead of two hundred and fifty, and the kit for Gleba waited three hundred and thirty thousand ticks for its last fifteen.)
+  M.enough(st, net)
   if short and (st.hand.away or not st.fleet or st.fleet.want["construction-robot"] >= (c.dim or 0)) then return end
   local waiting = #st.queue + #st.active
   st.strain = st.strain or {["construction-robot"] = 0, ["logistic-robot"] = 0}
