@@ -222,7 +222,7 @@ local function swap(st, kind, list, to)
 end
 
 -- Between ore and rocket every row of the second bus gets productivity modules, once the inner planets are settled. That bus lives on one belt of iron, and what each step saves multiplies: a sixth
--- in the circuits, a sixth in the chips and an eighth in the silo. (With speed modules in their place the chip row worked half of the time and made no chip more.) Of the first kind, as the
+-- in the circuits and a sixth in the chips. (With speed modules in their place the chip row worked half of the time and made no chip more.) Of the first kind, as the
 -- second takes five chips and a quarter of the pace.
 local YIELD = {"c-processing/processing-unit", "c-structure/low-density-structure", "c-utility/utility-science-pack", "c-advanced/advanced-circuit", "c-circuit/electronic-circuit",
   "c-circuit/copper-cable", "c-advanced/copper-cable"}
@@ -371,7 +371,7 @@ local function prods(st)
       end
     end
   end
-  -- 4. All rows between ore and rocket, whatever is in them, and then the silos: three modules and one for speed, if there are two of them to keep up. (There only what is short of its number.)
+  -- 4. All rows between ore and rocket, whatever is in them. (Not the silos: what the ships load comes in bursts, and with three of these a rocket takes seven thousand ticks and not four.)
   local upto
   if #list == 0 and not space_busy and red >= 120 and thrifty(st) then
     item = PROD_MOD[1]
@@ -395,11 +395,7 @@ local function prods(st)
       end
       if #list > 0 then tag = key; break end
     end
-    local pair = st.silos and st.silos[2] and st.silos[2].valid and st.silos[1].valid
-    if #list == 0 and pair then
-      for _, m in ipairs(st.silos) do if few(m, 3) then list[#list + 1] = {n = m.name, x = m.position.x, y = m.position.y, e = m}; tag = "silo" end end
-    end
-    upto = function(e) local inv = e.e.get_module_inventory(); return (tag == "silo" and 3 or #inv) - inv.get_item_count(PROD_MOD[2]) end
+    upto = function(e) local inv = e.e.get_module_inventory(); return #inv - inv.get_item_count(PROD_MOD[2]) end
   end
   if #list > 0 then
     E.modules(st, "up-prod", list, item, tag, upto)
@@ -493,7 +489,7 @@ local function silo_mods(st)
     E.log{event = "grow", area = "silo", step = item, units = #list}
   end
 end
--- What rockets are made of, whenever home has none left of it: from its row upstream to whatever holds it back. (The labs were the only ones that asked. The row for blue chips made 1,230 in a hundred
+-- What rockets are made of, whenever home has little left of it: from its row upstream to whatever holds it back. (The labs were the only ones that asked. The row for blue chips made 1,230 in a hundred
 -- thousand ticks for three million ticks, twenty-four rockets, and got better machines, modules and red belts for nothing: it lacked red circuits, those lacked green ones, and those iron, of which the
 -- second bus had one line that never rested. Its drills and the pumps for its plastic had never been given a module.)
 -- The second kind of speed modules is left out: five chips each.
@@ -503,7 +499,7 @@ local function parts(st, open_line, power_up)
   local low = {}
   for item, key in pairs(PARTS) do
     local q = st.stock_seen and st.stock_seen[item] or 0
-    if q < 100 and st.areas[key] then low[#low + 1] = {q = q, item = item, a = st.areas[key]} end
+    if q < 300 and st.areas[key] then low[#low + 1] = {q = q, item = item, a = st.areas[key]} end
   end
   table.sort(low, function(p, q) if p.q ~= q.q then return p.q < q.q end return p.item < q.item end)
   local spent = {}

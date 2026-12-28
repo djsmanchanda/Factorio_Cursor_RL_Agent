@@ -10,7 +10,7 @@ local G = require("grow")
 local function row(x) return {key = "", kind = "c-structure", work = {{n = "assembling-machine-2", x = x, y = 0, recipe = nil}}, arms = {}, belts = {}, step = 0, busy = 0, miss = {}} end
 local a = row(1); a.key = "c-structure/low-density-structure"
 local st = {cfg = {upgrade = true, plan_every = 60, grow_blend = 1, grow_busy = 0.85, grow_every = 1e9}, t0 = 0, lab_up = true, hand = {}, crew_up = true, miles = {utility = 1}, queue = {1}, active = {}, learnt = 1,
-  units = {{kind = "belt", ents = {}}}, stock_seen = {["advanced-circuit"] = 100, ["processing-unit"] = 200, ["low-density-structure"] = 200, ["rocket-fuel"] = 200}, areas = {[a.key] = a}}
+  units = {{kind = "belt", ents = {}}}, stock_seen = {["advanced-circuit"] = 100, ["processing-unit"] = 300, ["low-density-structure"] = 300, ["rocket-fuel"] = 300}, areas = {[a.key] = a}}
 a.work[1].recipe = "low-density-structure"
 st.areas["c-structure"] = row(1)
 prototypes.recipe["low-density-structure"] = {ingredients = {}}
@@ -64,7 +64,7 @@ do
   local function go() log = nil; tick(game.tick + 7200); return log end
   assert(not go(), "the inner planets come first")
   st.trips[1] = {world = "vulcanus", step = "run", col = {landed = 1}}
-  st.stock_seen["processing-unit"], st.stock_seen["low-density-structure"], st.stock_seen["rocket-fuel"] = 150, 200, 200
+  st.stock_seen["processing-unit"], st.stock_seen["low-density-structure"], st.stock_seen["rocket-fuel"] = 300, 300, 300
   assert(not go(), "there are some")
   st.stock_seen["processing-unit"] = 0
   assert(go() and log.area == mine.key and log.part == "processing-unit" and log.step == "modules")
@@ -118,7 +118,7 @@ local st2 = {
     {kind = "c-rocketfuel", done = 100, ents = {{n = "assembling-machine-2", x = 20, y = 0, recipe = "rocket-fuel", e = fuel_e}}},
     {kind = "lab", done = 100, ents = {{n = "lab", x = 1, y = 0, e = lab_e}}},
   },
-  stock_seen = {["advanced-circuit"] = 200, ["processing-unit"] = 100, ["low-density-structure"] = 200, ["rocket-fuel"] = 200},
+  stock_seen = {["advanced-circuit"] = 200, ["processing-unit"] = 300, ["low-density-structure"] = 300, ["rocket-fuel"] = 300},
   areas = {},
 }
 storage.F = st2
@@ -159,7 +159,7 @@ do
   local P, C = "c-processing/processing-unit", "c-circuit/electronic-circuit"
   local st3 = {cfg = st2.cfg, t0 = 0, lab_up = true, hand = {}, crew_up = true, miles = {utility = 1}, queue = {}, active = {}, learnt = 0, units = {}, silo_mod_tier = 2,
     silo = machine("rocket-silo", silo1, 50), trips = {{world = "vulcanus", col = {landed = 1}}, {world = "gleba", step = "fly"}},
-    stock_seen = {["advanced-circuit"] = 200, ["processing-unit"] = 200, ["low-density-structure"] = 200, ["rocket-fuel"] = 200},
+    stock_seen = {["advanced-circuit"] = 200, ["processing-unit"] = 300, ["low-density-structure"] = 300, ["rocket-fuel"] = 300},
     areas = {[P] = area(P, "c-processing", "assembling-machine-3", 20, "processing-unit", 4), [C] = area(C, "c-circuit", "assembling-machine-2", 30, "electronic-circuit", 1),
       ["c-circuit"] = area("c-circuit", "c-circuit", "x", 1, nil, 0), ["c-processing"] = area("c-processing", "c-processing", "x", 1, nil, 0)}}
   st3.areas["c-circuit"].work, st3.areas["c-processing"].work = {}, {}
@@ -176,11 +176,8 @@ do
   st3.areas[C].work[1].n, green.name = "assembling-machine-2", "assembling-machine-2"
   st3.units, st3.queue = {}, {}
   assert(not go(), "the new machine is on its way")
-  st3.areas[C] = nil; assert(not go(), "one silo has to be quick")
-  st3.silos[2] = machine("rocket-silo", silo2, 60)
-  l = go(); assert(l.area == "silo" and l.units == 2)
-  silo1["productivity-module"], silo2["productivity-module"] = 3, 3; st3.units, st3.queue = {}, {}
-  assert(not go())
+  st3.areas[C] = nil; st3.silos[2] = machine("rocket-silo", silo2, 60)
+  assert(not go(), "silos have to be quick")
 end
 storage.F = nil
 print("ok")

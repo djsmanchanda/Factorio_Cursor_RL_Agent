@@ -211,8 +211,19 @@ end
 -- The first closed slot of a tap's chest, from when somebody at a bench wants what is in it by the hundred. (Plastic closed at two hundred bars, forty structures, and stood full for
 -- a hundred thousand ticks beside machines that wanted six hundred; green circuits at four hundred, twenty blue chips, while sixteen hundred were asked for.)
 local WIDE = {{"plastic-bar", 10, "low-density-structure"}, {"electronic-circuit", 7, "processing-unit"}}
+-- What rockets are made of, once every inner planet has sent packs: the ship to Aquilo takes forty launches in a burst and then none for seventy thousand ticks. (With eight launches in the chests the
+-- rows for them stood full in between, and the ship waited at home for more than a hundred thousand ticks each time.)
+local BANK = {{"processing-unit", 16}, {"low-density-structure", 31}, {"rocket-fuel", 48}}
+local function inner(st)
+  local n = 0
+  for _, t in ipairs(st.trips or {}) do if t.world ~= "aquilo" and t.step ~= "dead" then n = n + 1; if not t.first then return false end end end
+  return n > 0
+end
 local function widen(st)
-  for _, q in ipairs(WIDE) do
+  local list = {}
+  for _, q in ipairs(WIDE) do list[#list + 1] = q end
+  if inner(st) then for _, q in ipairs(BANK) do list[#list + 1] = {q[1], q[2], q[1]} end end
+  for _, q in ipairs(list) do
     local c = not K.locked(q[3]) and st.tap_chest[q[1]]
     if c and c.valid then
       local inv = c.get_inventory(defines.inventory.chest)

@@ -1195,7 +1195,9 @@ local function study(st)
   if game.tick % 60 >= st.cfg.plan_every then return end
   if st.hand then Hand.triggers(st) end
   if not (st.lab_up or Pilot.stands(st)) then return end
-  local goals = Config.research_goals(st)
+  local all = Config.research_goals(st)
+  local goals = Config.bullets(st, all, f.technologies)
+  if goals ~= st.goals_now then if st.goals_now and (goals ~= all or st.bullet_goals) then st.study_i = f.current_research and 0 or nil end; st.goals_now = goals end
   -- Packs from other planets come by the shipload. Labs that wait three minutes for the next one do something else for ten.
   st.stalled = st.stalled or {}
   local r, w = f.current_research, st.study_at

@@ -59,6 +59,8 @@ local function fission(ents, advance)
       if ore or e.x + w / 2 > 4 and e.x - w / 2 < 12 and e.y + h / 2 > 2 and e.y - h / 2 < 6 then table.remove(ents, i) end
     end
     put("cargo-bay", 4, 2, N); put("cargo-bay", 8, 2, N)
+    -- (and three more behind them: what the works out there are made of filled three flights of a hundred and seventy thousand ticks each)
+    for y = 2, 10, 4 do put("cargo-bay", 12, y, N) end
     -- (Its last machine makes most of the rockets, see `brew` in expedition.lua: the better kind with modules is three times as fast.)
     if not K.locked("automation-3") then for _, e in ipairs(ents) do if e.recipe == Ship.AMMO then e.n, e.mods = "assembling-machine-3", 4 end end end
   end

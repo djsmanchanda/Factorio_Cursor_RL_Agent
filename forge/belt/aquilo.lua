@@ -684,11 +684,17 @@ end
 -- one plant made nine hundred packs in a hundred thousand ticks, and then two made three hundred and fifty, standing still between the ships.)
 A.STEADY = {["holmium-plate"] = 300, ["solid-fuel"] = 60}
 function A.reserve(col)
-  local home, plant = col.armory and col.armory.home or {}, col.role and col.role[PACK]
-  if not (plant and plant.valid and (plant.products_finished or 0) > 0) then return home end
+  local home = col.armory and col.armory.home or {}
+  if not col.hot then return home end
   local all = {}
   for n, q in pairs(home) do all[n] = q end
   for n, q in pairs(A.STEADY) do all[n] = (all[n] or 0) + q end
+  -- (and the modules of the first plants with them. Asked for once the silo stood they came two flights later: the science plant worked without a pause at a third of its pace, 170 packs in a hundred
+  -- thousand ticks for four hundred thousand)
+  if not col.cryo_mod and not K.locked("speed-module-2") then
+    all["speed-module-2"] = 21
+    if not K.locked("productivity-module-2") then all["productivity-module-2"] = 6 end
+  end
   return all
 end
 
@@ -760,7 +766,7 @@ function A.tend(col)
   end
   -- Speed-module the cryogenic science chain once power annex 1 has steam (5.6 -> 20..40 Cryo SPM).
   -- Re-check when science2/lithium2 come online so deferred expansion plants also receive speed modules.
-  if not K.locked("speed-module") and col.silo and col.silo.valid then
+  if not K.locked("speed-module") then
     local mod = not K.locked("speed-module-2") and "speed-module-2" or "speed-module"
     local a1 = col.role.steam_a1_1
     local power_ok = (col.annex_count or 0) == 0 or (a1 and a1.valid and (a1.get_fluid_count("steam") > 0 or a1.energy > 0))

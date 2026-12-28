@@ -239,16 +239,24 @@ local function dispatch(st, o, view, X)
     schedule(o, t, X)
   end
   local sunny = o.big and not o.sunny and X.bright and X.bright(st)
-  if not o.big and dim(t.world) or sunny then
-    -- The wider guns and extra panels must be built before visiting a dimmer planet.
-    -- Reuse the same hub and request sections, including on a resumed small ship.
-    o.p.paused, o.big, o.step, o.sunny = true, true, "build", sunny or nil
-    order(st, view, o.out, {}, home(), nil, X)
-    order(st, view, o.back, {}, home(), nil, X)
+  if sunny then
+    -- (what it gets astern comes up on its ordinary calls, on a list of its own. Kept at home until all was there it waited four hundred and fifty thousand ticks for the last eight panels)
+    o.sunny = true
     local old = {}
     for _, e in ipairs(o.ents) do old[e.n .. e.x .. "," .. e.y] = e end
-    o.ents, o.tiles = Ship.plan(true, nil, sunny)
+    o.ents, o.tiles = Ship.plan(true, nil, true)
     for i, e in ipairs(o.ents) do o.ents[i] = old[e.n .. e.x .. "," .. e.y] or e end
+    S.solid(o.tiles)
+    S.lay(o.p, o.ents, o.tiles)
+    E.log{event = "liner", step = "grows", to = "sun"}
+  end
+  if not o.big and dim(t.world) then
+    -- The wider guns and extra panels must be built before visiting a dimmer planet.
+    -- Reuse the same hub and request sections, including on a resumed small ship.
+    o.p.paused, o.big, o.step = true, true, "build"
+    order(st, view, o.out, {}, home(), nil, X)
+    order(st, view, o.back, {}, home(), nil, X)
+    o.ents, o.tiles = Ship.plan(true)
     S.solid(o.tiles)
     S.lay(o.p, o.ents, o.tiles)
     E.log{event = "liner", step = "grows", to = t.world}
@@ -279,7 +287,8 @@ local function serve(st, o, X)
     end
   end
   -- (missing pieces are asked for at home only: over the colony that request would never be met)
-  o.p.hub.request_missing_construction_materials = here == home() and not busy(st)
+  local growing = o.sunny and next(S.missing(o.p)) ~= nil
+  o.p.hub.request_missing_construction_materials = here == home() and not busy(st) and not growing
   if here == home() then
     t = dispatch(st, o, view, X)
     if t and o.out_n ~= X.OUT then schedule(o, t, X) end
@@ -303,6 +312,7 @@ local function serve(st, o, X)
   if list["iron-plate"] == 0 then list["iron-plate"] = nil end
   for n, q in pairs(Ship.SPARE) do list[n] = q end
   for n, q in pairs(o.list or {}) do if n ~= "iron-plate" then list[n] = (list[n] or 0) + q end end
+  if growing and here == home() then for n, q in pairs(S.missing(o.p)) do list[n] = max(list[n] or 0, X.holds(view, n) + q) end end
   S.spare(o.ents, "iron-plate", o.list and o.list["iron-plate"] or 0)
   if here == home() then
     local want = S.missing(o.p)

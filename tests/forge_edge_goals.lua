@@ -20,6 +20,20 @@ g, at, st = goals({planets = all, edge = true}, true)
 assert(at[EDGE] == #g - 1 and at["planet-discovery-aquilo"] < at[EDGE], "the edge comes last, before the endless goal")
 assert(st.study_i == #g)
 assert(Config.research_goals(st) == g, "added once")
+-- Bullets take the place of the endless goal once Aquilo is found, up to their level, and are no goal of their own meanwhile.
+do
+  local B = Config.BULLETS
+  local tech = {[B] = {name = B, level = 8, prototype = {level = 7}}, ["planet-discovery-aquilo"] = {researched = false}}
+  local list = {"a", B, "b", "mining-productivity-3"}
+  local s = {cfg = {bullet_level = 9}}
+  assert(Config.bullets(s, list, tech) == list, "not before")
+  tech["planet-discovery-aquilo"].researched = true
+  local l = Config.bullets(s, list, tech)
+  assert(table.concat(l, ",") == "a,b," .. B and Config.bullets(s, list, tech) == l and not Config.past_goal(tech[B], l))
+  assert(Config.past_goal({name = "mining-productivity-3", level = 6, prototype = {level = 3}}, l), "what was begun waits")
+  tech[B].level = 10; assert(Config.bullets(s, list, tech) == list, "then the endless goal again")
+  tech[B].level = 7; assert(Config.bullets(s, list, tech) == list, "the first level is a goal like others")
+end
 g, at = goals({planets = all}, true)
 assert(not at[EDGE])
 g, at = goals({planets = {"vulcanus", "gleba"}, edge = true}, true)

@@ -198,6 +198,7 @@ M.defaults = {
   engine_reserve = true,                   -- electric engines for the silo before robots
   hopper_keep = 200,                       -- of each rocket part in the chest beside the silo
   parts_first = false,                     -- the rows for structures and rocket fuel before military science
+  bullet_level = 9,                        -- up to this level bullets come before the endless goal once Aquilo is found
   ship_panels = true,                      -- fourteen more solar panels on both supply ships once the inner planets have sent packs
   yield = true,                            -- productivity modules in every row of the second bus between ore and rocket, once the inner planets are settled
   silo_prod = false,                       -- productivity modules in the silos at home, not speed
@@ -280,6 +281,21 @@ end
 -- Repeatable technologies stay unresearched at the next level. Only the last goal is meant to repeat.
 function M.past_goal(t, goals)
   return t.name ~= goals[#goals] and t.level > t.prototype.level
+end
+-- Between the discovery of Aquilo and its first pack the labs only have the endless goal to fill the time. Two more levels for bullets come first there: each makes a magazine do half as much again.
+-- (Four levels of mining productivity went into those seven hundred thousand ticks, while every round trip to Aquilo took 2,200 magazines, most of them a hundred to a rocket: twenty-two launches.)
+M.BULLETS = "physical-projectile-damage-7"
+function M.bullets(st, goals, techs)
+  local t, way = techs[M.BULLETS], techs["planet-discovery-aquilo"]
+  if goals[#goals] == M.BULLETS or not (t and way and way.researched) or t.level <= t.prototype.level or t.level > (st.cfg.bullet_level or 0) then return goals end
+  local memo = st.bullet_goals
+  if not (memo and memo.of == goals) then
+    memo = {of = goals, list = {}}
+    for i = 1, #goals - 1 do if goals[i] ~= M.BULLETS then memo.list[#memo.list + 1] = goals[i] end end
+    memo.list[#memo.list + 1] = M.BULLETS
+    st.bullet_goals = memo
+  end
+  return memo.list
 end
 -- What the launchers have to have learnt before they meet the big asteroids. (With weapon speed three and explosives two one of those went through all four of them and
 -- then the hub; with these the same ship arrived without a scratch.)

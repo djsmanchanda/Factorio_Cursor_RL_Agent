@@ -32,7 +32,7 @@ local function check(nuclear)
     end end
     if e.n == "rocket-turret" then turrets = turrets + 1 end
     if e.n == "solar-panel" then panels = panels + 1 end
-    if e.n == "cargo-bay" then bays = bays + 1; assert(e.x % 2 == 0 and e.y % 2 == 0, "bays keep to even tiles"); assert(occ[key(e.x - 3, e.y - 1)] == (bays == 1 and "hub" or "cargo-bay"), "a bay stands at the hub or at another bay") end
+    if e.n == "cargo-bay" then bays = bays + 1; assert(e.x % 2 == 0 and e.y % 2 == 0, "bays keep to even tiles"); assert(occ[key(e.x - 3, e.y - 1)] == (bays == 1 and "hub" or "cargo-bay") or bays > 1 and occ[key(e.x - 1, e.y - 3)] == "cargo-bay", "a bay stands at the hub or at another bay") end
     if e.role then roles[e.role] = e end
   end
   assert(turrets == 4 and panels > 0)
@@ -52,7 +52,7 @@ local function check(nuclear)
       end
     end
   end
-  assert((roles.reactor ~= nil) == nuclear and bays == (nuclear and Ship.BAYS or 0))
+  assert((roles.reactor ~= nil) == nuclear and bays == (nuclear and Ship.BAYS + 3 or 0))
   if nuclear then
     assert(roles.water and roles.melt and roles.feed and roles.boiler and roles.turbine0)
     local inv = {get_item_count = function() return 3200 end}
