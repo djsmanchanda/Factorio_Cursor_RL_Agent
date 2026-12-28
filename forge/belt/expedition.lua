@@ -854,6 +854,9 @@ end
 -- Kinds that have reached a lab: from then on technologies that take them can be studied.
 local function arrive(st)
   drain(st)
+  -- (what nobody asked the pad for, and what rots in it, goes to the chests of the robots)
+  local point = st.pad_outer and st.pad and st.pad.valid and st.pad.get_requester_point()
+  if point and not point.trash_not_requested and C.can_clear(st.pad.logistic_network) then point.trash_not_requested = true; E.log{event = "pad", step = "clears itself"} end
   st.outer, st.outer_in = X.OUTER, st.outer_in or {}
   for n in pairs(X.OUTER) do if not st.outer_in[n] then
     for _, l in pairs(E.surface().find_entities_filtered{name = {"lab", "biolab"}}) do if l.get_item_count(n) > 0 then st.outer_in[n] = game.tick; E.log{event = "milestone", name = n}; break end end
@@ -1564,6 +1567,7 @@ function X.short(st, pack)
   return X.hoard(st, pack) and on_pad(st, pack) + holds(st, pack) + (o and o.p and o.p.valid and holds({ship = o}, pack) or 0) < PACK_LOAD
 end
 local function demand(st, pack)
+  if pack == "agricultural-science-pack" and not X.eats(st) then return 0 end
   if not (st.pad and st.pad.valid) then return PACK_LOAD end
   local cap_n = (pack == "cryogenic-science-pack" or pack == "agricultural-science-pack") and PACK_LOAD or X.hoard(st, pack) and 2 * PACK_LOAD or 400
   -- (belts and labs have had all they take when the pad keeps its four hundred: sixteen hundred more of Vulcanus were fetched while two hundred lay on Fulgora that the last
@@ -1574,17 +1578,27 @@ end
 -- Do the labs stand without this pack, and none is on its way? (`st.bare`, control.lua: the share of them that hold none.) Then a small load is worth a flight.
 local SMALL = 50
 function X.starved(st, pack)
+  if pack == "agricultural-science-pack" and not X.eats(st) then return false end
   if not (st.bare and (st.bare[pack] or 0) >= 0.3 and st.outer_in and st.outer_in[pack]) or on_pad(st, pack) >= SMALL then return false end
   local o = st.liner
   local coming = holds(st, pack) + (o and o.p and o.p.valid and holds({ship = o}, pack) or 0)
   return coming < SMALL
 end
+-- Is there a study that takes Gleba's packs? Until Aquilo is found, and from the day its own packs come: every one in between only rots. (Both ships brought nineteen thousand of them meanwhile. What was
+-- left of those filled the landing pad to its last slot with four thousand pieces of rot, later loads went into chests no arm takes them from, and the labs stood without any beside thirty thousand.)
+local AGRI, COLD = "agricultural-science-pack", "cryogenic-science-pack"
+function X.eats(st)
+  local f = E.force and E.force()
+  local t = f and f.technologies and f.technologies["planet-discovery-aquilo"]
+  if not t or type(t) == "number" or not t.researched then return true end
+  for _, q in ipairs(st.trips or {}) do if q.world == "aquilo" and q.col and (q.col.stock_seen and q.col.stock_seen[COLD] or 0) > 0 then return true end end
+  return (st.received and st.received[COLD] or 0) > 0 or holds(st, COLD) > 0
+end
 -- Gleba's packs rot from the hour they are made, and the labs stood without any for two thirds of the way to Aquilo while six to twelve hundred lay there: of 12,700 packs that arrived two and a half
 -- did the work of one. So while labs ran out of them not long ago both ships go there, one behind the other, each with what there is. (Not to a colony whose rocket waits for the engineer.)
-local AGRI = "agricultural-science-pack"
 function X.rots(st, t)
   local s = st.ship
-  return t.world == "gleba" and t.first and t.col and t.col.silo and t.col.silo.valid and not (s and s.pick and st.trips[s.pick] == t)
+  return t.world == "gleba" and X.eats(st) and t.first and t.col and t.col.silo and t.col.silo.valid and not (s and s.pick and st.trips[s.pick] == t)
     and st.bare_t and game.tick - (st.bare_t[AGRI] or -1e9) < 40000 or false
 end
 -- What has really come down: whatever leaves the hold of a ship over home. Production and loads say little, as packs travel to and fro in a full hold.

@@ -408,6 +408,11 @@ elseif case == "delivery" then
     st.trips[2].first = 1; assert(X.hoard(st, EM) and X.short(st, EM) and not X.hoard(st, V))
     cargo[EM] = 800; assert(not X.short(st, EM), "a load is on its way"); cargo[EM] = 0
     found.researched = true; assert(not X.hoard(st, EM))
+    -- Nobody takes Gleba's packs between that day and the first of Aquilo's own.
+    farm.first, st.bare_t, st.bare[ag], st.outer_in[ag] = 1, {[ag] = game.tick}, 1, 1
+    assert(not X.eats(st) and not X.rots(st, farm) and not X.starved(st, ag))
+    st.trips[3] = {world = "aquilo", col = {stock_seen = {["cryogenic-science-pack"] = 10}}}
+    assert(X.eats(st) and X.rots(st, farm) and X.starved(st, ag)); st.trips[3], st.bare_t = nil, nil
     E.force, lying[EM] = was, 0
   end
   -- What comes down over home is counted once, whatever stays in the hold.

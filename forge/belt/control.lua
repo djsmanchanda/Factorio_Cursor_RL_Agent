@@ -1341,6 +1341,8 @@ local function study(st)
     for _, w in ipairs(st.cfg.planets or {}) do bound = bound or w == "aquilo" end
     far = bound and not far.researched
   end
+  -- And again from the day Aquilo's packs come: ten kinds go into every study that is left, and what fills the time takes none of the two scarce ones.
+  local last = st.received and (st.received["cryogenic-science-pack"] or 0) > 0
   local unfinished_goal = false
   for i = 1, #goals - 1 do
     local gt = f.technologies[goals[i]]
@@ -1364,6 +1366,9 @@ local function study(st)
     end
     -- (faster robots are not among them any more. The packs lay full on their belt from the second planet to the last, two thousand of them, while everything that goes up in a rocket was carried by
     -- robots half as fast as four hundred of those would have made them)
+    if last and unfinished_goal and not goal_road()[t.name] then
+      for _, g in pairs(t.research_unit_ingredients) do if g.name == "utility-science-pack" or g.name == "production-science-pack" then return true end end
+    end
     if not far or t.name == "logistic-system" or t.name == "physical-projectile-damage-6" or t.name == "worker-robots-speed-3" or t.name == "worker-robots-speed-4" then return false end
     -- Stop endless mining productivity past level 4 from burning scarce purple packs before Aquilo is discovered.
     if t.name == "mining-productivity-3" and (t.level or 0) >= 5 then return true end
