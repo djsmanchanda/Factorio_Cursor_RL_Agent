@@ -37,6 +37,10 @@ st.ship.p.space_location, st.ship.to = {name = "nauvis"}, "vulcanus"
 L.tick(st, X); assert(not next(asked.nauvis), "one silo: the hauler's load goes first")
 st.twin = {e = {valid = true}}
 L.tick(st, X); assert(asked.nauvis.thruster == 1, "with a second silo it does not wait for that")
+st.trips[2] = {world = "fulgora", step = "kit"}
+L.tick(st, X); assert(not next(asked.nauvis), "a landing kit goes before it, second silo or not")
+st.trips[2] = nil
+L.tick(st, X); assert(asked.nauvis.thruster == 1, "and then it goes on")
 st.twin, st.ship.p.space_location, st.ship.to = nil, nil, nil
 gone = {}
 L.tick(st, X); assert(not next(asked.nauvis) and st.liner.step == "run" and #st.liner.p.schedule.records == 2 and L.serves(st, st.trips[1]) and not L.serves(st, {}), "two stops for good")

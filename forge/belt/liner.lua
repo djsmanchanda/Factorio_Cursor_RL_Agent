@@ -23,6 +23,10 @@ local function busy(st)
   local s = st.ship
   return st.silo.use_transitional_requests == false or s and s.p and s.p.valid and at(s) == home() and s.route and s.to ~= home() or false
 end
+-- Is a landing kit going up? The hauler has no route then, so between two of its rockets the silo looks free, and this ship slipped its own orders into every gap: from the same save the kit for Fulgora
+-- was aboard after 107,000 ticks when it kept still, and not after 189,000 when it ordered by name beside it.
+local KIT = {kit = true, board = true, ride = true, wait = true}
+local function kitting(st) for _, t in ipairs(st.trips or {}) do if KIT[t.step] then return true end end return false end
 -- What the mall has ready for it on the ground.
 local function ground(st, want)
   -- A paused liner cannot spend its reservation while a manual load owns
@@ -394,7 +398,7 @@ function L.tick(st, X)
     o.out = o.out or {}
     local view = {ship = o, silo = st.silo, silos = st.silos, cfg = st.cfg}
     local two = st.twin and st.twin.e and st.twin.e.valid
-    if next(want) and st.silo.use_transitional_requests ~= false and (two or not busy(st)) then
+    if next(want) and st.silo.use_transitional_requests ~= false and (two or not busy(st)) and not kitting(st) then
       o.all = want
       -- (half a rocket of a kind, or all that is missing of it, and as it is only at the very end: pieces of platform come out of the workshop one by one, and six rockets went up with four to twenty-eight)
       local mass, least = 0, {}
