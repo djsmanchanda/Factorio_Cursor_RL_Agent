@@ -257,6 +257,7 @@ function M.enough(st, net)
   local have = {net.all_construction_robots, net.all_logistic_robots}
   for i, n in ipairs{"construction-robot", "logistic-robot"} do if have[i] >= (want[n] or 0) then sec.clear_slot(i) end end
 end
+M.MORE = 600
 -- `strain`: how long every robot of a kind has been out while work was waiting, smoothed over some minutes.
 function M.robots(st, net, promote)
   local c = st.cfg.bots
@@ -328,10 +329,13 @@ function M.robots(st, net, promote)
   -- Before the rocket silo stands, allow moderate robot growth (up to 160) once frames or surplus engines exist so bus-2 and silo construction don't stall at 60 bots.
   local pre_silo = st.hand and not (st.silo and st.silo.valid) and not K.locked("rocket-silo")
   local cap = pre_silo and min(c.most, 160) or c.most
+  -- (Carriers above that once the second bus has its block. Six hundred was the end of it at two million ticks; from 3.4 million on not one was free for a third to nine tenths of the time, and all that ships, benches
+  -- and silos wait for came by them: a ship for Aquilo hung over home for 258,000 ticks with everything on its list in the chests, beside a thousand electric engines nobody used.)
+  local more = {["logistic-robot"] = st.block_t and not pre_silo and M.MORE or 0}
   if pre_silo and not st.tapped["flying-robot-frame"] and (st.stock_seen["electric-engine-unit"] or 0) < 25 then return end
   for _, n in ipairs(short and {"construction-robot"} or {"construction-robot", "logistic-robot"}) do
     st.strain[n] = st.strain[n] + ((out[n] and 1 or 0) - st.strain[n]) * 0.02
-    if st.strain[n] > c.strain and have[n] >= f.want[n] and f.want[n] < cap then
+    if st.strain[n] > c.strain and have[n] >= f.want[n] and f.want[n] < cap + (more[n] or 0) then
       if st.hand and not st.hand.away then
         local p = st.ports[1]
         f.want[n] = f.want[n] + c.step; st.strain[n] = 0

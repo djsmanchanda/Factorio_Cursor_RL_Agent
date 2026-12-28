@@ -1376,7 +1376,7 @@ local function study(st)
   -- And again from the day Aquilo is found: ten kinds of packs go into every study that is left, and what fills the time until Aquilo's own come takes none of the two scarce ones. They are laid by for the
   -- end instead (`store` in grow.lua). Only what makes the labs or the robots better goes on.
   local last = st.hand and f.technologies["planet-discovery-aquilo"] and f.technologies["planet-discovery-aquilo"].researched
-  local HELPS = {["research-speed-5"] = true, ["worker-robots-storage-2"] = true, ["automation-3"] = true}
+  local HELPS = {["research-speed-5"] = true, ["worker-robots-storage-2"] = true, ["automation-3"] = true, ["worker-robots-storage-3"] = true, ["worker-robots-speed-5"] = true}
   local unfinished_goal = false
   for i = 1, #goals - 1 do
     local gt = f.technologies[goals[i]]
@@ -1479,6 +1479,9 @@ local function study(st)
     end
     if pick and take(pick, -1) then return end
   end
+  -- The labs have next to nothing to do from the day Aquilo is found until its packs come, half a million ticks: robots that carry four things and not three, and a quarter faster, for two hundred utility packs each.
+  -- (In the first of those ticks: the ship, its kit and the one for the Edge all wait for robots.)
+  if last and st.cfg.robots_last ~= false then for _, n in ipairs{"worker-robots-storage-3", "worker-robots-speed-5"} do if open(n, true) and take(n, -1) then return end end end
   for i, n in ipairs(goals) do
     -- (what waits for its packs is asked again as soon as they are there)
     if i < #goals and (not st.studied[i] or st.hand and not f.technologies[n].researched) then
