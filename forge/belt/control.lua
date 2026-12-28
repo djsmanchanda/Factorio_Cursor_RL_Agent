@@ -1222,7 +1222,11 @@ local function study(st)
       -- (and what for: as soon as most labs hold that again it goes on)
       st.stalled_for = st.stalled_for or {}
       st.stalled_for[r.name] = nil
-      for _, q in pairs(r.research_unit_ingredients) do if X.OUTER[q.name] and st.bare and (st.bare[q.name] or 0) >= 0.3 then st.stalled_for[r.name] = q.name end end
+      for _, q in pairs(r.research_unit_ingredients) do if X.OUTER[q.name] and st.bare and (st.bare[q.name] or 0) >= 0.3 then
+        st.stalled_for[r.name] = q.name
+        st.stalled_at = st.stalled_at or {}
+        st.stalled_at[r.name] = st.received and st.received[q.name] or 0
+      end end
       if st.studied[st.study_i] then st.studied[st.study_i] = nil end
       f.research_queue = {}
       break
@@ -1294,7 +1298,12 @@ local function study(st)
       st.bare[n] = valid_n > 0 and bare / valid_n or nil
       if (st.bare[n] or 0) >= 0.3 then st.bare_t = st.bare_t or {}; st.bare_t[n] = game.tick end
     end
-    for name, n in pairs(st.stalled_for or {}) do if (st.bare[n] or 1) < 0.3 then st.stalled[name], st.stalled_for[name] = nil, nil end end
+    -- (Or as soon as a load of it has come down. An arm gives a lab only what the study of the moment takes: with none running no lab ever held any again, and two thousand packs lay on the pad and rotted
+    -- until the ten minutes were over.)
+    for name, n in pairs(st.stalled_for or {}) do
+      local landed = (st.received and st.received[n] or 0) - (st.stalled_at and st.stalled_at[name] or 1e9)
+      if (st.bare[n] or 1) < 0.3 or landed >= 50 then st.stalled[name], st.stalled_for[name] = nil, nil end
+    end
     if f.current_research and parched(f.current_research) then resume = f.current_research.name; f.research_queue = {}; st.study_i, st.study_wait = nil, nil end
   end
   -- the endless goal at the end of the list, or an extra, fills the time until something better can start
