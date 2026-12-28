@@ -236,6 +236,16 @@ do
   assert(made == 2, "of a hundred and five, sixty are the nest's: " .. tostring(made)); left.bioflux, game.tick, st.capture.food = 240, was, nil; plan()
 end
 tech.biolab, tech["effect-transmission"] = {researched = true}, {researched = true}
+do   -- the row is known and does not work yet: bioflux before packs, and by the half hundred
+  local silo = {valid = true, rocket_silo_status = defines.rocket_silo_status.rocket_ready}
+  local t = {world = "gleba", first = 1, col = {silo = silo, stock_seen = {bioflux = 45}}}
+  local b, none = st.biolabs, function() return 0 end
+  local want, lies = b.want, b.lies
+  b.want, b.lies = 300, game.tick
+  assert(B.urgent(st) and B.pick(st, t, none, 900).amount == 45)
+  st.bio_on = 1; assert(not B.urgent(st) and not B.pick(st, t, none, 900)); st.bio_on = nil
+  b.want, b.lies = want, lies
+end
 left["capture-robot-rocket"], left.bioflux, left.lab, left["refined-concrete"], left["uranium-235"], left["uranium-fuel-cell"] = 12, 0, 6, 200, 18, 100
 assert(plan() == "fetch eggs" and st.capture.eggs == 60)
 left["uranium-fuel-cell"] = 50; assert(plan() == "reserve nuclear fuel"); left["uranium-235"] = 23; assert(plan() == "fetch eggs", "the ore for fifty more is as good")

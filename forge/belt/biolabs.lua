@@ -33,6 +33,10 @@ function B.allowed(st, name)
   return st.biolabs and st.biolabs.goal == name
 end
 
+-- The biolab is known and the row does not work yet: Gleba's packs are of no use to anybody (`B.hold`), and two rockets for every lab are all that is waited for. (Bioflux came as science left some:
+-- the fourth lab stood 206,000 ticks after the study.)
+local function urgent(st) return st.cfg.biolabs_early and known(LAB) and not st.bio_on and not known("planet-discovery-aquilo") or false end
+B.urgent = urgent
 -- Gleba already drains spoiled items from the bioflux chamber into a provider.
 -- Leave that filter in place. Allow a second one only with both consumers
 -- supplied and a full craft in reserve. Never move inventory in script.
@@ -74,6 +78,7 @@ local function stage(st, b)
       and live(r.rich) and r.rich.get_item_count(FLUX) >= 5
       and live(r.science) and r.science.get_item_count(FLUX) >= 2
       and r.flux.get_output_inventory().get_item_count(FLUX) >= (st.cfg.biolabs_early and 3 or 8)   -- (at eight it let go of forty-four in sixty thousand ticks; the row takes three hundred and sixty)
+    supply = supply or urgent(st) and live(r.flux) and a.pickup_target == r.flux and live(a.drop_target) and not c.cold_t and not c.egg_t
     a.set_filter(2, supply and FLUX or nil)
     b.tap = supply and "collecting" or "reserved for colony"
     return
@@ -93,9 +98,9 @@ function B.pick(st, t, holds, science)
   local b = st.biolabs
   if not b or (b.want or 0) <= 0 then return end
   -- (packs come first, but not every time: there are always two hundred of them, and a full order of bioflux lay there for 210,000 ticks)
-  if science >= 200 and not B.overdue(st) then return end
+  if science >= 200 and not B.overdue(st) and not urgent(st) then return end
   local n = min(b.want - holds(st, FLUX), t.col.stock_seen[FLUX] or 0)
-  if n >= min(FEED, b.want) then return {name = FLUX, target = holds(st, FLUX) + n, amount = n} end
+  if n >= min(urgent(st) and 40 or FEED, b.want) then return {name = FLUX, target = holds(st, FLUX) + n, amount = n} end
 end
 
 function B.overdue(st) local b = st.biolabs; return b and b.lies and game.tick - b.lies > (st.cfg.biolabs_early and 6000 or 18000) or false end
