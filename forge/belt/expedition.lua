@@ -1648,9 +1648,11 @@ local function on_pad(st, pack) return st.pad and st.pad.valid and st.pad.get_in
 -- The way to Aquilo takes three thousand of Fulgora's packs in its last study alone, and those keep: they are laid by from the day all inner planets send some. (With both ships at Gleba two loads came in
 -- six hundred thousand ticks. The labs did other things, and Gleba's own packs rotted beside them.) `short`: is a load of it worth the next flight?
 local STATIC = "electromagnetic-science-pack"
+-- (Those of Vulcanus in the last study only: a thousand lay at home from the first landing on, and that study took a few more than it. It stood at 99 % for 41,000 ticks, with eight thousand of them ready there.)
 function X.hoard(st, pack)
-  local f = pack == STATIC and E.force and E.force()
+  local f = (pack == STATIC or pack == "metallurgic-science-pack") and E.force and E.force()
   local t = f and f.technologies and f.technologies["planet-discovery-aquilo"]
+  if pack ~= STATIC then local last = t and f.technologies["rocket-turret"]; if not (last and last.researched) then return false end end
   return t and not t.researched and X.bright(st) or false
 end
 function X.short(st, pack)

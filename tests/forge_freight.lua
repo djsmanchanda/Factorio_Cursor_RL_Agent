@@ -433,7 +433,10 @@ elseif case == "delivery" then
     st.trips = {{world = "fulgora", first = 1}, {world = "gleba"}}; assert(not X.short(st, EM), "Gleba has sent none yet")
     st.trips[2].first = 1; assert(X.hoard(st, EM) and X.short(st, EM) and not X.hoard(st, V))
     cargo[EM] = 800; assert(not X.short(st, EM), "a load is on its way"); cargo[EM] = 0
-    found.researched = true; assert(not X.hoard(st, EM))
+    local last = {researched = true}
+    E.force = function() return {technologies = {["planet-discovery-aquilo"] = found, ["rocket-turret"] = last}} end
+    assert(X.hoard(st, V), "and those of Vulcanus while Aquilo is the only study left")
+    found.researched = true; assert(not X.hoard(st, EM) and not X.hoard(st, V))
     -- Nobody takes Gleba's packs between that day and the first of Aquilo's own.
     farm.first, st.bare_t, st.bare[ag], st.outer_in[ag] = 1, {[ag] = game.tick}, 1, 1
     assert(not X.eats(st) and not X.rots(st, farm) and not X.starved(st, ag))
