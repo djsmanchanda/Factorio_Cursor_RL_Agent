@@ -1895,6 +1895,8 @@ local function line(st)
     st.standing = {{"barrel", 4}, {"iron-stick", 64}}
     for n, k in pairs(s.all or {}) do local q = k - (held[n] or 0); if q > 0 then st.standing[#st.standing + 1] = {n, q} end end
     table.sort(st.standing, function(a, b) return a[1] < b[1] end)
+    -- (what its own machine still makes rockets of is written anew as they are made: without plates it hung over home for three hundred thousand ticks, seventy-five short)
+    if t.world == "aquilo" and s.polar and s.all and brewed(st) > 0 then batch(st, s.all, s.load["iron-plate"] or 0) end
     -- waits for its orders, but not for ever; for what the colony cannot go on without, twice as long. A silo is of no use before its last slab is
     -- there: for that alone it flies once, full, instead of five times with a few rockets' worth.
     local full, most = true, true
@@ -2375,6 +2377,12 @@ function X.report(st)
   if hub(st) and s.step == "ready" then
     o.guns = {}
     for _, t in pairs(s.p.surface.find_entities_filtered{type = "ammo-turret"}) do o.guns[#o.guns + 1] = t.get_inventory(defines.inventory.turret_ammo).get_item_count() end
+  end
+  -- (a ship that has waited at home for long: what its hub asks for, and how few are enough)
+  if s.home_t and game.tick - s.home_t > 40000 and hub(st) and s.m_section then
+    local sec = manual_section(hub(st).get_requester_point(), s.m_section)
+    o.asks = {}
+    for i = 1, sec and s.slots or 0 do local f = sec.get_slot(i); if f and f.value then o.asks[f.value.name] = {f.min, f.minimum_delivery_count} end end
   end
   o.trips, o.liner, o.polar_yard = {}, Liner.report(st), PolarYard.report(st)
   if Exports.enabled(st) then

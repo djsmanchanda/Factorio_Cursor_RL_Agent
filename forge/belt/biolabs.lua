@@ -10,10 +10,13 @@ local MIN_LABS = 4               -- four with two beacons each out-research the 
 local OWN = {AG, "electromagnetic-science-pack", "cryogenic-science-pack", "metallurgic-science-pack"}
 local floor, min, max, ceil = math.floor, math.min, math.max, math.ceil
 local function target(st) return max(1, st.cfg.biolabs_count or 6) end
+-- What the nest still wants: a stack before the first shot, sixty pieces more whenever it has less than an hour's food. (Fed once with forty it went wild again after 165,000 ticks, five minutes of
+-- lab time before the first biolab was known, and nobody had ordered any for it.)
+local function food(st) local left = Capture.fuel(st); return not left and FEED or left < 60 and 60 or 0 end
 -- Bioflux for the shot, two rockets a lab and the nest's food, less what is made of it already.
 local function owed(st, b)
   local rockets = (b.captured and 0 or 1) + 2 * max(0, target(st) - (b.made or 0)) - (b.rockets or 0)
-  return 20 * max(0, rockets) + (st.capture and st.capture.fed and 0 or FEED)
+  return 20 * max(0, rockets) + food(st)
 end
 B.owed = owed
 local function live(x) return x and x.valid end
@@ -61,6 +64,7 @@ local function stage(st, b)
     local c = t.col
     local r = c.role
     b.gleba = c.stock_seen[FLUX] or 0
+    b.lies = b.gleba >= min(FEED, b.want) and (b.lies or game.tick) or nil
     if b.gleba >= b.want then b.tap = "waiting for a ship"; return close(st) end
     if not live(st.bio_arm) then st.bio_arm = tap(c) end
     local a = st.bio_arm
@@ -82,14 +86,16 @@ end
 -- shipment due. This is never a reason to send a ship or delay the refit.
 function B.pick(st, t, holds, science)
   if not st.cfg.biolabs or not Exports.on(st.cfg) or t.world ~= "gleba" or not t.first
-    or (not st.cfg.biolabs_early and not st.ship.polar) or st.ship.pick or science >= 200 or not live(st.bio_pad) or st.bio_pad ~= st.pad
+    or (not st.cfg.biolabs_early and not st.ship.polar) or st.ship.pick or not live(st.bio_pad) or st.bio_pad ~= st.pad
     or game.tick < (t.export_retry or 0) then return end
   local silo = t.col.silo
   if not live(silo) or silo.rocket_silo_status ~= defines.rocket_silo_status.rocket_ready then return end
   local b = st.biolabs
   if not b or (b.want or 0) <= 0 then return end
-  local n = b.want - holds(st, FLUX)
-  if n > 0 and (t.col.stock_seen[FLUX] or 0) >= n then return {name = FLUX, target = b.want, amount = n} end
+  -- (packs come first, but not every time: there are always two hundred of them, and a full order of bioflux lay there for 210,000 ticks)
+  if science >= 200 and not (b.lies and game.tick - b.lies > 18000) then return end
+  local n = min(b.want - holds(st, FLUX), t.col.stock_seen[FLUX] or 0)
+  if n >= min(FEED, b.want) then return {name = FLUX, target = holds(st, FLUX) + n, amount = n} end
 end
 
 -- The liner calls at Gleba anyway and never flies for this alone.
@@ -351,10 +357,11 @@ local function progress(st, b, needs, left, pressed)
   if not known("effect-transmission") then b.goal = "effect-transmission" end
   if not known(LAB) then b.goal = LAB end
   -- What does not age is laid in while that is studied: eggs come last, for as many labs as the rest is there for.
-  if b.rockets < 2 * rest and b.bioflux >= 20 then order(ROCKET, 2 * rest) end
+  if b.rockets < 2 * rest and b.bioflux >= 20 + food(st) then order(ROCKET, 2 * rest) end
   if count("lab") < rest then order("lab", rest) end
   if not known(LAB) then return "research biolab" end
-  if b.cells < 100 then return "reserve nuclear fuel" end
+  -- (home keeps fifty cells and no more: the ore for the others counts, one piece of uranium-235 for ten. Waited for as cells they never came, with ninety-two pieces lying there)
+  if b.cells + 10 * max(0, b.uranium - 3 * rest) < 100 then return "reserve nuclear fuel" end
   local n = min(rest, floor(b.rockets / 2), floor(b.uranium / 3), floor(count("refined-concrete") / 25), count("lab"), 10)
   b.ready = n
   if n == 0 then

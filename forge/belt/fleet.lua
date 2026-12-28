@@ -255,9 +255,10 @@ function M.robots(st, net, promote)
   local frames = st.tapped["flying-robot-frame"] or st.hand and st.shop and st.shop.x and (st.stock_seen["electric-engine-unit"] or 0) >= 5
   if not c or st.hand and not st.robots_up or not frames or game.tick % 60 >= st.cfg.plan_every then return end
   -- A hundred robots draw as much as a hundred furnaces, and the boilers are behind already. (Builders up to `dim` all the same: the boilers were what waited for them. In one opening a hundred and
-  -- five were out from 770,000 to 1,035,000 with thirty boilers and forty engines still to place, and none was added all that time; with a hundred and eighty the shortage was over in 40,000.)
+  -- five were out from 770,000 to 1,035,000 with thirty boilers and forty engines still to place, and none was added all that time; with a hundred and eighty the shortage was over in 40,000. Off by default: with this and robot speed learnt before the silo two
+  -- games out of two landed 47,000 and 56,000 ticks later than the same without.)
   local short = st.hand and st.held
-  if short and (st.hand.away or not st.fleet or st.fleet.want["construction-robot"] >= (c.dim or 180)) then return end
+  if short and (st.hand.away or not st.fleet or st.fleet.want["construction-robot"] >= (c.dim or 0)) then return end
   local waiting = #st.queue + #st.active
   st.strain = st.strain or {["construction-robot"] = 0, ["logistic-robot"] = 0}
   local out = {["construction-robot"] = net.available_construction_robots == 0 and #st.active > 6, ["logistic-robot"] = net.available_logistic_robots == 0 and waiting > 0}

@@ -44,8 +44,10 @@ function C.choose(st, j, from)
 end
 
 -- Paid items only: out of chests the engineer may visit.
+-- (What lies nowhere is looked for every five seconds. A look goes through every chest there is: done every tick, while the first bioflux was still on Gleba, it slowed a whole game to a tenth.)
 local function fetch(st, h, A, kit)
   local now = game.tick
+  if now < (st.capture.look_t or 0) then return false, "nothing yet" end
   for n, q in pairs(kit) do
     local lack = q - A.count(h, n)
     if lack > 0 then
@@ -57,7 +59,7 @@ local function fetch(st, h, A, kit)
           if not best or d < bd then best, bd = o, d end
         end
       end
-      if not best then return false, n end
+      if not best then st.capture.look_t = now + 300; return false, n end
       if bd > 8 then
         if not h.goal then A.go(st, h, best.x, best.y, 7) end
         A.walk(st, h)
@@ -107,7 +109,7 @@ local function drop(st, h, A, j, why)
   if h.goal then A.halt(h); h.goal = nil end
   j.fails = (j.fails or 0) + 1
   say(j, "find", {why = why, fails = j.fails})
-  j.x, j.y, j.e = nil, nil, nil
+  j.x, j.y, j.e, j.fed, j.food = nil, nil, nil, nil, nil
   j.rest = game.tick + (j.fails >= 4 and 36000 or 600)
 end
 -- The gun that was in hand comes back afterwards. Nothing is loaded that was not paid for.
@@ -262,6 +264,8 @@ function C.tick(st, h, A)
   j.hp = h.c.health
   return STEP[j.step](st, h, A, j) and true or false
 end
+-- Minutes of food left in the nest, one piece a minute. nil before the first meal.
+function C.fuel(st) local j = st.capture; return j and j.fed and max(0, (j.food or 100) - (game.tick - j.fed) / 3600) end
 function C.start(st) if not st.capture then st.capture = {step = "find", look = 700, bad = {}, t = game.tick} end end
 function C.tame(st) local j = st.capture; return j and live(j.e) and j.e.name == NEST or false end
 return C

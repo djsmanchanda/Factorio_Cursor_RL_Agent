@@ -202,9 +202,29 @@ st.capture.fed, st.capture.e, st.capture.step = 1, {valid = true, name = "captiv
 left["capture-robot-rocket"], left.bioflux = 0, 240
 assert(plan() == "research biolab" and B.first(st) == "biolab" and st.biolabs.want == 0, "the bill is paid: " .. st.biolabs.want)
 assert(needs[1][1][2] == 12)
+-- An hour before the nest runs out sixty pieces are ordered for it, and no rocket is made of the last ones.
+do
+  local was = game.tick
+  st.capture.food, game.tick = 40, was + 60; plan(); assert(st.biolabs.want == 60 and Capture.fuel(st) < 41, "what lies here is for the rockets")
+  left.bioflux = 0; plan(); assert(st.biolabs.want == 60 + 20 * 12, "food for the nest as well: " .. st.biolabs.want)
+  left.bioflux = 60; plan(); for _, q in ipairs(needs) do assert(q[1][1] ~= "capture-robot-rocket", "its food is not for rockets") end
+  st.capture.food, game.tick, left.bioflux = nil, was, 240; plan()
+  -- Packs lie on Gleba all the time: after five minutes a full order of bioflux gets its rocket all the same.
+  local silo = {valid = true, rocket_silo_status = defines.rocket_silo_status.rocket_ready}
+  local t = {world = "gleba", first = 1, col = {silo = silo, stock_seen = {bioflux = 130}}}
+  local b, have = st.biolabs, function() return 0 end
+  local want, lies = b.want, b.lies
+  b.want, b.lies = 300, game.tick
+  assert(not B.pick(st, t, have, 900) and B.pick(st, t, have, 0).amount == 130)
+  b.lies = game.tick - 18001; assert(B.pick(st, t, have, 900).amount == 130)
+  t.col.stock_seen.bioflux = 60; assert(not B.pick(st, t, have, 0), "a handful is not worth it")
+  b.want, b.lies = want, lies
+end
 tech.biolab, tech["effect-transmission"] = {researched = true}, {researched = true}
 left["capture-robot-rocket"], left.bioflux, left.lab, left["refined-concrete"], left["uranium-235"], left["uranium-fuel-cell"] = 12, 0, 6, 200, 18, 100
 assert(plan() == "fetch eggs" and st.capture.eggs == 60)
+left["uranium-fuel-cell"] = 50; assert(plan() == "reserve nuclear fuel"); left["uranium-235"] = 23; assert(plan() == "fetch eggs", "the ore for fifty more is as good")
+left["uranium-fuel-cell"], left["uranium-235"] = 100, 18; plan()
 left["biter-egg"] = 60
 assert(plan() == "make biolab" and needs[#needs][1][1] == "biolab" and needs[#needs][1][2] == 6 and not st.capture.eggs)
 left["biter-egg"], left.biolab, left["capture-robot-rocket"], left["uranium-235"], left.lab = 0, 6, 0, 0, 0

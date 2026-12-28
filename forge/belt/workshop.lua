@@ -267,6 +267,8 @@ function M.twin(F)
 end
 function M.pair(st)
   if st.twin or st.cfg.twin_silo == false or not (st.hand and st.hand.away and st.crew_up and st.silo and st.silo.valid) or st.silos and st.silos[2] or K.locked("requester-chest") then return end
+  -- (it takes as many electric engines and blue chips as the silo of a colony, and those go first: ordered at once it stood after 365,000 ticks and one kit had waited for the same engines)
+  if (st.stock_seen["electric-engine-unit"] or 0) < 300 or (st.stock_seen["processing-unit"] or 0) < 400 then return end
   T.survey(E.surface())
   local mx, my = st.silo.position.x, st.silo.position.y
   local F = D.find_block(st, 11, 9, 0, 0, mx, my, 90, function(F) local x, y = F:at(4, 4); return abs(x - mx) + abs(y - my) end)

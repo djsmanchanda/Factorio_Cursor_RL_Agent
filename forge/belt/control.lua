@@ -2632,7 +2632,7 @@ local function harbour(st)
   -- (a game that has to do with Aquilo alone: what the other planets would have sent by then. Without the four turrets its ship lay over home for one and a half million ticks.)
   if st.cfg.planets and st.cfg.planets[1] == "aquilo" then
     local there = {}; for _, n in ipairs(names) do there[n] = true end
-    for _, n in ipairs{"rocket-turret", "carbon-fiber", "superconductor", "holmium-plate", "tungsten-carbide", "tungsten-plate", "electromagnetic-plant", "supercapacitor"} do if not there[n] then names[#names + 1] = n end end
+    for _, n in ipairs{"rocket-turret", "carbon-fiber", "solid-fuel", "superconductor", "holmium-plate", "tungsten-carbide", "tungsten-plate", "electromagnetic-plant", "supercapacitor"} do if not there[n] then names[#names + 1] = n end end
   end
   table.sort(names)
   for i = 1, #names, 4 do

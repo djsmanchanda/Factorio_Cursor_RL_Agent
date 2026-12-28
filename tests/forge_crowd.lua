@@ -6,9 +6,10 @@ package.loaded.tech = {locked = function() return false end}
 package.loaded.engine = {log = function() end, add = function(st, u) units[#units + 1] = u; st.units[#st.units + 1] = u; u.id = #st.units; st.queue[#st.queue + 1] = u.id; return u end}
 local Fleet = require("fleet")
 game = {tick = 60}
+local dim = 180
 local function run(want, held, carriers)
   units = {}
-  local st = {cfg = {plan_every = 30, bots = {strain = 0.45, step = 25, most = 600}, scratch = {robots = {early = 80}}, carriers = carriers or 0, engine_reserve = true},
+  local st = {cfg = {plan_every = 30, bots = {strain = 0.45, step = 25, most = 600, dim = dim}, scratch = {robots = {early = 80}}, carriers = carriers or 0, engine_reserve = true},
     hand = {}, robots_up = true, held = held, tapped = {["flying-robot-frame"] = 1}, stock_seen = {["electric-engine-unit"] = 300, battery = 500, ["advanced-circuit"] = 500},
     silo = {valid = true}, ship = {}, queue = {1, 2}, active = {1, 2, 3, 4, 5, 6, 7}, units = {}, ports = {{x = 0, y = 0}},
     fleet = {want = {["construction-robot"] = want, ["logistic-robot"] = 50}}}
@@ -24,4 +25,5 @@ assert(c == 25 and l == 0, "builders grow while the boilers wait for them, carri
 c, l = run(180, true); assert(c == 0 and l == 0, "but not beyond the limit")
 c, l = run(105, true, 250); assert(l == 0, "no carriers for the freighter either")
 c, l = run(105, false); assert(c == 25 and l == 25, "with power to spare both grow")
+dim = nil; c, l = run(105, true); assert(c == 0 and l == 0, "nobody at all unless told so")
 print("crowd: ok")

@@ -43,14 +43,11 @@ M.defaults = {
     path = {"automation-2", "fast-inserter", "oil-processing", "electric-energy-distribution-1", "plastics", "sulfur-processing", "chemical-science-pack",
       -- (electric furnaces before robots: two hundred fires take more of the engineer's time than the first twenty robots give back)
       "advanced-material-processing-2", "construction-robotics",
-      -- (a hundred and fifty blue packs, and every robot flies three quarters faster. From 700,000 ticks on all of them were out for 400,000 ticks, a stretch of forty belts took up to 100,000, and the boilers
-      -- waited in that crowd. These two came behind the silo, at 766,000 to 910,000)
-      "worker-robots-speed-1", "worker-robots-speed-2",
       -- (walking is three quarters of the engineer's day, and the exoskeleton makes it a third faster. Behind the silo it came four hundred thousand ticks later)
       "battery-equipment", "exoskeleton-equipment",
       "research-speed-1", "research-speed-2", "rocket-silo",
       -- (ten red packs, and the freighter does not leave without turrets. Behind the white and military packs they came up to a hundred and seventy thousand ticks after its hub)
-      "gun-turret", "inserter-capacity-bonus-2", "solar-energy", "speed-module",
+      "gun-turret", "inserter-capacity-bonus-2", "solar-energy", "speed-module", "worker-robots-speed-1", "worker-robots-speed-2",
       -- (the freighter takes accumulators: red and green packs only, and they are there before its parts are ordered)
       "electric-energy-accumulators",
       -- (the slowest pack first: what waits for it gets all of it, and the time in between is for the white ones)
