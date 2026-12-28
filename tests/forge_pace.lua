@@ -135,4 +135,43 @@ game.tick, log, mods = 81000, nil, {}
 G.tick(st2, function() end, function() end)
 assert(log and log.pace and log.area == "c-rocketfuel/rocket-fuel", "busy c-rocketfuel/rocket-fuel must be paced")
 storage.F = nil
+-- Productivity in every row between ore and rocket once the inner planets are settled: the best machine first, then its modules, and the silos last.
+do
+  prototypes.entity["assembling-machine-3"], prototypes.entity["rocket-silo"] = {module_inventory_size = 4}, {module_inventory_size = 4}
+  local function machine(name, have, x)
+    local inv = setmetatable({get_item_count = function(n) return have[n] or 0 end, can_insert = function() return false end}, {__len = function() return 4 end})
+    return {valid = true, name = name, status = 3, position = {x = x, y = 0}, get_inventory = function() end, get_module_inventory = function() return inv end}
+  end
+  local quick, silo1, silo2 = {["speed-module"] = 4}, {["speed-module-2"] = 4}, {["speed-module-2"] = 4}
+  local chip, green = machine("assembling-machine-3", quick, 20), machine("assembling-machine-2", {["speed-module"] = 2}, 30)
+  prototypes.recipe["processing-unit"], prototypes.recipe["electronic-circuit"] = {ingredients = {}}, {ingredients = {}}
+  package.loaded.engine.surface = function() return {find_entity = function(_, p) return p[1] == 20 and chip or green end, find_entities_filtered = function() return {} end} end
+  local function area(key, kind, n, x, recipe, step) return {key = key, kind = kind, makes = recipe, work = {{n = n, x = x, y = 0, recipe = recipe}}, arms = {}, belts = {}, step = step, busy = 0.5, miss = {}} end
+  local P, C = "c-processing/processing-unit", "c-circuit/electronic-circuit"
+  local st3 = {cfg = st2.cfg, t0 = 0, lab_up = true, hand = {}, crew_up = true, miles = {utility = 1}, queue = {}, active = {}, learnt = 0, units = {}, silo_mod_tier = 2,
+    silo = machine("rocket-silo", silo1, 50), trips = {{world = "vulcanus", col = {landed = 1}}, {world = "gleba", step = "fly"}},
+    stock_seen = {["advanced-circuit"] = 200, ["processing-unit"] = 200, ["low-density-structure"] = 200, ["rocket-fuel"] = 200},
+    areas = {[P] = area(P, "c-processing", "assembling-machine-3", 20, "processing-unit", 4), [C] = area(C, "c-circuit", "assembling-machine-2", 30, "electronic-circuit", 1),
+      ["c-circuit"] = area("c-circuit", "c-circuit", "x", 1, nil, 0), ["c-processing"] = area("c-processing", "c-processing", "x", 1, nil, 0)}}
+  st3.areas["c-circuit"].work, st3.areas["c-processing"].work = {}, {}
+  st3.silos = {st3.silo}
+  storage.F = st3
+  local at = 102000
+  local function go() at = at + 7200; game.tick, log, mods = at, nil, {}; G.tick(st3, function() end, function() end); return log end
+  local l = go(); assert(not l or l.step ~= "productivity-module", "not while Gleba is still to come")
+  st3.trips[2].col = {landed = 1}
+  l = go(); assert(l.area == P and l.step == "productivity-module" and mods[1].n == 1)
+  st3.units, st3.queue = {}, {}
+  quick["speed-module"], quick["productivity-module"] = nil, 4
+  l = go(); assert(l.area == C and l.step == "assemblers" and #mods == 0, "no modules for speed with it")
+  st3.areas[C].work[1].n, green.name = "assembling-machine-2", "assembling-machine-2"
+  st3.units, st3.queue = {}, {}
+  assert(not go(), "the new machine is on its way")
+  st3.areas[C] = nil; assert(not go(), "one silo has to be quick")
+  st3.silos[2] = machine("rocket-silo", silo2, 60)
+  l = go(); assert(l.area == "silo" and l.units == 2)
+  silo1["productivity-module"], silo2["productivity-module"] = 3, 3; st3.units, st3.queue = {}, {}
+  assert(not go())
+end
+storage.F = nil
 print("ok")

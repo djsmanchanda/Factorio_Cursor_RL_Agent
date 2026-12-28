@@ -221,6 +221,14 @@ local function swap(st, kind, list, to)
   for _, r in ipairs(list) do if to[r.n] and not r.ent then r.n = to[r.n]; r.e = nil end end
 end
 
+-- Between ore and rocket every row of the second bus gets productivity modules, once the inner planets are settled. That bus lives on one belt of iron, and what each step saves multiplies: a sixth
+-- in the circuits, a sixth in the chips and an eighth in the silo. (With speed modules in their place the chip row worked half of the time and made no chip more.) Of the first kind, as the
+-- second takes five chips and a quarter of the pace.
+local YIELD = {"c-processing/processing-unit", "c-structure/low-density-structure", "c-utility/utility-science-pack", "c-advanced/advanced-circuit", "c-circuit/electronic-circuit",
+  "c-circuit/copper-cable", "c-advanced/copper-cable"}
+local YIELDS = {}
+for _, key in ipairs(YIELD) do YIELDS[key] = true end
+local function thrifty(st) return st.trips and st.cfg.yield ~= false and settled(st) and not K.locked("productivity-module") end
 -- The ladder of one area. Returns a word for the log, or nil when nothing is left to improve.
 local function improve(st, a, open_line)
   -- Labs are almost always pack-limited rather than lab-count-limited; keep productivity modules in labs instead of overwriting with speed.
@@ -234,13 +242,14 @@ local function improve(st, a, open_line)
     return nil
   end
   if a.work[1].recipe and a.work[1].n:find("^assembling") then
-    local row = st.areas[a.kind]
+    local row, thrift = st.areas[a.kind], YIELDS[a.key] and thrifty(st)
     if a.step == 1 then
       if not row.armed then row.armed = true; if st.hand then sync_list(row.arms) end; swap(st, "up-inserters", row.arms, {inserter = "fast-inserter"}) end
-      speed_up(st, a.work); return "modules"
+      if not thrift then speed_up(st, a.work); return "modules" end
+      a.step = 2
     end
-    if a.step == 2 then swap(st, "up-assemblers", a.work, BETTER); speed_up(st, a.work); return "assemblers" end
-    if a.step == 3 and known() >= 2 then speed_up(st, a.work, 2); return "modules" end
+    if a.step == 2 then swap(st, "up-assemblers", a.work, BETTER); if not thrift then speed_up(st, a.work) end return "assemblers" end
+    if a.step == 3 and known() >= 2 and not thrift then speed_up(st, a.work, 2); return "modules" end
     return nil
   end
   if a.step <= known() then speed_up(st, a.work, a.step); return "modules" end
@@ -331,7 +340,7 @@ local function prods(st)
     for i = 2, #PROD_AREAS do
       local key = PROD_AREAS[i]
       local a = st.areas[key]
-      if a and a.step == 0 and #a.work > 0 then
+      if a and a.step == 0 and #a.work > 0 and not (YIELDS[key] and thrifty(st)) then
         for _, r in ipairs(a.work) do
           local m = (r.e and r.e.valid) and r.e or s.find_entity(r.n, {r.x, r.y})
           push(r.n, r.x, r.y, m)
@@ -340,8 +349,38 @@ local function prods(st)
       end
     end
   end
+  -- 4. All rows between ore and rocket, whatever is in them, and then the silos: three modules and one for speed, if there are two of them to keep up. (There only what is short of its number.)
+  local upto
+  if #list == 0 and not space_busy and red >= 120 and thrifty(st) then
+    item = PROD_MOD[1]
+    local function few(m, most)
+      local inv = m and m.valid and m.get_module_inventory()
+      if not inv or #inv == 0 or inv.get_item_count(PROD_MOD[1]) + inv.get_item_count(PROD_MOD[2]) >= (most or #inv) then return false end
+      return not s.find_entities_filtered{name = "item-request-proxy", position = m.position, radius = 0.5, limit = 1}[1]
+    end
+    -- (the best machine first: it has four slots and not two, and is as quick with four of these as the lesser one with two for speed. One row at a time.)
+    local swaps = K.locked("automation-3")
+    for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do swaps = swaps or st.units[id].kind == "up-assemblers" end end
+    for _, key in ipairs(YIELD) do
+      local a, n0 = st.areas and st.areas[key], #st.units
+      if a and a.work[1] and a.work[1].n == "assembling-machine-2" and a.step < 2 and not swaps then
+        E.log{event = "grow", area = key, step = improve(st, a), units = #st.units - n0}
+        return
+      end
+      for _, r in ipairs(a and a.work or {}) do
+        local m = (r.e and r.e.valid) and r.e or s.find_entity(r.n, {r.x, r.y})
+        if m and m.name == "assembling-machine-3" and slots < 16 and few(m) then list[#list + 1] = {n = m.name, x = r.x, y = r.y, e = m}; slots = slots + #m.get_module_inventory() end
+      end
+      if #list > 0 then tag = key; break end
+    end
+    local pair = st.silos and st.silos[2] and st.silos[2].valid and st.silos[1].valid
+    if #list == 0 and pair then
+      for _, m in ipairs(st.silos) do if few(m, 3) then list[#list + 1] = {n = m.name, x = m.position.x, y = m.position.y, e = m}; tag = "silo" end end
+    end
+    upto = function(e) local inv = e.e.get_module_inventory(); return (tag == "silo" and 3 or #inv) - inv.get_item_count(PROD_MOD[2]) end
+  end
   if #list > 0 then
-    E.modules(st, "up-prod", list, item, tag)
+    E.modules(st, "up-prod", list, item, tag, upto)
     E.log{event = "grow", area = tag, step = item, units = #list}
   end
 end

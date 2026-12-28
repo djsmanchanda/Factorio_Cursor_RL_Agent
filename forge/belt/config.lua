@@ -198,6 +198,7 @@ M.defaults = {
   engine_reserve = true,                   -- electric engines for the silo before robots
   hopper_keep = 200,                       -- of each rocket part in the chest beside the silo
   parts_first = false,                     -- the rows for structures and rocket fuel before military science
+  yield = true,                            -- productivity modules in every row of the second bus between ore and rocket, once the inner planets are settled
   silo_prod = false,                       -- productivity modules in the silos at home, not speed
   fuel_fast = true,                        -- speed modules in the machines behind the first rockets: solid fuel, rocket fuel, structures
   lds_bank = false,                        -- the second bench for structures as soon as the silo is known, not after the first white packs
