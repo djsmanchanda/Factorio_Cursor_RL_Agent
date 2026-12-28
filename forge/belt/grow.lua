@@ -254,6 +254,25 @@ local function improve(st, a, open_line)
   end
   if a.step <= known() then speed_up(st, a.work, a.step); return "modules" end
 end
+-- The two ends of a tunnel go together: a fast one and a slow one do not find each other. (Halves lay in different orders, and those came one after the other: the best line of copper was cut for a
+-- hundred and fifty thousand ticks, and all circuits of the second bus with it.) What is left over comes last, so that no order ends in the middle of a pair.
+local function couples(list)
+  local plain, dives, alone, by, seen = {}, {}, {}, {}, {}
+  local function ent(r) local e = r.ent and r.ent.e or r.e; return e and e.valid and e or nil end
+  for _, r in ipairs(list) do local e = r.n == "underground-belt" and ent(r); if e then by[e.unit_number] = r end end
+  for _, r in ipairs(list) do
+    if r.n ~= "underground-belt" then plain[#plain + 1] = r
+    elseif not seen[r] then
+      local e = ent(r)
+      local far = e and e.neighbours
+      local o = far and by[far.unit_number]
+      seen[r] = true
+      if o and not seen[o] then seen[o] = true; dives[#dives + 1] = r; dives[#dives + 1] = o else alone[#alone + 1] = r end
+    end
+  end
+  for _, r in ipairs(alone) do dives[#dives + 1] = r end
+  return plain, dives
+end
 -- A lane that runs full gets fast belts all the way: the belts of the areas that fill it, the lane, and the rows that draw heavily.
 local function widen(st, l)
   l.fast = true
@@ -267,10 +286,13 @@ local function widen(st, l)
     if st.hand and #a.belts > 0 then sync_list(a.belts) end
     for _, r in ipairs(a.belts) do if r.lane == l.id or kinds[a.kind] then list[#list + 1] = r end end
   end
-  swap(st, "up-belts", list, FAST)
+  local plain, dives = couples(list)
+  swap(st, "up-belts", plain, FAST); swap(st, "up-belts", dives, FAST)
+  st.reds_on = st.trips and settled(st) or st.reds_on   -- (a bench of its own for them, workshop.lua)
 end
 -- Proactive productivity modules once bots fly: labs first (+8%/+12% free science on every pack), then rocket-part workshop benches,
 -- then high-value bus rows. One batch at a time, yielding whenever a rocket load is waiting or red circuits are tight.
+G.couples = couples
 local PROD_MOD = {"productivity-module", "productivity-module-2"}
 local PROD_SHOP = {["processing-unit"] = true, ["low-density-structure"] = true, ["rocket-fuel"] = true}
 local PROD_AREAS = {

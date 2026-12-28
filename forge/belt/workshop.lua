@@ -197,6 +197,17 @@ function M.tiles(F)
   put("medium-electric-pole", 3, 1); put("medium-electric-pole", 7, 1)
   return e, fill
 end
+-- One machine, one chest for what it takes and one for what it makes.
+M.RW, M.RH = 3, 5
+function M.single(recipe, parts)
+  return function(F)
+    local c = F:ent("requester-chest", 0, 0, nil, 1, 1, {role = "hamper"})
+    local fill = {}
+    for _, q in ipairs(parts) do fill[#fill + 1] = {ent = c, x = c.x, y = c.y, item = q[1], keep = q[2]} end
+    return {F:ent("assembling-machine-2", 0, 2, N, 3, 3, {recipe = recipe, fixed = true}), F:ent("fast-inserter", 0, 1, N, 1, 1, {fixed = true}), F:ent("inserter", 2, 1, SO, 1, 1, {fixed = true}),
+      c, F:ent("passive-provider-chest", 2, 0, nil, 1, 1), F:ent("medium-electric-pole", 1, 1)}, fill
+  end
+end
 -- The first closed slot of a tap's chest, from when somebody at a bench wants what is in it by the hundred. (Plastic closed at two hundred bars, forty structures, and stood full for
 -- a hundred thousand ticks beside machines that wanted six hundred; green circuits at four hundred, twenty blue chips, while sixteen hundred were asked for.)
 local WIDE = {{"plastic-bar", 10, "low-density-structure"}, {"electronic-circuit", 7, "processing-unit"}}
@@ -224,6 +235,13 @@ local function open(st, promote, mark, item, w, h, draw, rate, cap)
   st.benches[#st.benches + 1] = {give = {[item] = rate}, cap = cap, fill = fill}
   for i = n0 + 1, #st.units do ids[#ids + 1] = i end
   promote(st, ids)
+end
+-- Red belts: three thousand of them for the lanes of the second bus. (The mall makes a dozen at a time between everything else, five hundred in a hundred thousand ticks, and the last lane was done
+-- eight hundred thousand ticks after the first. Circuits rose by half then.)
+local function reds(st, promote)
+  if not st.reds_on then return end
+  open(st, promote, "reds", "fast-transport-belt", M.RW, M.RH, M.single("fast-transport-belt", {{"iron-gear-wheel", 400}, {"transport-belt", 100}}), 0.6, 300)
+  open(st, promote, "reds2", "fast-underground-belt", M.RW, M.RH, M.single("fast-underground-belt", {{"iron-gear-wheel", 400}, {"underground-belt", 50}}), 0.1, 40)
 end
 local function frames(st, promote)
   -- Keep pre-space LDS banking modest (250) so plastic, steel & copper never starve blue science or the first starter pack/white platform;
@@ -428,7 +446,7 @@ function M.open(st, promote)
     end
   end
   if not st.hand or not st.cfg.scratch.workshop or not st.miles.blue or game.tick % 300 >= st.cfg.plan_every then return end
-  widen(st); frames(st, promote); refine(st); M.pair(st)
+  widen(st); frames(st, promote); reds(st, promote); refine(st); M.pair(st)
   if st.shop then return end
   local nets, fields = {}, {}
   for _, o in ipairs(st.D.oils or {}) do if o.drawn then nets[#nets + 1] = o.crude; fields[o.crude] = o; for _, j in ipairs(o.jacks) do nets[#nets + 1] = j.pipes; fields[j.pipes] = o end end end

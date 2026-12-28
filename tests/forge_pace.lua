@@ -31,6 +31,15 @@ assert(third({down, {world = "gleba", step = "find"}, {world = "aquilo", step = 
 assert(third({down, {world = "gleba", step = "run", col = {landed = 5}}, {world = "aquilo", step = "find"}}) == "speed-module-2")
 storage.F, st.cfg.planets, st.trips = nil, nil, nil
 st.cfg.pace = false; a.step = 0; tick(30000); assert(not log, "switched off")
+-- Both ends of a tunnel are ordered together, one without its other end comes last.
+do
+  local function end_(id, far) local e = {valid = true, unit_number = id}; e.neighbours = far and {unit_number = far}; return {n = "underground-belt", id = id, ent = {e = e}} end
+  local b = {n = "transport-belt"}
+  local plain, dives = G.couples({end_(1, 4), b, end_(2, 9), end_(3, 5), end_(4, 1), b, end_(5, 3)})
+  assert(#plain == 2 and #dives == 5)
+  local ids = {}; for i, r in ipairs(dives) do ids[i] = r.id end
+  assert(table.concat(ids, ",") == "1,4,3,5,2")
+end
 -- What rockets are made of: when home has none, whatever holds its row back is raised, up to the mines. The rows of the first bus have no part in it.
 do
   local function add(key, kind, makes, busy, miss, n, recipe)
