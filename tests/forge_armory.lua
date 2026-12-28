@@ -2,7 +2,7 @@
 script = {register_metatable = function() end}
 defines = {inventory = {crafter_input = 1}, rocket_silo_status = {rocket_ready = 8}}
 local sizes = {["electromagnetic-plant"] = 4, ["cryogenic-plant"] = 5, ["chemical-plant"] = 3,
-  ["electric-furnace"] = 3, ["assembling-machine-2"] = 3, ["storage-tank"] = 3}
+  ["electric-furnace"] = 3, ["assembling-machine-2"] = 3, ["assembling-machine-3"] = 3, ["storage-tank"] = 3}
 local function size(n) return sizes[n] or 1, sizes[n] or 1 end
 local force, logs = {recipes = {}}, {}
 package.loaded.engine = {size = size, force = function() return force end, log = function(e) logs[#logs + 1] = e end}

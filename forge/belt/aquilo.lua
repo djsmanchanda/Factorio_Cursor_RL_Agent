@@ -39,6 +39,8 @@ local function part(g, list)
     return e
   end
 end
+function A.quick() return K.locked("speed-module-2") and "speed-module" or "speed-module-2" end
+local function a_steam(col) local t = col.role.steam1; return t and t.valid and (t.get_fluid_count("steam") > 0 or t.energy > 0) end
 function A.cell(g, list, ports, armory, scale2, scale3)
   local put = part(g, list)
   local function mouth(name, x, y, d)
@@ -158,7 +160,9 @@ function A.cell(g, list, ports, armory, scale2, scale3)
   if scale2 then span(1, -3, W, 9); span(-8, -3, S, 2) end
   pipe(2, -3); pipe(3, -3); pipe(4, -3); pipe(4, -4)
   span(2, -3, S, 4); span(4, -3, EAST, 2); span(6, -3, S, 2)
-  machine("assembling-machine-2", 14, -4, W, ICE)
+  -- (Ninety platforms at twenty-four hundred ticks each, one after the other: two thirds of the time from the landing to the first pack, with everything else for the base lying there. The best machine with
+  -- four modules makes one in six hundred and fifty, about as fast as there is ice for them.)
+  machine(K.locked("automation-3") and "assembling-machine-2" or "assembling-machine-3", 14, -4, W, ICE)
   span(6, -3, EAST, 7)
   put(REQ, 15, -6, nil, {ask = {ice = 50}, role = "floorIce"}); arm(15, -5, N, "ice")
   arm(17, -3, W, ICE); put(BOX, 18, -3, nil, {bar = 3})
@@ -656,7 +660,7 @@ local function draw(col, center, wet)
   table.sort(machines, near)
   batch("works", machines, 8)
   for k, al in ipairs(annexes) do E.add(col, {kind = "annex", ents = al}) end
-  E.add(col, {kind = "kit", ents = {}, extra = {["refined-concrete"] = 120, superconductor = 60, ["processing-unit"] = 60}})
+  E.add(col, {kind = "kit", ents = {}, extra = {["refined-concrete"] = 120, superconductor = 60, ["processing-unit"] = 60, [A.quick()] = not K.locked("speed-module") and (K.locked("automation-3") and 2 or 4) or nil}})
   batch("cryo", plants, 1)
   col.scale_waiting = {}
   for _, e in ipairs(scale_plants) do
@@ -792,6 +796,12 @@ function A.tend(col)
     col.venting = game.tick
     gas.order_deconstruction(f)
     E.log{event = "polar_vent", ammonia = gas.get_fluid_count("ammonia"), ice = col.stock_seen.ice or 0}
+  end
+  if not col.ice_mod and not K.locked("speed-module") and a_steam(col) then
+    for _, e in ipairs(col.process or {}) do if e.process == ICE and e.e and e.e.valid then
+      local item = (col.stock_seen["speed-module-2"] or 0) >= 2 and "speed-module-2" or (col.stock_seen["speed-module"] or 0) >= 2 and "speed-module" or nil
+      if item then col.ice_mod = item; E.modules(col, "ice-speed", {e}, item) end
+    end end
   end
   -- Speed-module the cryogenic science chain once power annex 1 has steam (5.6 -> 20..40 Cryo SPM).
   -- Re-check when science2/lithium2 come online so deferred expansion plants also receive speed modules.
