@@ -668,7 +668,8 @@ end
 -- A beacon reaches three tiles past its own edge, a silo is nine wide: their middles are six to eight apart.
 local BEACONS = 2
 local function silo_beacons(st)
-  if st.cfg.silo_beacons == false or K.locked("beacon") or K.locked("speed-module-2") or not st.robots_up or not settled(st) then return end
+  -- (After the last study before Aquilo: the biolabs need the same beacons and modules, and theirs came 290,000 ticks later for these.)
+  if st.cfg.silo_beacons == false or K.locked("rocket-turret") or K.locked("beacon") or K.locked("speed-module-2") or not st.robots_up or not settled(st) then return end
   local rows = st.silo_beacons
   if not rows then rows = {n = 0}; st.silo_beacons = rows end
   for _, b in ipairs(rows) do

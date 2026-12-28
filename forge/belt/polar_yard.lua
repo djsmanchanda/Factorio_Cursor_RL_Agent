@@ -70,7 +70,7 @@ function Y.needs(st)
 end
 local function plenty(st) return not Y.needs(st) and st.silos and #st.silos > 1 and st.silo and st.silo.valid and st.silo.use_transitional_requests and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= (st.block_t and 400 or Y.PLENTY) or false end   -- (with a bus of their own for chips and structures four hundred are a sign of full chests)
 -- (`Y.THRIFT`: before the rocket turrets are known the ship has time, and chips go to the biolabs and their modules first)
-Y.THRIFT = 250
+Y.THRIFT = 450
 local function early(st) return K.locked("rocket-turret") end
 function Y.can(st, y)
   if early(st) and (st.stock_seen and st.stock_seen["processing-unit"] or 0) < Y.THRIFT and not (y.lease and game.tick < y.lease) then return false end
@@ -183,6 +183,20 @@ function Y.settled(st)
   for _, t in ipairs(st.trips or {}) do if t.world ~= "aquilo" and t.col and t.col.landed then n = n + 1 end end
   return n >= #(st.cfg.planets or {}) - 1 and n > 0
 end
+-- And nothing else is waiting for what this ship is made of: the block of the second bus stands, every biolab has its beacons, and chips lie there. (Drawn before that, with beacons for the silos beside it, it took the
+-- chips and the steel of both: six loads of modules in the biolabs at 2.95 million ticks and not eighteen, a thousand packs more for the last study, and Aquilo was found 109,000 ticks later.)
+function Y.idle(st)
+  if (st.stock_seen and st.stock_seen["processing-unit"] or 0) < Y.THRIFT then return false end
+  -- (a few of its pieces that wait for one thing or other do not count)
+  local left = 0
+  for _, l in ipairs{st.queue or {}, st.active or {}} do for _, id in ipairs(l) do
+    local u = st.units[id]
+    if u and u.kind:find("^k%-") then left = left + 1 end
+  end end
+  if left > 8 then return false end
+  if st.cfg.biolabs and not K.locked("biolab") then for _, g in ipairs(st.bio_row and st.bio_row.gaps or {}) do if not g.done then return false end end end
+  return not st.cfg.biolabs or not K.locked("biolab")
+end
 -- Build and arm Polar in the background while Aquilo is being researched.
 function Y.tick(st, X)
   if st.retired_hauler then
@@ -208,7 +222,7 @@ function Y.tick(st, X)
     -- (Not when rocket turrets are known: that study ends as the one for Aquilo begins. One machine aboard makes twelve hundred rockets in 190,000 ticks and then the magazines, so the planet was found with 961 and
     -- none, and the first piece for the ground went up 160,000 ticks later. Home had 2,500 structures and 2,000 cans of fuel lying idle for the 700,000 ticks before. The turrets come up last.)
     if K.locked("rocket") or K.locked("explosives") or (not st.cfg.polar_solar and K.locked("nuclear-reactor")) then return end
-    if K.locked("rocket-turret") and not Y.settled(st) then return end
+    if early(st) and not (Y.settled(st) and Y.idle(st)) then return end
     local ents, tiles = Polar.plan(not st.cfg.polar_solar)
     if not ents then return end
     y = {step = "pack", big = true, polar = true, hauler = true, ents = ents, tiles = tiles, out = {}}
@@ -226,6 +240,7 @@ function Y.tick(st, X)
     want[STARTER], want[TILE] = 1, 0
     for _, q in pairs(y.tiles) do if q[1] < -5 or q[1] > 4 or q[2] < -5 or q[2] > 4 then want[TILE] = want[TILE] + 1 end end
     local mods = 0
+    if early(st) and not can then publish(st, nil); return end
     for _, e in ipairs(y.ents) do mods = mods + (e.mods or 0) end
     if mods > 0 and not K.locked("speed-module") then want["speed-module"] = mods end
     publish(st, want)

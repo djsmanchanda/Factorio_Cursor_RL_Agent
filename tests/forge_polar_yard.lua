@@ -167,11 +167,13 @@ do
   Polar.tend = function() return 4, {} end
   local on = {col = {landed = true}, world = "gleba"}
   local w = {cfg = {planets = {"vulcanus", "fulgora", "gleba", "aquilo"}}, silo = {valid = true, use_transitional_requests = true}, orbit = {step = "run"}, liner = {step = "run"},
-    ship = {step = "ready", p = old_p, big = true, hauler = true}, pad = st.pad, stock_seen = {["space-platform-starter-pack"] = 1, ["processing-unit"] = 900}, trips = {on, on}, hand = {away = false}}
+    ship = {step = "ready", p = old_p, big = true, hauler = true}, pad = st.pad, stock_seen = {["space-platform-starter-pack"] = 1, ["processing-unit"] = 900}, trips = {on, on}, hand = {away = false}, units = {{kind = "k-steel"}}, queue = {1, 1, 1, 1, 1, 1, 1, 1, 1}, active = {}}
   local function tick() game.tick = game.tick + 7200; Y.tick(w, X) end
   tick(); assert(not w.polar_yard, "Gleba is still to come")
   w.trips[3] = on; w.hand.away = "gleba"; tick(); assert(not w.polar_yard, "the engineer is still there")
-  w.hand.away = false; tick(); tick(); tick(); assert(w.polar_yard.step == "arm", "four turrets are no reason to wait")
+  w.hand.away = false; tick(); assert(not w.polar_yard, "the block is not whole yet")
+  w.queue = {}; w.stock_seen["processing-unit"] = 300; tick(); assert(not w.polar_yard, "no chips to spare")
+  w.stock_seen["processing-unit"] = 900; tick(); tick(); tick(); assert(w.polar_yard.step == "arm", "four turrets are no reason to wait")
   for _, q in ipairs(w.standing_yard or {}) do assert(q[1] ~= "rocket-turret", "nobody can make them yet") end
   tick(); assert(ordered["firearm-magazine"] == 2500 and ordered.explosives == 400 and not ordered.concrete)
   w.stock_seen["processing-unit"] = 100; tick(); assert(not next(ordered), "the biolabs have the first call on the last chips")
