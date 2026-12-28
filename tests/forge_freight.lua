@@ -422,7 +422,7 @@ elseif case == "delivery" then
     assert(X.final(st) and X.cold(st) == 3)
     for _ = 1, 2 do st.ship.route = nil; route(st, function() return true end); assert(st.ship.route == 3) end
     st.ship.route = nil; route(st, function() return true end); assert(st.ship.route ~= 3)
-    edge.researched = true; assert(not X.final(st))
+    edge.researched = true; assert(X.final(st), "its guns are still to come"); st.miles = {edge = 1}; assert(not X.final(st)); st.miles = nil
     st.trips[3], st.ship.polar, st.ship.urged, st.received = nil, nil, nil, nil
     E.force, lying[EM] = was, 0
   end

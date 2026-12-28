@@ -1884,9 +1884,9 @@ local function col_ready(t) return t.col.silo and t.col.silo.valid end
 -- consecutive urgent trips, then leave a turn for normal freight and exports.
 -- (Five flights in a row took better modules to Fulgora, a quarter of a million ticks, while the last study of all waited for the packs that lay on Aquilo. The liner sees to the inner planets.)
 function X.final(st)
-  local s, f = st.ship, E.force and E.force()
-  local t = f and f.technologies and f.technologies["stellar-discovery-solar-system-edge"]
-  return s and s.polar and st.liner and t and not t.researched and (st.received and st.received[COLD] or 0) > 0 or false
+  -- (and after the last study until the ship for the Edge has its guns: twelve pieces of fiber and a rocket's fuel were missing on Aquilo, and it flew to Fulgora with modules)
+  local s = st.ship
+  return s and s.polar and st.liner and not (st.miles and st.miles.edge) and (st.received and st.received[COLD] or 0) > 0 or false
 end
 function X.cold(st) for i, q in ipairs(st.trips or {}) do if q.world == "aquilo" and q.step == "run" and q.col and q.col.stock_seen and q.col.stock_seen[COLD] then return i end end end
 local function priority_route(st, due)

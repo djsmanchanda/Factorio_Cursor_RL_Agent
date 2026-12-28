@@ -56,7 +56,10 @@ local function spare_rocket(st, y)
   return true
 end
 Y._spare_rocket = spare_rocket
-function Y.can(st, y) return idle_silo(st) or spare_rocket(st, y) end
+-- (With chips by the thousand and a second silo nobody has to yield: cable for the last shells lay at home for three hundred thousand ticks, beside three finished rockets and fifteen hundred chips.)
+Y.PLENTY = 900
+local function plenty(st) return st.silos and #st.silos > 1 and st.silo and st.silo.valid and st.silo.use_transitional_requests and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= Y.PLENTY or false end
+function Y.can(st, y) return plenty(st) or idle_silo(st) or spare_rocket(st, y) end
 -- A silo sends a rocket off by itself only when it is full. Seventy repair packs and a few tiles lay in one until the loan was over, went back to the stores, and came again: the ship for Aquilo
 -- hung over home for four hundred and eighty thousand ticks with nine hundred rockets for it in the chests, and not one on board. What lies in the rocket for half a minute, with nothing added to
 -- it, and is all of it on this ship's list, goes up as it is; and as long as such a load lies there the silo stays lent.
@@ -161,7 +164,7 @@ function Y.tick(st, X)
     st.polar_yard, st.standing_yard = nil, nil
     return
   end
-  local can = idle_silo(st) or spare_rocket(st, y)
+  local can = Y.can(st, y)
   if y.step == "pack" then
     local want = S.bill(y.ents)
     want[STARTER], want[TILE] = 1, 0
@@ -185,9 +188,23 @@ function Y.tick(st, X)
     if open > 0 and game.tick % 300 < 60 then S.lay(y.p, y.ents, y.tiles) end
     local want = S.missing(y.p)
     publish(st, can and want or nil)
-    y.p.hub.request_missing_construction_materials = can
-    if can then push(st, y, want); others(st, X, y, want, {}) end
-    if open == 0 and not next(want) then
+    -- (What the game asks for by itself comes in full rockets only. The last eleven parts lay at home for half a million ticks: ordered with a number that is enough they are up in ten thousand.)
+    y.p.hub.request_missing_construction_materials = false
+    if can and next(want) then
+      push(st, y, want); others(st, X, y, want, {})
+      if game.tick >= (y.ord_t or 0) then
+        local list = {}
+        for n, q in pairs(want) do list[n] = q + holds(y, n) end
+        X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out, list, home())
+        y.ord_t = game.tick + 7200
+      end
+    elseif (y.out.slots or 0) > 0 then
+      X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out, {}, home()); y.ord_t = 0
+    end
+    -- (a dozen pieces are no reason to wait with twelve hundred rockets: they come up beside those)
+    local few = 0
+    for _, q in pairs(want) do few = few + q end
+    if open <= 12 and few <= 12 then
       y.step, y.ord_t = "arm", 0
       E.log{event = "polar_yard", step = "arm"}
     end
@@ -225,6 +242,7 @@ function Y.tick(st, X)
     -- Order ammunition ingredients and stores on a calm cadence without colliding with Hauler flights.
     if can and game.tick >= (y.ord_t or 0) then
       local list, ground = {}, {}
+      for n, q in pairs(open > 0 and S.missing(y.p) or {}) do list[n], ground[n] = q + holds(y, n), q end
       for n, q in pairs(Polar.spare) do
         if holds(y, n) < q then list[n] = q; ground[n] = q - holds(y, n) end
       end

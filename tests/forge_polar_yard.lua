@@ -8,12 +8,12 @@ local logs = {}
 local E = {log = function(t) logs[#logs + 1] = t end}
 local locked = {["rocket-turret"] = true, ["nuclear-reactor"] = false, ["speed-module"] = false}
 local K = {locked = function(n) return locked[n] == true end}
-local missing = {["nuclear-reactor"] = 1}
+local missing = {["nuclear-reactor"] = 1, ["solar-panel"] = 20}
 local laid, brewed, ready = 0, 0, false
 local S = {
   bill = function() return {["nuclear-reactor"] = 1, ["rocket-turret"] = 4} end,
   lay = function() laid = laid + 1 end,
-  tend = function() return next(missing) and 1 or 0 end,
+  tend = function() return next(missing) and 21 or 0 end,
   missing = function() return missing end,
   spare = function() end,
 }
@@ -94,7 +94,7 @@ assert(st.polar_yard and st.polar_yard.step == "hub" and created == 1)
 Y.tick(st, X)
 assert(st.polar_yard.step == "build" and laid == 1)
 Y.tick(st, X)
-assert(polar_p.hub.request_missing_construction_materials == true and st.standing_yard ~= nil)
+assert(polar_p.hub.request_missing_construction_materials == false and st.standing_yard ~= nil and next(ordered), "ordered by name: by itself the game sends full rockets only")
 
 -- Finish build -> enters arm, brews rockets, requests explosives & plates (NOT cells yet).
 missing = {}

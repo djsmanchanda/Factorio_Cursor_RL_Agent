@@ -315,7 +315,8 @@ local function requests(col, have)
   end
   local ask, all = lacks(C.bill(col), next(stay) and stay or soon)
   -- (no better machines for a colony whose packs lie there by the thousand: two hundred modules for Fulgora, a thousand chips, beside twenty-nine hundred packs)
-  if col.world ~= "aquilo" and (have[P.PACK] or 0) >= 1500 then
+  local seen = storage.F and storage.F.received
+  if col.world ~= "aquilo" and ((have[P.PACK] or 0) >= 1500 or seen and (seen["cryogenic-science-pack"] or 0) > 0) then
     for i = #ask, 1, -1 do if ask[i][1]:find("%-module") then all[ask[i][1]] = nil; table.remove(ask, i) end end
   end
   local _, first = lacks(C.bill(col, #col.queue), stay)
