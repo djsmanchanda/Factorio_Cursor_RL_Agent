@@ -506,7 +506,13 @@ local function refineries(st, power_up)
     if f and f.drawn and f.F and f.o and not f.more then
       f.more = true
       local list = B.more_fuel(f.F)
-      local free = E.free(st, list)
+      -- (the block holds this ground for itself: what counts is that nothing stands there)
+      local own, s = st.occ[floor(list[1].x) * 4096 + floor(list[1].y)], E.surface()
+      local free = E.free(st, list, own)
+      for _, e in ipairs(list) do
+        local w, h = E.size(e.n, e.d)
+        free = free and s.count_entities_filtered{force = "player", area = {{e.x - w / 2 + 0.1, e.y - h / 2 + 0.1}, {e.x + w / 2 - 0.1, e.y + h / 2 - 0.1}}, limit = 1} == 0
+      end
       E.log{event = "grow", area = f.key, step = "refineries", part = "rocket-fuel", why = not free and "no room" or nil, units = 2}
       if free then
         local n = #st.units
