@@ -124,22 +124,38 @@ local function room(l)
   for _, p in ipairs(l.rows or {}) do both = both or side and side ~= p.sd; side = p.sd end
   return both and 14.5 or 7.25
 end
+-- Who can have made it: the lines whose belts end at these rows, or else the rows of the same bus. (The first bus has a row for red circuits as well. It rested half of the time, and none of it
+-- ever reached the second one.)
+local function makers(st, a, item)
+  local all, lines, near = {}, {}, {}
+  for _, D in ipairs(st.designs or {}) do for _, p in ipairs(D.rows or {}) do if p.key == a.kind and p.drawn then
+    for _, l in pairs(p.row.inp or {}) do for _, L in ipairs(l.lines or {}) do lines[L.key .. "-smelt"] = true end end
+  end end end
+  for _, o in pairs(st.areas) do if o.makes == item and #o.work > 0 and o ~= a then
+    all[#all + 1] = o
+    if lines[o.kind] then near[#near + 1] = o end
+  end end
+  if near[1] then return near end
+  for _, o in ipairs(all) do if o.kind:find("^c%-") and a.kind:find("^c%-") then near[#near + 1] = o end end
+  return near[1] and near or all
+end
 -- From a hungry area upstream to the one that sets the pace. Returns an area, or a lane whose belt is the limit.
-local function culprit(st, a, seen)
+-- (`spent`: areas that count as raised to the end for this search)
+local function culprit(st, a, seen, spent)
   if seen[a.key] then return end
   seen[a.key] = true
-  if a.busy >= st.cfg.grow_busy and not a.full then return a end
+  local full = a.full or spent and spent[a.key]
+  if a.busy >= st.cfg.grow_busy and not full then return a end
   local want = {}
   for name, q in pairs(a.miss) do if q > 0.05 then want[#want + 1] = {name, q} end end
   table.sort(want, function(p, q) if p[2] ~= q[2] then return p[2] > q[2] end return p[1] < q[1] end)
   for _, w in ipairs(want) do
     local from, own = {}, st.areas[a.kind .. "/" .. w[1]]
     -- a part made inside the row comes from there and nowhere else
-    if own and own ~= a then from[1] = own
-    else for _, o in pairs(st.areas) do if o.makes == w[1] and #o.work > 0 and o ~= a then from[#from + 1] = o end end end
+    if own and own ~= a then from[1] = own else from = makers(st, a, w[1]) end
     table.sort(from, function(p, q) if p.busy ~= q.busy then return p.busy > q.busy end return p.key < q.key end)
     for _, o in ipairs(from) do
-      local c, lane = culprit(st, o, seen)
+      local c, lane = culprit(st, o, seen, spent)
       if c or lane then return c, lane end
     end
     -- its makers rest although it is missed here: the belt between them is the limit
@@ -147,7 +163,7 @@ local function culprit(st, a, seen)
       for _, D in ipairs(st.designs) do for _, l in ipairs(D.demand.lanes[w[1]] or {}) do if l.id and not l.fast and l.load * 1.7 > room(l) then return nil, l end end end
     end
   end
-  if a.busy >= 0.6 and not a.full then return a end
+  if a.busy >= 0.6 and not full then return a end
 end
 
 -- What the labs should use of every pack, a second. With `climb` it rises with every technology learnt and every level of an endless one: what is
@@ -335,10 +351,7 @@ end
 -- So is rocket fuel, from the day the silo stands: its row makes two cans for every three of the other parts of a rocket. With none in the chests and four hundred units lying ready
 -- the hauler waited seventy thousand ticks for a hundred cans, and the engineer on Vulcanus two hundred thousand for his ride.
 local PACK_PACE = {"green/logistic-science-pack", "blue/chemical-science-pack", "red/automation-science-pack", "engine/engine-unit", "advanced/advanced-circuit"}
--- And blue chips before all of them, whenever home has none left. (Eight machines of the second kind with productivity modules made twelve hundred in a hundred thousand ticks to the end of a game of
--- five million: every rocket takes fifty, a round trip to Aquilo two dozen rockets. They passed for idle a quarter of the time, as slow arms brought the twenty circuits for each.)
-local CHIP = "c-processing/processing-unit"
-local PACE = {CHIP, "c-rocketfuel/rocket-fuel", "c-structure/low-density-structure", "c-utility/utility-science-pack"}
+local PACE = {"c-rocketfuel/rocket-fuel", "c-structure/low-density-structure", "c-utility/utility-science-pack"}
 -- (`fuel_fast`: everything the first rockets wait for. Fuel most of all: two refineries and five plants make fourteen cans a minute on the second bus where its silo takes thirty, and the bench
 -- five. Structures and chips lay by the hundred for four hundred thousand ticks while the engineer on Vulcanus waited for one load of a hundred cans.)
 local SHOP_FAST = {["electric-engine-unit"] = 1, ["processing-unit"] = 1, ["rocket-fuel"] = 2, ["solid-fuel-from-light-oil"] = 2, ["low-density-structure"] = 2, ["advanced-oil-processing"] = 2}
@@ -419,14 +432,35 @@ local function silo_mods(st)
     E.log{event = "grow", area = "silo", step = item, units = #list}
   end
 end
--- Belts first: the lane that brings twenty circuits for every chip is drawn for nineteen a second, on belts that carry fifteen. (With the best machines and modules the row made as much as before, 1,230 in a hundred
--- thousand ticks, and that is a full yellow belt to the last circuit, while the machines for circuits stood half of the time with their outlets full.)
-local function thin(st)
-  if K.locked("fast-transport-belt") then return end
-  for _, D in ipairs(st.designs or {}) do for _, p in ipairs(D.rows or {}) do
-    if p.spec and p.spec.product == "processing-unit" and p.drawn then for slot, l in pairs(p.row.inp) do
-      if not l.fast and (p.row.need[slot] or 0) * (p.row.take or 0) > 5 then return l end
-    end end
+-- What rockets are made of, whenever home has none left of it: from its row upstream to whatever holds it back. (The labs were the only ones that asked. The row for blue chips made 1,230 in a hundred
+-- thousand ticks for three million ticks, twenty-four rockets, and got better machines, modules and red belts for nothing: it lacked red circuits, those lacked green ones, and those iron, of which the
+-- second bus had one line that never rested. Its drills and the pumps for its plastic had never been given a module.)
+-- The second kind of speed modules is left out: five chips each.
+local PARTS = {["processing-unit"] = "c-processing/processing-unit", ["low-density-structure"] = "c-structure/low-density-structure", ["rocket-fuel"] = "c-rocketfuel/rocket-fuel"}
+local function parts(st, open_line, power_up)
+  if not (st.trips and settled(st)) or game.tick - (st.parts_t or -1e9) < 7200 then return end
+  local low = {}
+  for item, key in pairs(PARTS) do
+    local q = st.stock_seen and st.stock_seen[item] or 0
+    if q < 100 and st.areas[key] then low[#low + 1] = {q = q, item = item, a = st.areas[key]} end
+  end
+  table.sort(low, function(p, q) if p.q ~= q.q then return p.q < q.q end return p.item < q.item end)
+  local spent = {}
+  for _, l in ipairs(low) do for _ = 1, 8 do
+    local a, lane = culprit(st, l.a, {}, spent)
+    if not a and not lane then break end
+    local n, what = #st.units, nil
+    if lane then widen(st, lane); what = "belts"
+    elseif a.step < (a.work[1].recipe and a.work[1].n:find("^assembling") and 2 or 1) then what = improve(st, a, open_line) end
+    if what then
+      forward(st, n)
+      st.parts_t = game.tick
+      E.log{event = "grow", area = a and a.key, busy = a and floor(a.busy * 100) / 100, step = what, lane = lane and lane.id, part = l.item, units = #st.units - n}
+      if a then a.busy = 0.5 * a.busy end
+      power_up(st)
+      return
+    end
+    spent[a.key] = true
   end end
 end
 local function pace(st, open_line, power_up)
@@ -434,7 +468,9 @@ local function pace(st, open_line, power_up)
   if st.cfg.early_modules or st.cfg.fuel_fast then shop_engine_mods(st) end
   fuel_mods(st)
   silo_mods(st)
-  if game.tick - (st.pace_t or -1e9) < 7200 or (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
+  if (st.stock_seen and st.stock_seen["advanced-circuit"] or 0) < 60 then return end
+  parts(st, open_line, power_up)
+  if game.tick - (st.pace_t or -1e9) < 7200 then return end
   -- Unfreeze early science pack rows (step 0 speed modules only) while the factory is still building.
   for _, key in ipairs(st.cfg.early_modules and PACK_PACE or {}) do
     local a = st.areas[key]
@@ -453,18 +489,13 @@ local function pace(st, open_line, power_up)
   end
   for _, key in ipairs(PACE) do
     local a = st.areas[key]
-    local chips = key == CHIP
-    local time = not chips and st.miles.utility or (chips or key == PACE[2]) and st.silo and st.silo.valid
-    if chips and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= 100 then time = false end
-    if time and a and #a.work > 0 and (chips and thin(st) or a.busy >= (chips and 0.5 or 0.9) and not a.full and not (a.step >= 1 and K.locked("automation-3"))) then
+    local time = st.miles.utility or key == PACE[1] and st.silo and st.silo.valid
+    if time and a and #a.work > 0 and a.busy >= 0.9 and not a.full and not (a.step >= 1 and K.locked("automation-3")) then
       st.pace_t = game.tick
       local n = #st.units
-      local lane = chips and thin(st)
-      if lane then widen(st, lane) end
-      local what = lane and "belts" or improve(st, a, open_line)
+      local what = improve(st, a, open_line)
       if what then
-        if chips then forward(st, n) end   -- (every rocket waits for them)
-        E.log{event = "grow", area = a.key, busy = floor(a.busy * 100) / 100, step = what, pace = true, lane = lane and lane.id, units = #st.units - n}
+        E.log{event = "grow", area = a.key, busy = floor(a.busy * 100) / 100, step = what, pace = true, units = #st.units - n}
         a.busy = 0.5 * a.busy
         power_up(st)
         return

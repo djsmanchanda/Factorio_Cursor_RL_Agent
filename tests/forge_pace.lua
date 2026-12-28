@@ -9,8 +9,8 @@ package.loaded.engine = {LATER = 9, reorder = function() end, surface = function
 local G = require("grow")
 local function row(x) return {key = "", kind = "c-structure", work = {{n = "assembling-machine-2", x = x, y = 0, recipe = nil}}, arms = {}, belts = {}, step = 0, busy = 0, miss = {}} end
 local a = row(1); a.key = "c-structure/low-density-structure"
-local st = {cfg = {upgrade = true, plan_every = 60, grow_blend = 1, grow_every = 1e9}, t0 = 0, lab_up = true, hand = {}, crew_up = true, miles = {utility = 1}, queue = {1}, active = {}, learnt = 1,
-  units = {{kind = "belt", ents = {}}}, stock_seen = {["advanced-circuit"] = 100}, areas = {[a.key] = a}}
+local st = {cfg = {upgrade = true, plan_every = 60, grow_blend = 1, grow_busy = 0.85, grow_every = 1e9}, t0 = 0, lab_up = true, hand = {}, crew_up = true, miles = {utility = 1}, queue = {1}, active = {}, learnt = 1,
+  units = {{kind = "belt", ents = {}}}, stock_seen = {["advanced-circuit"] = 100, ["processing-unit"] = 200, ["low-density-structure"] = 200, ["rocket-fuel"] = 200}, areas = {[a.key] = a}}
 a.work[1].recipe = "low-density-structure"
 st.areas["c-structure"] = row(1)
 prototypes.recipe["low-density-structure"] = {ingredients = {}}
@@ -31,24 +31,40 @@ assert(third({down, {world = "gleba", step = "find"}, {world = "aquilo", step = 
 assert(third({down, {world = "gleba", step = "run", col = {landed = 5}}, {world = "aquilo", step = "find"}}) == "speed-module-2")
 storage.F, st.cfg.planets, st.trips = nil, nil, nil
 st.cfg.pace = false; a.step = 0; tick(30000); assert(not log, "switched off")
--- Blue chips: raised as soon as home has none, though the row seems to rest now and then, and before all others.
+-- What rockets are made of: when home has none, whatever holds its row back is raised, up to the mines. The rows of the first bus have no part in it.
 do
-  local c = row(1); c.kind, c.key = "c-processing", "c-processing/processing-unit"; c.work[1].recipe = "processing-unit"
-  prototypes.recipe["processing-unit"] = {ingredients = {}}
-  st.cfg.pace, st.areas[c.key], st.areas["c-processing"], st.silo, st.pace_t = nil, c, row(1), {valid = true}, nil
-  a.busy, a.full = 1, nil
-  local function chips(stock, busy) c.busy, c.full, st.pace_t, st.stock_seen["processing-unit"] = busy, nil, nil, stock; local s0 = c.step; tick(game.tick + 7200); return c.step > s0 end
-  assert(not chips(150, 1), "there are some")
-  assert(chips(0, 0.7) and log.area == c.key and log.pace, "none left")
-  -- The belt with the circuits comes before better machines, and after them too if it was forgotten.
-  local wires, few = {id = "electronic-circuit@1,2", rows = {}, lines = {}}, {id = "advanced-circuit@1,3", rows = {}, lines = {}}
-  st.designs = {{rows = {{key = "c-processing", drawn = 8, spec = {product = "processing-unit"}, row = {inp = {C = wires, D = few}, need = {C = 2, D = 0.2}, take = 9}}}}}
-  local s1 = c.step
-  assert(not chips(0, 0.7) and log.step == "belts" and log.lane == wires.id and wires.fast and not few.fast and c.step == s1)
-  assert(chips(0, 0.7) and log.step ~= "belts", "once")
-  wires.fast, st.pace_t, c.full = nil, nil, true; tick(game.tick + 7200); assert(log and log.step == "belts")
-  st.designs = nil
-  st.areas[c.key], st.areas["c-processing"], st.stock_seen["processing-unit"], a.full = nil, nil, nil, nil
+  local function add(key, kind, makes, busy, miss, n, recipe)
+    local r = row(1); r.key, r.kind, r.makes, r.busy, r.miss = key, kind, makes, busy, miss or {}
+    r.work = {{n = n or "assembling-machine-2", x = 20, y = 0, recipe = recipe}}
+    if recipe then prototypes.recipe[recipe] = {ingredients = {}}; st.areas[kind] = st.areas[kind] or row(1); st.areas[kind].work = {} end
+    st.areas[key] = r
+    return r
+  end
+  local old = st.areas
+  st.areas, st.cfg.pace, st.cfg.grow_blend, st.cfg.planets = {}, nil, 0, {"vulcanus"}
+  local chip = add("c-processing/processing-unit", "c-processing", "processing-unit", 0.5, {["advanced-circuit"] = 0.5}, "assembling-machine-3", "processing-unit")
+  chip.full = true
+  local first = add("advanced/advanced-circuit", "advanced", "advanced-circuit", 0.99, nil, nil, "advanced-circuit")
+  local red = add("c-advanced/advanced-circuit", "c-advanced", "advanced-circuit", 0.7, {["electronic-circuit"] = 0.3}, nil, "advanced-circuit")
+  local green = add("c-circuit/electronic-circuit", "c-circuit", "electronic-circuit", 0.6, {["iron-plate"] = 0.4}, nil, "electronic-circuit")
+  local rest = add("c-iron1-smelt", "c-iron1-smelt", "iron-plate", 0.99, nil, "electric-furnace")
+  local smelt = add("c-iron3-smelt", "c-iron3-smelt", "iron-plate", 0.8, {["ore c-iron3"] = 0.2}, "electric-furnace")
+  local mine = add("c-iron3-mine", "c-iron3-mine", "ore c-iron3", 0.98, nil, "electric-mining-drill")
+  st.designs = {{demand = {lanes = {}}, rows = {{key = "c-circuit", drawn = 5, row = {inp = {A = {id = "iron-plate@8,0", lines = {{key = "c-iron3"}}}}}}}}}
+  st.trips, st.stock_seen["processing-unit"] = {{world = "vulcanus", step = "fly"}}, 0
+  local function go() log = nil; tick(game.tick + 7200); return log end
+  assert(not go(), "the inner planets come first")
+  st.trips[1] = {world = "vulcanus", step = "run", col = {landed = 1}}
+  st.stock_seen["processing-unit"], st.stock_seen["low-density-structure"], st.stock_seen["rocket-fuel"] = 150, 200, 200
+  assert(not go(), "there are some")
+  st.stock_seen["processing-unit"] = 0
+  assert(go() and log.area == mine.key and log.part == "processing-unit" and log.step == "modules")
+  assert(first.step == 0 and rest.step == 0)
+  assert(go() and log.area == smelt.key, "then the furnaces")
+  assert(go() and log.area == green.key and log.step == "modules", "the mine has just been raised, and what it feeds counts again")
+  mine.busy, green.busy, green.step, red.busy, red.step, smelt.step = 0.98, 0.6, 2, 0.7, 2, 1
+  assert(not go() and mine.step == 1, "no modules of the second kind for this")
+  st.areas, st.designs, st.trips, st.cfg.grow_blend, st.cfg.planets = old, nil, nil, 1, nil
 end
 -- A row behind a piece that was put off for later is learnt all the same, and that piece as soon as it stands. Fuel for rockets is raised as soon as there is a silo.
 st.cfg.pace, st.miles, st.silo, st.pace_t, a.full = nil, {}, {valid = true}, nil, true
@@ -84,7 +100,7 @@ package.loaded.engine.surface = function()
   }
 end
 local st2 = {
-  cfg = {upgrade = true, plan_every = 60, grow_blend = 1, grow_every = 1e9, planets = {"vulcanus", "gleba", "aquilo"}},
+  cfg = {upgrade = true, plan_every = 60, grow_blend = 1, grow_busy = 0.85, grow_every = 1e9, planets = {"vulcanus", "gleba", "aquilo"}},
   t0 = 0, lab_up = true, hand = {}, crew_up = true, miles = {utility = 1},
   silo = {valid = true}, queue = {}, active = {}, learnt = 0,
   trips = {{world = "vulcanus", col = {landed = 1}}, {world = "gleba", col = {landed = 2}}, {world = "aquilo", step = "find"}},
@@ -93,7 +109,7 @@ local st2 = {
     {kind = "c-rocketfuel", done = 100, ents = {{n = "assembling-machine-2", x = 20, y = 0, recipe = "rocket-fuel", e = fuel_e}}},
     {kind = "lab", done = 100, ents = {{n = "lab", x = 1, y = 0, e = lab_e}}},
   },
-  stock_seen = {["advanced-circuit"] = 200, ["processing-unit"] = 100},
+  stock_seen = {["advanced-circuit"] = 200, ["processing-unit"] = 100, ["low-density-structure"] = 200, ["rocket-fuel"] = 200},
   areas = {},
 }
 storage.F = st2
