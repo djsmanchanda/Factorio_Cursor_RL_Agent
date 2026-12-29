@@ -2041,7 +2041,8 @@ local function return_load(st, t, pack, n)
   if science and starving and s.urgent_pack == pack then return n + holds(st, pack) end
   local export = Exports.pick(st, t, holds, game.tick) or Biolabs.pick(st, t, holds, n)
   -- (the only rocket went up with eighty pieces of carbon fiber, 890 packs stayed behind, and the next ones reached the labs a hundred and eleven thousand ticks after the last)
-  if export and science and X.rots(st, t) then return n + holds(st, pack), export end
+  -- (Fulgora's the same: 60 superconductors went up alone, 1,130 packs stayed, and the study of Aquilo stood at two hundredths for want of them, with labs three times as fast as before.)
+  if export and science and (X.rots(st, t) or starving or X.short(st, pack)) then return n + holds(st, pack), export end
   return not export and science and n + holds(st, pack) or 0, export
 end
 -- From planet to planet. (He flew home from each of the inner planets, and only then began to carry the next kit to the silo by hand, a rocket in 5,700 ticks: 143,000 and 121,000 ticks for two of them, and all that
@@ -2280,6 +2281,11 @@ local function line(st)
     if ride then done = false end
     -- (what the next base cannot begin without is worth waiting for: nobody brings it after him for sixty thousand ticks)
     if s.hop and not most and waited < 90000 then done = false end
+    -- (For packs home runs out of, with a rocket standing ready beside them, it does not wait for the last of its load: it hung over home for 62,000 ticks for a hundred and twenty-two modules to Fulgora.)
+    if not done and s.hauler and not s.polar and not s.hop and not ride and t.first and waited > 15000 and t.col and col_ready(t) and t.col.silo.rocket_silo_status == defines.rocket_silo_status.rocket_ready then
+      local pack = C.PLANET[t.world].PACK
+      done = (t.col.stock_seen[pack] or 0) >= 500 and (X.starved(st, pack) or X.short(st, pack)) or false
+    end
     local late = done or not ride and not silo_busy and waited > (not s.rush and 150000 or most and 36000 or 72000)
     if missing or not s.crammed and not (late and fit) and (broken or not full or not fit) then
       if s.asked then

@@ -425,6 +425,11 @@ elseif case == "delivery" then
   local goal, export = load(st, farm, ag, 843)
   assert(goal == 843 and not export, "bring what the labs sent us for")
   assert(select(2, load(st, farm, ag, 49)) == fiber, "too few packs for the rocket")
+  do   -- a flight nobody called urgent brings what it came for and the packs home runs out of
+    local why = st.ship.urgent_pack; st.ship.urgent_pack = nil
+    local n, e = load(st, farm, ag, 843); assert(n == 843 and e == fiber, "both, in a rocket each")
+    st.ship.urgent_pack = why
+  end
   -- The first packs of Aquilo come home with the first ship, though the engineer still stands there and there are not two hundred of them.
   do
     local cp, was = "cryogenic-science-pack", package.loaded.exports.pick

@@ -385,7 +385,9 @@ local function serve(st, o, X)
   if here == home() and not pickup and t.world == "gleba" and t.first and X.starved(st, pack) then there = max(there, FEW) end
   local few = X.starved(st, pack) and SMALL or FEW
   local exp = not pickup and (there < few or o.multi) and armory_pick(st, view, t, X) or nil
-  if exp and (there < few or exp.pressing or (exp.name == "electromagnetic-plant")) then
+  -- (never without packs home runs out of: it brought one machine from Fulgora and left 780 of them there)
+  local needed = there >= few and (X.starved(st, pack) or X.short and X.short(st, pack))
+  if exp and not needed and (there < few or exp.pressing or (exp.name == "electromagnetic-plant")) then
     order(st, view, o.back, {[exp.name] = exp.target}, t.world, exp.amount, X)
   else
     local back = there >= few and {[pack] = held + there} or {}
