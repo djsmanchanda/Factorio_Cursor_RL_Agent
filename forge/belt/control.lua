@@ -1482,6 +1482,11 @@ local function study(st)
   end
   -- The labs have next to nothing to do from the day Aquilo is found until its packs come, half a million ticks: robots that carry four things and not three, and a quarter faster, for two hundred utility packs each.
   -- (In the first of those ticks: the ship, its kit and the one for the Edge all wait for robots.)
+  -- (And from the day robots fill requester chests, what makes them carry three things and not two, half as fast again: those came at 1.76 and 1.83 million ticks, behind two planets nobody could fly to for two and
+  -- four hundred thousand more, and from 1.2 million on not one robot was free.)
+  if st.hand and st.cfg.robots_first ~= false and f.technologies["logistic-system"] and f.technologies["logistic-system"].researched then
+    for _, n in ipairs{"worker-robots-storage-2", "worker-robots-speed-3", "worker-robots-speed-4"} do if open(n, true) and take(n, -1) then return end end
+  end
   if last and st.cfg.robots_last ~= false then for _, n in ipairs{"worker-robots-storage-3", "worker-robots-speed-5"} do if open(n, true) and take(n, -1) then return end end end
   for i, n in ipairs(goals) do
     -- (what waits for its packs is asked again as soon as they are there)

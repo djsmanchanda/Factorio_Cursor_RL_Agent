@@ -4,6 +4,8 @@ local units, promoted = {}, 0
 package.loaded.terrain, package.loaded.frame, package.loaded.blocks = {}, {}, {}
 package.loaded.tech = {locked = function() return false end}
 package.loaded.engine = {log = function() end, add = function(st, u) units[#units + 1] = u; st.units[#st.units + 1] = u; u.id = #st.units; st.queue[#st.queue + 1] = u.id; return u end}
+local full = 10
+package.loaded.engine.surface = function() return {find_entity = function() return {valid = true, energy = full, electric_buffer_size = 100} end} end
 local Fleet = require("fleet")
 game = {tick = 60}
 local dim = 180
@@ -24,7 +26,9 @@ local c, l = run(105, true)
 assert(c == 25 and l == 0, "builders grow while the boilers wait for them, carriers do not")
 c, l = run(180, true); assert(c == 0 and l == 0, "but not beyond the limit")
 c, l = run(105, true, 250); assert(l == 0, "no carriers for the freighter either")
-c, l = run(105, false); assert(c == 25 and l == 25, "with power to spare both grow")
+c, l = run(105, false); assert(c == 25 and l == 50, "with power to spare both grow")
+full = 100; c, l = run(105, true, 250); assert(l > 0, "short on paper only: roboports are full, and carriers come")
+full = 10
 dim = nil; c, l = run(105, true); assert(c == 0 and l == 0, "nobody at all unless told so")
 -- The hangar asks for nobody any more once enough fly, also while power is short and the engineer away.
 local cleared = {}

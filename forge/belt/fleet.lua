@@ -258,6 +258,20 @@ function M.enough(st, net)
   for i, n in ipairs{"construction-robot", "logistic-robot"} do if have[i] >= (want[n] or 0) then sec.clear_slot(i) end end
 end
 M.MORE = 600
+M.CREW = 400     -- carriers from the day the first engineer has landed somewhere, whatever the settings say
+M.LOADS = 50     -- so many more of them at a time
+-- Is power really short, and not only by what everything drawn would take together? A roboport that cannot fill itself says so. (By the reckoning of the plan it was short from 1.5 to 1.9 million ticks: 140 megawatts used
+-- of 175. No carrier was added in all that time, 276 of them, and not one was free in any look: finished rockets stood waiting for their loads, with 640 engines and 142 frames in the chests.)
+local function dim(st)
+  local low, n = 0, 0
+  for i = 1, min(6, #st.ports) do
+    local q = st.ports[i]
+    local x = E.surface().find_entity("roboport", {q.x, q.y})
+    if x and x.valid and (x.electric_buffer_size or 0) > 0 then n = n + 1; if x.energy < 0.5 * x.electric_buffer_size then low = low + 1 end end
+  end
+  return n == 0 or 2 * low >= n
+end
+M.dim = dim
 -- `strain`: how long every robot of a kind has been out while work was waiting, smoothed over some minutes.
 function M.robots(st, net, promote)
   local c = st.cfg.bots
@@ -267,7 +281,7 @@ function M.robots(st, net, promote)
   -- A hundred robots draw as much as a hundred furnaces, and the boilers are behind already. (Builders up to `dim` all the same: the boilers were what waited for them. In one opening a hundred and
   -- five were out from 770,000 to 1,035,000 with thirty boilers and forty engines still to place, and none was added all that time; with a hundred and eighty the shortage was over in 40,000. Off by default: with this and robot speed learnt before the silo two
   -- games out of two landed 47,000 and 56,000 ticks later than the same without.)
-  local short = st.hand and st.held
+  local short = st.hand and st.held and dim(st)
   -- (Before anything returns: the order of the hangar stood as it was for as long as power was short and the engineer away, and the inserter emptied the chest as fast as it was filled. One home had
   -- two thousand and five hundred carriers instead of two hundred and fifty, and the kit for Gleba waited three hundred and thirty thousand ticks for its last fifteen.)
   M.enough(st, net)
@@ -309,12 +323,14 @@ function M.robots(st, net, promote)
   -- Before the engineer leaves: from then on robots carry everything the mall, the benches and the rockets take. (Seventy-five of them at departure, not one ever at rest, and two hundred and forty of
   -- the others asleep: the first supply load of ten kinds took fifty-five thousand ticks to reach the silo, with all of it in the chests.)
   local crew = "logistic-robot"
+  local carriers = st.cfg.carriers or 0
+  if carriers > 0 and st.ship then carriers = max(carriers, M.CREW) end
   -- (Never while the builders have their hands full: made from the day the ship was begun they took the frames of a hundred of those, and the engineer left with a hundred and thirty-eight sites
   -- open instead of nine. The factory made a fifth less from then on, and the first load waited longer than before.)
-  if st.hand and not short and not st.hand.away and st.ship and not K.locked("requester-chest") and f.want[crew] < (st.cfg.carriers or 0) and have[crew] >= f.want[crew] - 2
+  if st.hand and not short and not st.hand.away and st.ship and not K.locked("requester-chest") and f.want[crew] < carriers and have[crew] >= f.want[crew] - 2
     and 2 * net.available_construction_robots >= net.all_construction_robots
     and (st.stock_seen["electric-engine-unit"] or 0) >= 80 and (st.stock_seen.battery or 0) >= 150 and (st.stock_seen["advanced-circuit"] or 0) >= 100 then
-    local p, k = st.ports[1], min(50, st.cfg.carriers - f.want[crew])
+    local p, k = st.ports[1], min(50, carriers - f.want[crew])
     f.want[crew] = f.want[crew] + k
     promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[crew] = k}, loads = {{n = crew, q = k, x = p.x, y = p.y}}}).id})
     E.log{event = "robots", name = "carriers", want = f.want[crew], waiting = waiting}
@@ -334,19 +350,20 @@ function M.robots(st, net, promote)
   local more = {["logistic-robot"] = st.block_t and not pre_silo and M.MORE or 0}
   if pre_silo and not st.tapped["flying-robot-frame"] and (st.stock_seen["electric-engine-unit"] or 0) < 25 then return end
   for _, n in ipairs(short and {"construction-robot"} or {"construction-robot", "logistic-robot"}) do
+    local step = n == crew and st.silo and st.silo.valid and max(c.step, M.LOADS) or c.step
     st.strain[n] = st.strain[n] + ((out[n] and 1 or 0) - st.strain[n]) * 0.02
     if st.strain[n] > c.strain and have[n] >= f.want[n] and f.want[n] < cap + (more[n] or 0) then
       if st.hand and not st.hand.away then
         local p = st.ports[1]
-        f.want[n] = f.want[n] + c.step; st.strain[n] = 0
-        promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[n] = c.step}, loads = {{n = n, q = c.step, x = p.x, y = p.y}}}).id})
+        f.want[n] = f.want[n] + step; st.strain[n] = 0
+        promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[n] = step}, loads = {{n = n, q = step, x = p.x, y = p.y}}}).id})
         E.log{event = "robots", name = n, want = f.want[n], waiting = waiting}
         return
       end
       if not f.unit then f.unit = hangar(st); if not f.unit then return end; promote(st, {f.unit.id}) end
-      f.want[n] = f.want[n] + c.step
+      f.want[n] = f.want[n] + step
       st.strain[n] = 0
-      promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[n] = c.step}}).id})
+      promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[n] = step}}).id})
       E.log{event = "robots", name = n, want = f.want[n], waiting = waiting}
     end
   end
