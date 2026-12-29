@@ -170,6 +170,12 @@ Y.MODULES = {{"speed-module-2", 48}, {"productivity-module-2", 6}}
 Y.KIT = {concrete = 1900, ["heat-pipe"] = 750, ["steel-plate"] = 1000, ["electric-engine-unit"] = 200, ["refined-concrete"] = 120, substation = 16, ["requester-chest"] = 18, ["fast-inserter"] = 36,
   roboport = 4, ["nuclear-reactor"] = 2, ["heat-exchanger"] = 3, ["steam-turbine"] = 6, ["chemical-plant"] = 5, ["solar-panel"] = 20, ["construction-robot"] = 28, ["logistic-robot"] = 20,
   ["low-density-structure"] = 50, ["rocket-fuel"] = 50, superconductor = 60}
+-- An order written anew sends every robot on its way to a silo back to the stores with what it carries. (Every 3,600 ticks: 1,309 magazines lay in the chests for 170,000 ticks, on the list all the while, two silos stood
+-- with empty rockets, and not one of them came up.) So not while something is being loaded, for as long as a load may take.
+Y.CALM = 12000
+local function calm(st, X, y)
+  return not (X.loading and X.loading(st) and game.tick - (y.wrote or -1e9) < Y.CALM)
+end
 Y.FREE = 12   -- slots that stay empty
 local function preload(st, X, y)
   if st.cfg.aquilo_whole == false or st.cfg.aquilo_early == false then return end
@@ -184,7 +190,8 @@ local function preload(st, X, y)
   end
   publish(st, ground)
   others(st, X, y, ground, {})
-  if push(st, y, ground) or game.tick < (y.ord_t or 0) then return end
+  if push(st, y, ground) or game.tick < (y.ord_t or 0) or not calm(st, X, y) then return end
+  y.wrote = game.tick
   X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out, list, home())
   y.ord_t = game.tick + 7200
 end
@@ -276,7 +283,8 @@ function Y.tick(st, X)
     y.p.hub.request_missing_construction_materials = false
     if can and next(want) then
       push(st, y, want); others(st, X, y, want, {})
-      if game.tick >= (y.ord_t or 0) then
+      if game.tick >= (y.ord_t or 0) and calm(st, X, y) then
+        y.wrote = game.tick
         local list = {}
         for n, q in pairs(want) do list[n] = q + holds(y, n) end
         X.orders({ship = y, silo = st.silo, cfg = st.cfg}, y.out, list, home())
@@ -327,7 +335,8 @@ function Y.tick(st, X)
       if push(st, y, open_) then return end
     end
     -- Order ammunition ingredients and stores on a calm cadence without colliding with Hauler flights.
-    if can and game.tick >= (y.ord_t or 0) then
+    if can and game.tick >= (y.ord_t or 0) and calm(st, X, y) then
+      y.wrote = game.tick
       local list, ground = {}, {}
       for n, q in pairs(open > 0 and S.missing(y.p) or {}) do list[n], ground[n] = q + holds(y, n), q end
       for n, q in pairs(Polar.spare) do

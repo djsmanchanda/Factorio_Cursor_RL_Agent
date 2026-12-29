@@ -115,6 +115,16 @@ do
   st.polar_yard.ord_t = 0; polar_inv.count_empty_stacks = function() return 50 end; Y.tick(st, X); assert(not ordered.concrete, "sixteen hundred rockets and twenty-five hundred magazines need the room")
   st.stock_seen["processing-unit"], st.polar_yard.ord_t, polar_inv.count_empty_stacks = nil, 0, free
 end
+-- While a silo is being loaded the order stays as it is: a new one calls every robot back. Not for ever.
+do
+  local loading = true
+  X.loading = function() return loading end
+  st.polar_yard.ord_t, st.polar_yard.wrote, ordered = 0, game.tick, nil
+  Y.tick(st, X); assert(not ordered)
+  st.polar_yard.wrote = game.tick - Y.CALM; Y.tick(st, X); assert(ordered and st.polar_yard.wrote == game.tick)
+  st.polar_yard.ord_t, ordered, loading = 0, nil, false; Y.tick(st, X); assert(ordered)
+  X.loading, st.polar_yard.wrote = nil, nil
+end
 -- What lies finished at home is taken while launches cost nothing, even if the machine aboard has nothing to work with.
 do
   local had = {rocket = polar_inv.items.rocket, plates = polar_inv.items["iron-plate"], e = polar_inv.items.explosives}
