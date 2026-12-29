@@ -724,6 +724,10 @@ local function silo_beacons(st)
 end
 local function silo_yield(st)
   -- (With five of them all four slots: a rocket takes twelve thousand ticks in each, that is still forty in a hundred thousand, and a quarter less of everything.)
+  -- (Not while all three parts lie there by the thousand: then time is what a rocket costs. With 1,600 chips, 3,000 structures and 2,900 cans of fuel at home the ship to Aquilo lay there for a hundred thousand ticks
+  -- a round for its magazines, and all five silos were building.)
+  local seen = st.stock_seen or {}
+  if (seen["processing-unit"] or 0) >= 1000 and (seen["low-density-structure"] or 0) >= 1000 and (seen["rocket-fuel"] or 0) >= 1000 then return end
   if st.silo_yield == true and #(st.silos or {}) >= 5 and st.cfg.silo_yield ~= false then
     local all = {}
     for _, silo in ipairs(st.silos) do if silo.valid then all[#all + 1] = {n = silo.name, x = silo.position.x, y = silo.position.y, e = silo} end end
