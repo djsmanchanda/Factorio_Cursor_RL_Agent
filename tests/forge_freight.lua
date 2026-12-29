@@ -511,6 +511,34 @@ elseif case == "delivery" then
   aboard[EM] = 180; receive(st); receive(st)
   st.ship.p.space_location = nil; aboard[EM] = 170; receive(st); aboard[EM] = 100; receive(st)
   assert(st.received[EM] == 130, "a hundred and twenty over home, ten as it left, none that rotted on the way")
+elseif case == "bulk" then
+  -- Whole rockets of one kind go up by robots from every silo but the first; the engineer keeps that one and the mixed rest.
+  storage.world, game.tick = "nauvis", 60000
+  local slots = {}
+  hub.get_requester_point = function() return {sections = {}, add_section = function() return {index = 1, clear_slot = function(k) slots[k] = nil end, set_slot = function(k, v) slots[k] = v end} end} end
+  package.loaded.polar_yard.rich = function() return st.rich end
+  package.loaded.liner.reserve, package.loaded.liner.borrow = function() end, function() end
+  local heavy = {concrete = 10000, ["nuclear-reactor"] = 1000000}
+  prototypes.item = setmetatable({}, {__index = function(_, n) return {stack_size = n == "nuclear-reactor" and 1 or 100, weight = heavy[n] or 1000} end})
+  st.silo.surface = {find_logistic_network_by_position = function() return {get_item_count = function(n) return st.stock_seen[n] or 0 end} end}
+  st.twin = {e = {valid = true, position = {x = 320, y = 0}, rocket_silo_status = 7}}
+  st.stock_seen = {concrete = 2050, ["nuclear-reactor"] = 1, [gear] = 50}
+  st.ship.polar, aboard.concrete = true, 300
+  local function kit() return {concrete = 1950, ["nuclear-reactor"] = 2, [gear] = 50, [pad] = 1} end
+  local all = kit()
+  assert(X.bulk(st, t, all) == 0 and all.concrete == 1950 and not st.ship.bulk, "not while parts are short")
+  st.rich = true
+  assert(X.bulk(st, t, all) == 20 and all.concrete == 50 and all["nuclear-reactor"] == 1 and all[gear] == 50 and all[pad] == 1, "nineteen of concrete and the one reactor that is there")
+  assert(st.ship.bulk.concrete == 2200 and next(slots))
+  assert(X.free_silo(st) == 1); st.launch = 1; assert(not X.free_silo(st), "the second one is for robots"); st.launch = nil
+  -- it is waited for as long as something comes, and then not for ever
+  local open = upvalue(step.kit, "bulk_open")
+  assert(open(st)); aboard.concrete = 1300; game.tick = game.tick + 17000; assert(open(st)); game.tick = game.tick + 17000; assert(open(st))
+  game.tick = game.tick + 18001; assert(not open(st) and not st.ship.bulk)
+  st.launch = 1; assert(X.free_silo(st) == 2); st.launch = nil
+  all = kit(); X.bulk(st, t, all)
+  for n, q in pairs(st.ship.bulk) do aboard[n] = q end
+  assert(not open(st) and not st.ship.bulk, "all there")
 elseif case == "hold" then
   -- The ship to Aquilo: what it has no use for goes down, and nothing is launched for which there is no slot.
   storage.world, game.tick = "nauvis", 60000

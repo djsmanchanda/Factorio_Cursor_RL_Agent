@@ -95,7 +95,7 @@ function X.free_silo(st)
   local taken = {}
   for i, k in ipairs(COUNT) do taken[i] = (st[k] or 0) > 0 end
   for _, id in ipairs(st.active) do local u = st.units[id]; if u.kind == "freight" then taken[u.silo_no or 1] = true end end
-  for i in ipairs(X.silos(st)) do if not taken[i] then return i end end
+  for i in ipairs(X.silos(st)) do if not taken[i] and (i == 1 or not (st.ship and st.ship.bulk)) then return i end end
 end
 function X.berth(st, u, i)
   local at = X.silos(st)[i].position
@@ -1150,6 +1150,41 @@ end
 local function growing_for_trip(s, world)
   return s.growing and game.tick - s.growing <= 150000 and dim(world)
 end
+-- What fills whole rockets of one kind goes up by robots, from every silo but the first, while the engineer loads the mixed rest there. (Forty-four loads to Aquilo by hand took 184,000 ticks beside 1,500 chips, 2,900
+-- structures and 2,800 cans of fuel, with a finished rocket standing empty for more than half of the time.) Takes them off `all`, returns how many rockets that is.
+function X.bulk(st, t, all)
+  local s, n_rockets, list = st.ship, 0, {}
+  if st.cfg.kit_bulk == false or not s.polar or not PolarYard.rich(st) or not X.silos(st)[2] then return 0 end
+  local free = freight_stock(st, all)
+  for n, q in pairs(all) do
+    local item = prototypes.item[n]
+    local per = min(floor(LIFT / item.weight + 1e-6), SLOTS * item.stack_size)
+    local k = per > 0 and floor(min(q, free[n] or 0) / per) or 0
+    if k > 0 and n ~= "uranium-fuel-cell" and n ~= "cargo-landing-pad" then
+      list[n] = holds(st, n) + k * per
+      all[n] = q > k * per and q - k * per or nil
+      n_rockets = n_rockets + k
+    end
+  end
+  if n_rockets == 0 then return 0 end
+  s.bulk, s.bulk_n, s.bulk_t = list, nil, game.tick
+  orders(st, s, list, storage.world or "nauvis")
+  E.log{event = "ship", step = "bulk", rockets = n_rockets, list = list}
+  return n_rockets
+end
+-- Is any of it still to come? (Nothing for five minutes: what is missing is left to the hands.)
+local function bulk_open(st)
+  local s = st.ship
+  if not s.bulk then return false end
+  local open, sum = false, 0
+  for n, q in pairs(s.bulk) do local h = holds(st, n); open = open or h < q; sum = sum + min(h, q) end
+  if sum ~= s.bulk_n then s.bulk_n, s.bulk_t = sum, game.tick end
+  if open and game.tick - s.bulk_t < 18000 then return true end
+  orders(st, s, {}, storage.world or "nauvis")
+  E.log{event = "ship", step = "bulk", open = open}
+  s.bulk = nil
+  return false
+end
 function step.find(st, t)
   if not E.force().technologies[TECH[t.world]].researched or st.ship.step ~= "ready" then return end
   if st.hand and st.hand.away then return end
@@ -1220,7 +1255,8 @@ function step.find(st, t)
       if needed > 0 then all[n] = max(all[n] or 0, needed) end
     end
   end
-  t.rockets = s.hauler and kit_freight(st, all, t.core) or X.freight(st, all)
+  local bulk = X.bulk(st, t, all)
+  t.rockets = (s.hauler and kit_freight(st, all, t.core) or X.freight(st, all)) + bulk
   t.step, t.kit_t, t.whole = "kit", game.tick, s.hauler and t.part == #t.col.queue or nil
   E.log{event = "trip", world = t.world, step = "kit", rockets = t.rockets, pieces = {t.part, #t.col.queue}, kit = t.kit}
 end
@@ -1336,6 +1372,7 @@ local function spare_ore(st, t, keep)
 end
 function step.kit(st, t)
   spare_ore(st, t, true)
+  local more = bulk_open(st)
   local lack, missing = kit_gap(st, t)
   if not t.least or missing < t.least then
     t.progress = t.least and game.tick or max(st.ship.sent or 0, t.kit_t or game.tick)
@@ -1355,6 +1392,7 @@ function step.kit(st, t)
     if not repack(st, t, expired) then return end
     lack, missing = kit_gap(st, t)
   end
+  if more then return end
   if missing > 0 then
     -- A pod in flight is in neither inventory. A missing pad always
     -- warrants a retry, even after other loads have been deferred.
@@ -2642,7 +2680,7 @@ function X.tick(st)
   launch(st)
   if st.hand and not st.hand.away then
     local free = pending(st) == 0 or st.liner and st.liner.multi and not X.busy(st)
-    for _, x in ipairs(X.silos(st)) do x.use_transitional_requests = not not free and not (st.ship and st.ship.mix) end
+    for i, x in ipairs(X.silos(st)) do x.use_transitional_requests = i > 1 and st.ship and st.ship.bulk ~= nil or not not free and not (st.ship and st.ship.mix) end
   end
   if st.ship and st.ship.p and not st.ship.p.valid then E.log{event = "ship", step = "lost"}; st.ship = nil; return end
   ground(st)

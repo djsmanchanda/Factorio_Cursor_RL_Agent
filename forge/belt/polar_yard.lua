@@ -78,7 +78,13 @@ local function plenty(st) return not Y.needs(st) and st.silos and #st.silos > 1 
 -- (`Y.THRIFT`: before the rocket turrets are known the ship has time, and chips go to the biolabs and their modules first)
 Y.THRIFT = 450
 local function early(st) return K.locked("rocket-turret") end
+-- With all three parts of a rocket lying there by the hundred nobody takes one away from anybody.
+function Y.rich(st)
+  local seen = st.stock_seen or {}
+  return (seen["processing-unit"] or 0) >= 800 and (seen["low-density-structure"] or 0) >= 800 and (seen["rocket-fuel"] or 0) >= 500
+end
 function Y.can(st, y)
+  if y.p and Y.rich(st) and st.silos and #st.silos > 1 and st.silo and st.silo.valid and st.silo.use_transitional_requests then return true end
   -- (once it is drawn from four hundred on, as `plenty`: 405 to 447 of them lay there for 90,000 ticks, and nothing went up)
   if early(st) and (st.stock_seen and st.stock_seen["processing-unit"] or 0) < (y.p and Y.SPARE or Y.THRIFT) and not (y.lease and game.tick < y.lease) then return false end
   return plenty(st) or idle_silo(st) or spare_rocket(st, y)

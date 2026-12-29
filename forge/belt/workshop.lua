@@ -322,7 +322,9 @@ function M.burst(st)
   if st.third and not more or st.cfg.third_silo == false or not (st.crew_up and st.silo and st.silo.valid and st.twin and st.twin.e and st.twin.e.valid and inner(st)) then return end
   local seen = st.stock_seen
   -- (the chest for steel holds a thousand: twelve hundred were never there, and fifty-seven rockets for the landing on Aquilo went up from three silos)
-  if (seen["electric-engine-unit"] or 0) < 300 or (seen["processing-unit"] or 0) < (more and 400 or 800) or (seen["steel-plate"] or 0) < (more and 900 or 1200) then return end
+  if (seen["electric-engine-unit"] or 0) < 300 or (seen["processing-unit"] or 0) < (more and 400 or 800) or (seen["steel-plate"] or 0) < ((seen["processing-unit"] or 0) >= 1000 and 500 or more and 900 or 1200) then return end
+  -- (With a thousand chips five hundred plates are enough to begin with: from 2,460,000 to 2,940,000 ticks steel stood between 570 and 950, chips and structures lay there by the thousand, and two silos sent up all that
+  -- the ship to Aquilo takes. It was not armed when the planet was found, and its kit took another 184,000 ticks.)
   T.survey(E.surface())
   local mx, my = st.silo.position.x, st.silo.position.y
   local F = D.find_block(st, 11, 9, 0, 0, mx, my, 90, function(F) local x, y = F:at(4, 4); return abs(x - mx) + abs(y - my) end)
