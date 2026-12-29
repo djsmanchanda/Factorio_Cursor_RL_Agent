@@ -117,7 +117,40 @@ local function try(st, name, f)
   st[name], st["next_" .. name] = ok or nil, game.tick + 36000
   E.log{event = name, ok = ok, why = not ok and why or nil, plants = ok and why or nil}
 end
+-- The refineries of a fuel row lock themselves up once its chest has been full for a while: gas has nowhere to go as the belt of solid fuel is full, that stays full as no machine makes rocket fuel, and those lack the
+-- light oil only the refineries give. (Twelve machines stood like that from 2.5 million ticks on, for good, beside a full chest at first; at the discovery of Aquilo 594 cans were left of 2,840.) A recipe taken out and
+-- put in again empties a refinery: a few rounds of light oil are enough to set the row going.
+local function stuck(st, pre)
+  local s = defines.entity_status
+  local rows, still, full = {}, 0, {}
+  for _, u in ipairs(st.units) do
+    if u.kind == pre .. "rocketfuel" then for _, e in ipairs(u.ents) do local m = e.e
+      if m and m.valid and m.type == "assembling-machine" then rows[#rows + 1] = m; if m.status == s.fluid_ingredient_shortage then still = still + 1 end end
+    end elseif u.kind == pre .. "fuel" then for _, e in ipairs(u.ents) do local m = e.e
+      if m and m.valid and m.name == "oil-refinery" then if m.status ~= s.full_output then return false end; full[#full + 1] = m end
+    end end
+  end
+  return #rows > 0 and still == #rows and #full > 0 and full
+end
+M.stuck = stuck
+function M.unlock(st)
+  if (game.tick - (st.t0 or 0)) % 1800 ~= 0 or not st.robots_up or not st.units then return end
+  st.locked_up = st.locked_up or {}
+  for _, pre in ipairs{"c-", "k-"} do
+    local full = stuck(st, pre)
+    st.locked_up[pre] = full and (st.locked_up[pre] or 0) + 1 or nil
+    if full and st.locked_up[pre] >= 2 then
+      for _, m in ipairs(full) do
+        local r, q = m.get_recipe()
+        local d, mirror = m.direction, m.mirroring
+        if r then m.set_recipe(nil); m.set_recipe(r, q); m.direction = d; m.mirroring = mirror end
+      end
+      E.log{event = "fuel_lock", row = pre .. "fuel", refineries = #full}
+    end
+  end
+end
 function M.tick(st)
+  M.unlock(st)
   if not bound(st) then return end
   try(st, "rocketry", draw)
   try(st, "fuel_tap", fuel)

@@ -28,3 +28,21 @@ st.rocketry = true; assert(due(), "solid fuel is tapped by itself, and the groun
 st.rocketry, st.fuel_tap = true, true; st.next_powder = nil; assert(due(), "two more plants once the first ones stand")
 st.powder = true; assert(not due()); st.rocketry, st.fuel_tap, st.powder = nil, nil, nil
 st.trips = {v}; assert(not due(), "no flight to Aquilo")
+
+-- A fuel row that has locked itself up: only when every machine lacks light oil and every refinery is full, twice in a row, are the refineries emptied.
+do
+  defines.entity_status = {full_output = 1, fluid_ingredient_shortage = 2, working = 3}
+  local emptied = 0
+  local function plant(name, status)
+    local m = {valid = true, name = name, type = "assembling-machine", status = status, direction = 4, mirroring = true}
+    m.get_recipe = function() return "advanced-oil-processing" end
+    m.set_recipe = function(r) if not r then emptied = emptied + 1; m.direction, m.mirroring = 0, false end end
+    return {n = name, e = m}
+  end
+  local a, b, f = plant("oil-refinery", 1), plant("oil-refinery", 1), plant("assembling-machine-3", 2)
+  local g = {t0 = 0, robots_up = true, units = {{kind = "k-fuel", ents = {a, b, plant("chemical-plant", 3)}}, {kind = "k-rocketfuel", ents = {f}}}}
+  local function look() game.tick = game.tick + 1800 - game.tick % 1800; M.unlock(g) end
+  look(); assert(emptied == 0, "one look proves nothing"); look(); assert(emptied == 2 and a.e.direction == 4 and a.e.mirroring)
+  f.e.status = 3; look(); look(); assert(emptied == 2 and not g.locked_up["k-"])
+  f.e.status, b.e.status = 2, 3; look(); look(); assert(emptied == 2, "a refinery that works helps by itself")
+end
