@@ -1721,9 +1721,12 @@ end
 -- did the work of one. So while labs ran out of them not long ago both ships go there, one behind the other, each with what there is. (Not to a colony whose rocket waits for the engineer.)
 function X.rots(st, t)
   if X.learnt(st) then return false end
-  local s = st.ship
-  return t.world == "gleba" and X.eats(st) and t.first and t.col and t.col.silo and t.col.silo.valid and not (s and s.pick and st.trips[s.pick] == t)
-    and st.bare_t and game.tick - (st.bare_t[AGRI] or -1e9) < 40000 or false
+  local s, o = st.ship, st.liner
+  if not (t.world == "gleba" and X.eats(st) and t.first and t.col and t.col.silo and t.col.silo.valid) or s and s.pick and st.trips[s.pick] == t then return false end
+  if st.bare_t and game.tick - (st.bare_t[AGRI] or -1e9) < 40000 then return true end
+  -- (And before the labs run dry, not after: the way there and back takes fifty thousand ticks. With eight hundred on the pad both ships went elsewhere, one twice to Fulgora with modules, and the study of the
+  -- biolab stood for forty thousand ticks with a thousand packs on Gleba.)
+  return on_pad(st, AGRI) + holds(st, AGRI) + (o and o.p and o.p.valid and holds({ship = o}, AGRI) or 0) < 600
 end
 -- What has really come down: whatever leaves the hold of a ship over home. Production and loads say little, as packs travel to and fro in a full hold.
 local function receive(st)

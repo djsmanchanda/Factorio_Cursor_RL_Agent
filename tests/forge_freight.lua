@@ -472,7 +472,7 @@ elseif case == "delivery" then
   goal, export = load(st, farm, ag, 40); assert(goal == 0 and export == fiber, "too few for a rocket of their own")
   cargo[ag] = 500; st.ship.urged = nil
   route(st, function() return true end); assert(st.ship.route == 2 and st.ship.urgent_pack == ag); cargo[ag] = nil
-  st.bare_t[ag] = game.tick - 50000; assert(not X.rots(st, farm), "they have had enough for a while")
+  st.bare_t[ag] = game.tick - 50000; lying[ag] = 700; assert(not X.rots(st, farm), "they have had enough for a while"); lying[ag] = 300; assert(X.rots(st, farm), "and are through with it before a ship is back"); lying[ag] = nil
   -- Fulgora's packs are laid by until Aquilo is found: two loads of them, and the next flight is theirs when less than one is about.
   do
     local E, was = require("engine"), require("engine").force
