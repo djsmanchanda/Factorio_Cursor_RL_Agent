@@ -20,7 +20,7 @@ prototypes = {entity = setmetatable({}, {__index = function(_, n) local k = SIZE
 
 ---------------------------------------------------------------- geometry
 local checked = 0
-for _, deep in ipairs{false, true} do for rotation = 0, 3 do for _, mirror in ipairs{false, true} do for cells = 13, 11, -2 do
+for _, deep in ipairs{false, true, 3} do for rotation = 0, 3 do for _, mirror in ipairs{false, true} do for cells = 13, 11, -2 do
   local F = frame(nil, 0, 0, rotation, mirror)
   local joint = {A = true, B = true, C = true, D = true}
   local spec = {cells = {L = {machine = "lab", inp = joint}}, belts = joint}
@@ -39,32 +39,41 @@ for _, deep in ipairs{false, true} do for rotation = 0, 3 do for _, mirror in ip
   lay(blocks.lab_chain(F, cells)); lay(blocks.lab_outer(F, cells, {}))
   for k = 1, 3 do lay(blocks.lab_feed(F, cells, k)) end
   lay(blocks.lab_drain(F, cells, 2))
-  local labs, gaps = B.layout(F, cells, cells, 6, nil, deep)
+  local labs, gaps, drains = B.layout(F, cells, cells, 6, nil, deep)
+  local rows = deep == true and 2 or deep or 1
   local n1 = math.min(6, math.floor((cells - 1) / 2))
-  assert(#labs == n1 * (deep and 2 or 1) and #gaps == n1 + 1 + (deep and math.ceil(n1 / 2) or 0))
+  assert(#labs == n1 * rows and #gaps == n1 + 1 + (rows - 1) * math.ceil(n1 / 2))
   local fresh = {}
   for _, q in ipairs(labs) do for _, e in ipairs(q) do add(e); fresh[#fresh + 1] = e end end
   for _, q in ipairs(gaps) do for _, e in ipairs(q) do add(e); fresh[#fresh + 1] = e end end
+  for _, q in ipairs(drains) do for _, e in ipairs(q) do add(e); fresh[#fresh + 1] = e end end
   -- every arm lifts from the right thing and puts down into a biolab, every lab gets a chest and two beacons
   local D = {[0] = {0, -1}, [4] = {1, 0}, [8] = {0, 1}, [12] = {-1, 0}}
-  local chest = {}
+  local chest, clean = {}, {}
   for _, e in ipairs(fresh) do if e.n:find("inserter") then
     local r, v = e.n:find("long") and 2 or 1, D[e.d]
     local from, to = occ[at(e.x + r * v[1], e.y + r * v[2])], occ[at(e.x - r * v[1], e.y - r * v[2])]
+    if e.filter == "spoilage" then
+      assert(from and from.n == "biolab" and to and to.n == "passive-provider-chest" and not clean[from], "what has spoiled goes from one lab into a chest")
+      clean[from] = true
+      goto next
+    end
     assert(to and to.n == "biolab", "drop")
     local first = r == 1 and from and from.n == "biolab"
     assert(first and deep and to ~= from or from and from.n == (r == 2 and "lab" or "requester-chest"), "pickup")
     if r == 1 then chest[to] = true end
+    ::next::
   end end
   for _, q in ipairs(labs) do
     assert(chest[q[1]], "a lab without a chest")
+    assert(clean[q[1]], "a lab that keeps what has spoiled")
     local n = 0
     for _, g in ipairs(gaps) do local b = g[1]; if math.max(math.abs(b.x - q[1].x), math.abs(b.y - q[1].y)) < 1.5 + 3 + 2.5 then n = n + 1 end end
     assert(n >= (q.second and 1 or 2), "beacons on a lab: " .. n)
   end
   -- power: each new consumer touches the supply square of a pole that hangs on the row
   for _, e in ipairs(fresh) do
-    local half, ok = (SIZE[e.n] or 1) / 2, e.n == "requester-chest"
+    local half, ok = (SIZE[e.n] or 1) / 2, e.n:find("chest") ~= nil
     for _, p in ipairs(poles) do
       local d = math.max(math.abs(p.x - e.x), math.abs(p.y - e.y))
       if e.n == "medium-electric-pole" then ok = ok or p ~= e and ((p.x - e.x) ^ 2 + (p.y - e.y) ^ 2) ^ 0.5 <= 9
@@ -74,7 +83,7 @@ for _, deep in ipairs{false, true} do for rotation = 0, 3 do for _, mirror in ip
   end
   -- nothing outside the ground that `site` asks for
   local lo, hi = labs[#labs].p - 5, labs[1].p + 5
-  local x, y, w, h = F:rect(lo, 6, hi - lo + 1, deep and 13 or 7)
+  local x, y, w, h = F:rect(lo, 6, hi - lo + 1, 3 + B.depth(rows))
   for _, e in ipairs(fresh) do assert(e.x > x and e.x < x + w and e.y > y and e.y < y + h) end
   checked = checked + 1
   if cells == 13 then   -- (a drawing of each for the plan checker)
@@ -82,7 +91,7 @@ for _, deep in ipairs{false, true} do for rotation = 0, 3 do for _, mirror in ip
     print("end")
   end
 end end end end
-assert(checked == 32)
+assert(checked == 48)
 
 ---------------------------------------------------------------- capture
 local function stack(name, count)
@@ -287,7 +296,7 @@ for _, q in ipairs(st.bio_row.labs) do
 end
 recipes["productivity-module-2"], recipes["speed-module-2"] = {enabled = true}, {enabled = true}
 plan()
-assert(#emitted == 16 and #modules == 6 and filter == AG and not st.bio_on, "no switch before the chests stand")
+assert(#emitted == 20 and #modules == 6 and filter == AG and not st.bio_on, "no switch before the chests stand")
 for _, g in ipairs(st.bio_row.gaps) do assert(#emitted[7][2] >= 1); g[1].e = {valid = true}; if g.box then g.box.e = {valid = true, get_requester_point = function() return point end} end end
 plan(); plan()
 assert(#modules == 13 and st.bio_on and filter == nil and point.trash_not_requested and st.bio_row.gaps[2].box.e.asked[AG] == 12)

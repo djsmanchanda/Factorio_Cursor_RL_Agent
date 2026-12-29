@@ -120,16 +120,23 @@ end
 -- The row's own medium poles (4i+5, 5) reach q = 8, hence the labs, the long arms and the beacons.
 -- `deep`: a second lab behind each of these, 5x5 from (p-2, 14). An arm at q = 13 hands it what the first one holds, on the side of the pole (a+1, 12), which is as far as its power goes. A beacon at
 -- (a, 14) beside that pole reaches four labs. (Five alone do sixteen hundred units in a hundred thousand ticks with modules and beacons, and nine hundred before: Gleba sent more than they could eat.)
-B.DEEP, B.FLAT = 10, 4
+-- `deep` is how many labs stand one behind the other (true: two). The third in the line gets its power from a pole (a+1, 18). (Ten of them did 45 units in a thousand ticks at best. A thousand of Gleba's packs lay
+-- on the pad for want of labs, and the ship came home from there without any on seven of twelve calls, as home had no room for more: half of all their worth was lost to age.)
+-- What spoils in a lab stays in it, no arm that hands packs on takes it out, and a lab full of it stands still: in the gaps that hold a beacon only, an arm for either neighbour and a chest between them.
+B.DEEP, B.FLAT, B.ROWS = 10, 4, 3
+function B.depth(rows) return B.FLAT + 6 * (rows - 1) end
+local SPOILT = "spoilage"
 function B.layout(F, drawn, cells, n, from, deep)
-  local labs, gaps = {}, {}
+  local labs, gaps, drains = {}, {}, {}
+  local rows = deep == true and 2 or deep or 1
   local top = from or (min(drawn or 0, cells - 1) - 1)
   for i = top, 1, -2 do
     if #labs >= n then break end
     local p = 4 * i + 4
     labs[#labs + 1] = {p = p, i = i, F:ent(LAB, p - 2, 8, 0, 5, 5), F:ent("long-handed-inserter", p, 6, 0)}
   end
-  if #labs == 0 then return labs, gaps end
+  if #labs == 0 then return labs, gaps, drains end
+  local wide = #labs
   for k = 0, #labs do
     local a = labs[1].p + 3 - 8 * k
     local g = {after = k, F:ent(BEACON, a, 8, nil, 3, 3)}
@@ -142,12 +149,25 @@ function B.layout(F, drawn, cells, n, from, deep)
     end
     gaps[#gaps + 1] = g
   end
-  for j = 1, deep and #labs or 0 do
-    local p = labs[j].p
-    labs[#labs + 1] = {p = p, i = labs[j].i, second = true, F:ent(LAB, p - 2, 14, 0, 5, 5), F:ent("fast-inserter", j % 2 == 0 and p + 1 or p - 1, 13, 0)}
+  for r = 2, rows do
+    local y = 6 * (r - 2)
+    for j = 1, wide do
+      local p = labs[j].p
+      labs[#labs + 1] = {p = p, i = labs[j].i, second = true, F:ent(LAB, p - 2, 14 + y, 0, 5, 5), F:ent("fast-inserter", j % 2 == 0 and p + 1 or p - 1, 13 + y, 0)}
+    end
+    for k = 1, wide, 2 do
+      local a = labs[1].p + 3 - 8 * k
+      gaps[#gaps + 1] = {after = k, second = true, F:ent(BEACON, a, 14 + y, nil, 3, 3), r < rows and F:ent("medium-electric-pole", a + 1, 18 + y) or nil}
+    end
   end
-  for k = 1, deep and #gaps - 1 or 0, 2 do gaps[#gaps + 1] = {after = k, second = true, F:ent(BEACON, labs[1].p + 3 - 8 * k, 14, nil, 3, 3)} end
-  return labs, gaps
+  for r = 1, rows do for k = 0, wide, 2 do
+    local a, y = labs[1].p + 3 - 8 * k, 11 + 6 * (r - 1)
+    local d = {F:ent("passive-provider-chest", a + 1, y), F:ent("medium-electric-pole", a + 1, y + 1)}
+    if k < wide then d[#d + 1] = F:ent("inserter", a, y, 12, 1, 1, {filter = SPOILT}) end
+    if k > 0 then d[#d + 1] = F:ent("inserter", a + 2, y, 4, 1, 1, {filter = SPOILT}) end
+    drains[#drains + 1] = d
+  end end
+  return labs, gaps, drains
 end
 local function bio_rect_free(st, x, y, w, h)
   for ix = x, x + w - 1 do for iy = y, y + h - 1 do
@@ -199,9 +219,12 @@ local function site(st)
             and surface.can_place_entity{name = q[2].n, position = {q[2].x, q[2].y}, direction = q[2].d, force = E.force(), build_check_type = gplace}
         end
         if ok then
-          local deep = st.cfg.biolabs_deep ~= false and bio_rect_free(st, F:rect(lo, 9, hi - lo + 1, B.DEEP)) and E.buildable(F:rect(lo, 8, hi - lo + 1, B.DEEP + 1))
-          local l, g = B.layout(F, row.drawn, row.cells, n, from, deep)
-          best = {row = row, F = F, labs = l, gaps = g, n = n, deep = deep}
+          local rows = 1
+          for q = st.cfg.biolabs_deep ~= false and (st.cfg.biolabs_rows or B.ROWS) or 1, 2, -1 do
+            if bio_rect_free(st, F:rect(lo, 9, hi - lo + 1, B.depth(q))) and E.buildable(F:rect(lo, 8, hi - lo + 1, B.depth(q) + 1)) then rows = q; break end
+          end
+          local l, g, d = B.layout(F, row.drawn, row.cells, n, from, rows > 1 and rows or false)
+          best = {row = row, F = F, labs = l, gaps = g, drains = d, n = n, deep = rows > 1 and rows or false}
           break
         end
       end
@@ -330,6 +353,13 @@ local function build(st, b, count)
       end
     end
   end end
+  -- (the arms that take out what has spoiled, once the lab beside them stands)
+  if r.labs[1].done then for _, d in ipairs(r.drains or {}) do if not d.asked then
+    d.asked = true
+    local list = {}; for i, e in ipairs(d) do list[i] = e end
+    E.cover(st, d[1].x, d[1].y, 23)
+    E.emit(st, "bio-drain", list, {nowire = true})
+  end end end
   equip(st)
 end
 
@@ -363,7 +393,7 @@ local function progress(st, b, needs, left, pressed)
     if game.tick < (b.look or 0) then return "no free joint lab row" end
     local r = site(st)
     if not r then b.look = game.tick + 36000; return "no free joint lab row" end
-    E.claim_rect(st, r.F:rect(r.labs[#r.labs].p - 5, 9, r.labs[1].p - r.labs[#r.labs].p + 11, r.deep and B.DEEP or B.FLAT))
+    E.claim_rect(st, r.F:rect(r.labs[#r.labs].p - 5, 9, r.labs[1].p - r.labs[#r.labs].p + 11, B.depth(r.deep == true and 2 or r.deep or 1)))
     st.bio_row = r
     E.log{event = "biolabs", step = "site", labs = #r.labs, beacons = #r.gaps, poles = sturdy(st, r)}
     st.cfg.biolabs_count = #r.labs

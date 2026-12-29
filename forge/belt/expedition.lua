@@ -2759,6 +2759,24 @@ function X.report(st)
   end
   for i, t in ipairs(st.trips or {}) do o.trips[i] = {t.world, t.step, t.col and t.col.landed and C.report(t.col) or nil} end
   o.received, o.bare = st.received, st.bare
+  -- (Gleba's packs wherever they lie, and how fresh they are. What is lost in a hundred thousand ticks is all of them over 2.16, whatever is used first: they lose worth in a straight line for an hour.)
+  local function look(name, inv)
+    if not inv then return end
+    local n, w = 0, 0
+    for i = 1, #inv do local q = inv[i]; if q.valid_for_read and q.name == AGRI then n = n + q.count; w = w + q.count * (1 - q.spoil_percent) end end
+    if n > 0 then o.fresh = o.fresh or {}; local f = o.fresh[name] or {0, 0}; o.fresh[name] = {f[1] + n, floor(100 * (f[2] * f[1] / 100 + w) / (f[1] + n) + 0.5)} end
+  end
+  pcall(function()
+    for _, t in ipairs(st.trips or {}) do local c = t.world == "gleba" and t.col and t.col.landed and t.col; if c then
+      local x = c.role and c.role.packs
+      look("gleba", x and x.valid and x.get_inventory(defines.inventory.chest))
+      look("rocket", c.silo and c.silo.valid and c.silo.get_inventory(defines.inventory.rocket_silo_rocket))
+    end end
+    look("ship", hub(st) and hub(st).get_inventory(HUB))
+    look("liner", st.liner and st.liner.p and st.liner.p.valid and st.liner.p.hub and st.liner.p.hub.get_inventory(HUB))
+    look("pad", st.pad and st.pad.valid and st.pad.get_inventory(defines.inventory.cargo_landing_pad_main))
+    for _, l in pairs(E.surface().find_entities_filtered{name = {"lab", "biolab"}}) do look(l.name, l.get_inventory(defines.inventory.lab_input)) end
+  end)
   return o
 end
 return X
