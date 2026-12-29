@@ -539,6 +539,17 @@ elseif case == "bulk" then
   all = kit(); X.bulk(st, t, all)
   for n, q in pairs(st.ship.bulk) do aboard[n] = q end
   assert(not open(st) and not st.ship.bulk, "all there")
+  -- What the base runs on goes along: as much as home has beside the kit, as far as the hold has room, and nobody waits for it.
+  local free = 40
+  local inv = inventory(aboard); inv.count_empty_stacks = function() return free end
+  hub.get_inventory = function() return inv end
+  for k in pairs(aboard) do aboard[k] = nil end
+  st.stock_seen = {["holmium-plate"] = 400, concrete = 2090, ["speed-module-2"] = 30}
+  local function go() local k = {kit = {concrete = 2000, ["holmium-plate"] = 100}, part = 3, col = {queue = {1, 2, 3}}}; X.ahead(st, k); return k end
+  local k = go()
+  assert(k.kit["holmium-plate"] == 400 and k.extra["holmium-plate"] == 300 and k.kit.concrete == 2090 and k.kit["speed-module-2"] == 21 and not k.kit["solid-fuel"])
+  free = 25; k = go(); assert(k.kit["holmium-plate"] == 100 and k.kit["speed-module-2"] == nil and k.kit.concrete == 2000, "the kit itself fills the hold")
+  free = 27; k = go(); assert(k.kit["holmium-plate"] == 100 and k.kit["speed-module-2"] == 21, "small things fit where large ones do not")
 elseif case == "hold" then
   -- The ship to Aquilo: what it has no use for goes down, and nothing is launched for which there is no slot.
   storage.world, game.tick = "nauvis", 60000

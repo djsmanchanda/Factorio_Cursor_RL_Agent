@@ -1150,6 +1150,24 @@ end
 local function growing_for_trip(s, world)
   return s.growing and game.tick - s.growing <= 150000 and dim(world)
 end
+-- What the base on Aquilo asks for first once it stands, as far as home has it and the hold has room. (Three landings had 23 to 26 slots free, and it stood waiting for just these: they came with the second flight, and the
+-- first pack 200,000 to 250,000 ticks after the engineer.) It counts as what nobody waits for.
+X.AHEAD = {{"holmium-plate", 520}, {"speed-module-2", 21}, {"concrete", 100}, {"processing-unit", 120}, {"solid-fuel", 80}, {"productivity-module-2", 6}, {"low-density-structure", 50}, {"rocket-fuel", 50}}
+X.SPACE = 4   -- slots that stay empty all the same
+function X.ahead(st, t)
+  if st.cfg.kit_ahead == false or not t.whole and t.part ~= #t.col.queue then return end
+  local room = hub(st).get_inventory(HUB).count_empty_stacks() - X.SPACE
+  local function slots(n, q) return ceil(q / prototypes.item[n].stack_size) end
+  for n, q in pairs(t.kit) do room = room - max(0, slots(n, q) - slots(n, holds(st, n))) end
+  t.extra = t.extra or {}
+  for _, v in ipairs(X.AHEAD) do
+    local n, had = v[1], t.kit[v[1]] or 0
+    -- (what home has over the kit itself)
+    local q = min(v[2], max(0, (st.stock_seen[n] or 0) - max(0, had - holds(st, n))))
+    local need = slots(n, had + q) - slots(n, had)
+    if q > 0 and need <= room then t.kit[n] = had + q; t.extra[n] = (t.extra[n] or 0) + q; room = room - need end
+  end
+end
 -- What fills whole rockets of one kind goes up by robots, from every silo but the first, while the engineer loads the mixed rest there. (Forty-four loads to Aquilo by hand took 184,000 ticks beside 1,500 chips, 2,900
 -- structures and 2,800 cans of fuel, with a finished rocket standing empty for more than half of the time.) Takes them off `all`, returns how many rockets that is.
 function X.bulk(st, t, all)
@@ -1238,6 +1256,7 @@ function step.find(st, t)
   -- Select the core from the same units that actually fit this hold.
   local kit, part, _, core, extra = Manifest.kit(C, t.col, cap(st))
   t.kit, t.part, t.core, t.extra = kit, part, core, extra
+  if s.polar then X.ahead(st, t) end
   -- spare parts for the freighter come on top
   local all, way = {}, on_way(st)
   for n, q in pairs(t.kit) do local d = q - cargo(st, n, Polar.stores[n]) - (way[n] or 0); if d > 0 then all[n] = d end end
