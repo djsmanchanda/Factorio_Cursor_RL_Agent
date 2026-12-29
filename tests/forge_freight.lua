@@ -54,6 +54,7 @@ if case == "hop" then
   package.loaded.handoff.ride_gap = function() return gap end
   local a = {world = "vulcanus", step = "run", col = {hand = {}, silo = {valid = true}, want = {[gear] = 5}}}
   local b = {world = "gleba", step = "find"}
+  st.cfg.hop = true
   st.trips, st.hand, st.ship.step = {a, b, {world = "fulgora", step = "find"}}, {away = true}, "ready"
   C.PLANET.vulcanus = C.PLANET.vulcanus or {}
   known["planet-discovery-gleba"] = true

@@ -2050,7 +2050,8 @@ end
 -- Returns where he is and where he goes next, as indices of trips. Not before the rocket that lifts him is paid for: that comes with a flight of its own.
 function X.hop_to(st)
   local s, h = st.ship, st.hand
-  if st.cfg.hop == false or not (h and h.away and s and s.hauler and s.step == "ready") or s.polar or s.no_hop then return end
+  -- (Off unless asked for: side by side with the same game without it he landed on Gleba at 1,636,000 and 1,635,000 ticks. The kit takes as long to come up for robots as for him.)
+  if st.cfg.hop ~= true or not (h and h.away and s and s.hauler and s.step == "ready") or s.polar or s.no_hop then return end
   local owner, target
   for i, t in ipairs(st.trips) do
     if t.step == "run" and t.col then if t.col.hand and not t.col.hand.away then owner = i end
