@@ -264,7 +264,7 @@ M.LOADS = 50     -- so many more of them at a time
 -- of 175. No carrier was added in all that time, 276 of them, and not one was free in any look: finished rockets stood waiting for their loads, with 640 engines and 142 frames in the chests.)
 local function dim(st)
   local low, n = 0, 0
-  for i = 1, min(6, #st.ports) do
+  for i = 1, min(6, #(st.ports or {})) do
     local q = st.ports[i]
     local x = E.surface().find_entity("roboport", {q.x, q.y})
     if x and x.valid and (x.electric_buffer_size or 0) > 0 then n = n + 1; if x.energy < 0.5 * x.electric_buffer_size then low = low + 1 end end
