@@ -216,6 +216,8 @@ local WIDE = {{"plastic-bar", 10, "low-density-structure"}, {"electronic-circuit
 -- What rockets are made of, once every inner planet has sent packs: the ship to Aquilo takes forty launches in a burst and then none for seventy thousand ticks. (With eight launches in the chests the
 -- rows for them stood full in between, and the ship waited at home for more than a hundred thousand ticks each time.)
 local BANK = {{"processing-unit", 16}, {"low-density-structure", 31}, {"rocket-fuel", 48}}
+M.BANK = {}
+for _, q in ipairs(BANK) do M.BANK[q[1]] = q[2] end
 local function inner(st)
   local n = 0
   for _, t in ipairs(st.trips or {}) do if t.world ~= "aquilo" and t.step ~= "dead" then n = n + 1; if not t.first then return false end end end

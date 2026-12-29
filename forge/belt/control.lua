@@ -1057,6 +1057,7 @@ local function finish(st, u)
       if e.d and e.e.direction ~= e.d and e.e.supports_direction then e.e.direction = e.d end
     end
     if e.bar then e.e.get_inventory(defines.inventory.chest).set_bar(e.bar) end
+    if e.sift then e.e.storage_filter = {name = e.sift, quality = "normal"} end   -- (nothing else is put away in it)
     if e.prio then e.e.splitter_output_priority = e.prio end
     if e.ask then E.ask(e.e, e.ask) end
     if e.tapbelt then st.tap_belt[e.tapbelt] = e.e end
@@ -1715,7 +1716,12 @@ local function rockets_bus(st)
   table.sort(items)
   for _, item in ipairs(items) do
     local t = d.taps[item]
-    for _, e in ipairs(t.ents) do e.tap, e.tapbelt = nil, nil end
+    -- (Robots empty a storage chest before any passive one, and among passive ones always the nearest. These lie four hundred tiles further off than those of the second bus, where a trickle came in all the
+    -- time: with seventeen structures at home and the ship to Aquilo waiting for its rockets, three hundred lay here for eight hundred thousand ticks, and every machine behind them stood full.)
+    for _, e in ipairs(t.ents) do
+      if e.tap and e.n == "passive-provider-chest" then e.n, e.sift, e.bar = "storage-chest", item, Workshop.BANK[item] or e.bar end
+      e.tap, e.tapbelt = nil, nil
+    end
     require_(st, t.lane, t.lane.load)
     add_tap(st, item)
   end

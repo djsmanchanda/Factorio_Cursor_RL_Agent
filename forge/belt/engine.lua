@@ -692,7 +692,8 @@ function E.room()
     local CHEST = defines.inventory.chest
     for i = #list, 1, -1 do
       local c = list[i]
-      if c.valid then n = n + 1; free = free + c.get_inventory(CHEST).count_empty_stacks()
+      if c.valid and c.storage_filter then   -- (keeps one thing only)
+      elseif c.valid then n = n + 1; free = free + c.get_inventory(CHEST).count_empty_stacks()
       else table.remove(list, i) end
     end
     return free, n
