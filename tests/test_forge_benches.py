@@ -10,5 +10,5 @@ def test_workshop_pieces():
     run_lua("forge_workshop_plan.lua")
 
 
-def test_a_machine_that_gave_up_is_passed_over():
-    assert "ok" in run_lua("forge_shun.lua")
+def test_an_order_goes_back_to_its_machine():
+    assert "bag ok" in run_lua("forge_retry.lua")

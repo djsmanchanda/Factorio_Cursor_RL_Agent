@@ -1,4 +1,4 @@
--- Path: tests/forge_shun.lua | Purpose: A mall machine that gave a thing up does not get the same order again while another stands idle (mrp.lua).
+-- Path: tests/forge_retry.lua | Purpose: An order goes back to the mall machine that is set to it, and waits for what the engineer carries (mrp.lua).
 package.path = "./?.lua;" .. package.path
 script, defines = {}, {inventory = {chest = 1, crafter_input = 2}, entity_status = {item_ingredient_shortage = 9}}
 storage = {F = {}}
@@ -11,12 +11,7 @@ local st = {cfg = {batch_seconds = 10, batch_load = 16, min_batch = {}, stuck_ti
   recipes = {biolab = {t = 10, y = 1, i = {lab = 1}}}}
 local function order() a.job, b.job = nil, nil; M.plan(st, {{{"biolab", 1}}}, {lab = 1}); assert((a.job ~= nil) ~= (b.job ~= nil)); return a.job and a or b end
 local first = order()
-assert(order() == first, "the one that is set to it already")
-first.shun = {biolab = game.tick}
-local other = order(); assert(other ~= first, "it gave the same thing up a moment ago")
-other.shun = {biolab = game.tick}; order()                          -- (both did: somebody has to try)
-other.shun, game.tick = nil, game.tick + M.SHUN + 1; first.shun = {biolab = 100000}; other.recipe = nil
-assert(order() == first, "and after a while it may try again")
+assert(order() == first, "the one that is set to it already: it keeps what has come so far")
 print("ok")
 -- An order whose missing part is in the engineer's bag is not taken back.
 do

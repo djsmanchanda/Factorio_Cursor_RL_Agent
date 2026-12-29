@@ -67,7 +67,7 @@ end
 M.set_requests = set_requests
 
 local function start(c, job)
-  if not job or c.recipe ~= job.item then
+  if c.recipe ~= job.item then
     -- leftovers go back to the shared chest, which returns them to the network
     -- nothing may vanish: what the chest cannot take is spilled and marked for the robots
     -- (with an engineer they go where products go. In the chest for parts nobody counts them: a rocket silo lay there for a hundred and seventy thousand ticks,
@@ -80,15 +80,14 @@ local function start(c, job)
         req.surface.spill_item_stack{position = req.position, stack = {name = stack.name, count = stack.count - n, quality = "normal"}, force = req.force, allow_belts = false}
       end
     end
-    for _, left in pairs(c.m.set_recipe(job and job.item or nil)) do back({name = left.name, count = left.count}) end
+    for _, left in pairs(c.m.set_recipe(job.item)) do back({name = left.name, count = left.count}) end
     for _, ins in pairs(c.ins) do
       -- (an arm that is just being changed for a better one is gone for a moment: a game ended here)
       local h = ins.valid and ins.held_stack
       if h and h.valid_for_read then back({name = h.name, count = h.count}); h.clear() end
     end
-    c.recipe = job and job.item or nil
+    c.recipe = job.item
   end
-  if not job then return end
   job.f0, job.t, job.seen, job.born = c.m.products_finished, game.tick, 0, game.tick
   c.job = job
 end
@@ -200,13 +199,12 @@ function M.refresh(st)
           c.job = nil
           st.made[job.item] = (st.made[job.item] or 0) + job.n * job.y
           if c.next then start(c, c.next); c.next = nil end
-        elseif tick - job.t > max(patience, 1.5 * haul(job)) and tick - job.born < M.BEAR and M.carried(st, remaining(c)) then   -- (it is on its way)
+        elseif tick - job.t > max(patience, 1.5 * haul(job)) and tick - job.born < M.BEAR and (job.item == "biolab" or M.carried(st, remaining(c))) then   -- (it is on its way, or it is uranium, of which a piece comes now and then)
         elseif tick - job.t > max(patience, 1.5 * haul(job)) then
           st.stuck[job.item] = (st.stuck[job.item] or 0) + 1
-          c.shun = c.shun or {}; c.shun[job.item] = tick
+          -- (What it holds stays in it, and it is asked again first: that is how forty-five red circuits come together for a roboport when they come one by one. Handed to another machine after every failure, as
+          -- was tried for the biolabs, twenty-three attempts left a few in each, and the kit for Gleba waited 90,000 ticks for two roboports.)
           c.job, c.next = nil, nil
-          -- (What it holds goes back to the chests: ten eggs, a lab and two pieces of uranium lay in a machine that nobody asked for one again, and he fetched the next ten eggs.)
-          start(c, nil)
         end
         if c.job then
           local j = c.job
@@ -278,7 +276,6 @@ function M.refresh(st)
 end
 
 -- needs: ordered list of {item, count}. stock: free items after unit reservations.
-M.SHUN = 36000
 function M.plan(st, needs, stock)
   local rec = M.recipes(st)
   local batch = st.cfg.batch_seconds * lag()   -- a batch must outlast the trip that brings the next one
@@ -372,11 +369,7 @@ function M.plan(st, needs, stock)
         end
         -- prefer a machine already set to this recipe
         local pick
-        -- (but not one that gave the same thing up lately, as long as there is another: twelve times in a row one machine got the order for a biolab with all its parts lying there, and gave it up. Ten eggs were
-        -- fetched for it each time, and four labs did the work of ten for three hundred thousand ticks)
-        local function shy(c) local t = c.shun and c.shun[d.item]; return t and now_t - t < M.SHUN end
-        for i, c in ipairs(idle) do if c.recipe == d.item and not shy(c) then pick = i; break end end
-        if not pick then for i = #idle, 1, -1 do if not shy(idle[i]) then pick = i; break end end end
+        for i, c in ipairs(idle) do if c.recipe == d.item then pick = i; break end end
         local c = table.remove(idle, pick or #idle)
         -- long recipes run for a while on one delivery; quick ones would ask for a hundred plates, carried one by one
         local parts = 0
