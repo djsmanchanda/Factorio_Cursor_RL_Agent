@@ -462,7 +462,8 @@ local function progress(st, b, needs, left, pressed)
   if not known(LAB) then return "research biolab" end
   -- (home keeps fifty cells and no more: the ore for the others counts, one piece of uranium-235 for ten. Waited for as cells they never came, with ninety-two pieces lying there)
   -- (Twenty are enough until rocket turrets are known: the ships that burn them are half a million ticks away. Four and then six pieces of 235 lay idle for 100,000 ticks beside eggs, rockets and fifty cells.)
-  if b.cells + 10 * max(0, b.uranium - 3 * min(rest, 5)) < (known("rocket-turret") and 100 or 20) then return "reserve nuclear fuel" end
+  if b.cells + 10 * max(0, b.uranium - 3 * min(rest, 5)) < (known("rocket-turret") and 60 or 20) then return "reserve nuclear fuel" end
+  -- (Sixty and not a hundred for the ships: sixty-eight lay there from 2,580,000 ticks on and the tenth lab was never built.)
   local n = min(rest, floor(b.rockets / 2), floor(b.uranium / 3), floor(count("refined-concrete") / 25), count("lab"), 10)
   b.ready = n
   if n == 0 then

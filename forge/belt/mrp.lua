@@ -190,6 +190,7 @@ function M.refresh(st)
           if c.next then start(c, c.next); c.next = nil end
         elseif tick - job.t > max(patience, 1.5 * haul(job)) then
           st.stuck[job.item] = (st.stuck[job.item] or 0) + 1
+          c.shun = c.shun or {}; c.shun[job.item] = tick
           c.job, c.next = nil, nil
         end
         if c.job then
@@ -262,6 +263,7 @@ function M.refresh(st)
 end
 
 -- needs: ordered list of {item, count}. stock: free items after unit reservations.
+M.SHUN = 36000
 function M.plan(st, needs, stock)
   local rec = M.recipes(st)
   local batch = st.cfg.batch_seconds * lag()   -- a batch must outlast the trip that brings the next one
@@ -355,7 +357,11 @@ function M.plan(st, needs, stock)
         end
         -- prefer a machine already set to this recipe
         local pick
-        for i, c in ipairs(idle) do if c.recipe == d.item then pick = i; break end end
+        -- (but not one that gave the same thing up lately, as long as there is another: twelve times in a row one machine got the order for a biolab with all its parts lying there, and gave it up. Ten eggs were
+        -- fetched for it each time, and four labs did the work of ten for three hundred thousand ticks)
+        local function shy(c) local t = c.shun and c.shun[d.item]; return t and now_t - t < M.SHUN end
+        for i, c in ipairs(idle) do if c.recipe == d.item and not shy(c) then pick = i; break end end
+        if not pick then for i = #idle, 1, -1 do if not shy(idle[i]) then pick = i; break end end end
         local c = table.remove(idle, pick or #idle)
         -- long recipes run for a while on one delivery; quick ones would ask for a hundred plates, carried one by one
         local parts = 0
