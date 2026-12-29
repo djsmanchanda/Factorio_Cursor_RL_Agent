@@ -1703,6 +1703,7 @@ local function rockets_bus(st)
   -- (the one for fuel first, whether the other stands or not)
   local bare = not st.fuel_bus and not (st.D3 and st.D3.fueled)
   if st.cfg.block == false or st.block_t and not bare or not st.campus_t or game.tick % 600 >= st.cfg.plan_every or not (st.miles and st.miles.space) or not st.trips or not G.settled(st) or #st.queue > 160 and not bare then return end
+  if not bare and Nuclear.due(st) then return end   -- (power first)
   if bare then st.fuel_bus = game.tick else st.block_t = game.tick end
   local d, n = D.block(st, bare and D.FUEL_BUS or nil), #st.units
   if not d then E.log{event = "block", step = "no ground"}; return end

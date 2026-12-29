@@ -150,6 +150,16 @@ function M.first(st, promote)
       local x = e.e
       if x and x.valid and x.type == "logistic-container" and not x.logistic_network then outside(e, x.position.x, x.position.y, u.kind ~= "tap") end
     end end end
+    -- (What feeds the reactors, before anything else: they stood finished and cold for four hundred thousand ticks, forty cells lay in the mall, and their chests were twenty tiles out of sight. Whatever builds
+    -- robots reach is built; chests are served only from half as far. The biolabs' as well.)
+    for _, u in ipairs(st.units) do if u.done and (u.kind == "pile" or u.kind == "bio-feed" or u.kind == "bio-drain") then for _, e in pairs(u.ents) do
+      local x = e.e
+      if x and x.valid and x.type == "logistic-container" and not x.logistic_network then
+        local n = #far
+        outside(e, x.position.x, x.position.y)
+        if far[n + 1] then far[n + 1].first = true end
+      end
+    end end end
     -- (and the workshop: once robots can fill its chests nobody else has to come by, and the engineer can leave)
     if not K.locked("requester-chest") then for _, u in ipairs(st.units) do if u.done and not u.swap and u.kind == "shop" then for _, e in pairs(u.ents) do
       if e.want == "requester-chest" or e.want == "passive-provider-chest" then outside(e, e.x, e.y) end
@@ -161,7 +171,7 @@ function M.first(st, promote)
       -- hundred and forty thousand ticks because no robot could get at the rocket)
       local known = true
       for _, p in pairs(E.force().technologies["rocket-silo"].prerequisites) do known = known and p.researched end
-      far[n + 1].first = known
+      far[n + 1].first, far[n + 1].site = known, true
     end end
     -- the shortest chain of ports from those that stand to one of these places, by breadth. (Going straight for the nearest place, whatever came closer to
     -- it, got stuck behind the first detour: two silos of six stood finished for hundreds of thousands of ticks, and no robot could reach them.)
@@ -177,7 +187,7 @@ function M.first(st, promote)
       i = i + 1
     end
     -- The chain drawn with the second bus may run all round it. When the rocket needs its robots a straight one is worth its few ports.
-    if site and not st.port_way and far[#far] and far[#far].first then
+    if site and not st.port_way and far[#far] and far[#far].site and far[#far].first then
       st.port_way = true
       local function near(p) return max(abs(p.x - site.x), abs(p.y - site.y)) end
       local n, up, d = huge, {off = 0}, huge

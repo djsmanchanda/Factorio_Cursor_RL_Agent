@@ -239,13 +239,14 @@ function N.power(st)
   for _, e in ipairs(p.t) do if e.e and e.e.valid then turn = turn + 1 end end
   return min(hot == 2 and 160 or 40, 5.82 * turn)
 end
+-- (Before the block of the second bus, not after its last piece: that one took from 1.94 to 2.38 million ticks, half of it held back for want of power, with forty cells in the chests all the while. Steam gave its
+-- 188 megawatts from 1.8 million on and no more, and at night the machines ran at four fifths.)
+function N.due(st)
+  if st.pile or st.cfg.home_pile == false or game.tick < (st.next_pile or 0) or not st.cells or not st.crew_up or not settled(st) then return false end
+  return not (K.locked("nuclear-reactor") or K.locked("steam-turbine") or K.locked("heat-exchanger")) and (st.stock_seen[CELL] or 0) >= 20
+end
 local function pile(st)
-  if st.pile or st.cfg.home_pile == false or game.tick < (st.next_pile or 0) or not st.cells or not st.block_t or not st.crew_up or not settled(st) then return end
-  if K.locked("nuclear-reactor") or K.locked("steam-turbine") or K.locked("heat-exchanger") or (st.stock_seen[CELL] or 0) < 20 then return end
-  -- (after the block of the second bus: both want the steel)
-  local left = 0
-  for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do if st.units[id].kind:find("^k%-") then left = left + 1 end end end
-  if left > 8 then return end
+  if not N.due(st) then return end
   local why
   st.pile, why = build(st)
   st.next_pile = game.tick + 36000
