@@ -54,6 +54,7 @@ E.force = function()
 end
 
 local Y = require("polar_yard")
+prototypes = prototypes or {}; prototypes.item = prototypes.item or setmetatable({}, {__index = function() return {stack_size = 100} end})
 
 local old_inv = make_inv({["holmium-plate"] = 100, superconductor = 60, ["firearm-magazine"] = 500})
 local pad_inv = make_inv({})
@@ -105,6 +106,15 @@ assert(st.polar_yard.step == "arm")
 Y.tick(st, X)
 assert(brewed == 1 and ordered and ordered.explosives == 400 and ordered["iron-plate"] == 1000 and not ordered["uranium-fuel-cell"])
 
+-- With chips to spare what the base takes comes up beside the rounds, as long as those keep their places.
+do
+  local free = polar_inv.count_empty_stacks
+  assert(not ordered.concrete, "chips are short")
+  st.stock_seen["processing-unit"], st.polar_yard.ord_t = 2 * Y.SPARE, 0
+  polar_inv.count_empty_stacks = function() return 80 end; Y.tick(st, X); assert(ordered.concrete == 1900 and ordered.explosives == 400)
+  st.polar_yard.ord_t = 0; polar_inv.count_empty_stacks = function() return 50 end; Y.tick(st, X); assert(not ordered.concrete, "sixteen hundred rockets and twenty-five hundred magazines need the room")
+  st.stock_seen["processing-unit"], st.polar_yard.ord_t, polar_inv.count_empty_stacks = nil, 0, free
+end
 -- When Hauler is actively loading at Nauvis, PolarYard yields and clears its orbital requests.
 st.ship.slots = 2
 Y.tick(st, X)
@@ -192,6 +202,9 @@ do
   w.stock_seen.superconductor = 0; assert(not Y.needs(w), "home has none")
   w.stock_seen.superconductor = 300; w.ship.to = "aquilo"; assert(not Y.needs(w), "it has left"); w.ship.to = nil
   w.ship.load_t = game.tick - Y.YIELD - 1; assert(not Y.needs(w), "it does not come for another reason")
+  w.ship.polar, Y.OUT = true, 1900   -- (the hub above holds none)
+  assert(Y.needs(w), "it cannot leave without magazines, however long the rest has taken")
+  w.ship.load_t = game.tick - Y.ARMS - 1; assert(not Y.needs(w), "but not for ever"); Y.OUT = nil
 end
 -- Heat pipes for Aquilo are made from the day the ship is drawn until its first load is written.
 do

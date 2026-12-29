@@ -597,6 +597,7 @@ end
 local function supply(st)
   local leg, big = Ship.leg(E.force(), st.ship.big), st.ship.big
   X.OUT, X.BACK = floor(leg * (big and 1.5 or 1.6)), floor(leg * 0.9)
+  if st.ship and st.ship.polar then PolarYard.OUT = X.OUT end
   -- Keep the grown-ship departure floor well above X.BACK so outbound shots never trigger an immediate empty retreat at the colony.
   X.FIRST, X.FULL = X.OUT - 50, big and max(X.BACK + 100, floor(leg * 1.2)) or floor(leg * 1.3)
 end

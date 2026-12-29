@@ -62,9 +62,15 @@ Y.PLENTY = 900
 -- Aquilo hung over home for 234,000 ticks without a single piece of the superconductors, fiber and chips on its list, with all the packs of the last studies waiting there. Not for ever: a thing that does
 -- not come for another reason holds nobody up.)
 Y.YIELD = 60000
+-- (And what it shoots with, for longer: with all its load aboard and 1,885 magazines it hung over home for a hundred thousand ticks for two hundred more, every one of which the ship for the Edge took, with every
+-- structure there was. Aquilo's packs lay ready and the labs had nothing to study. `Y.OUT`: what it leaves with, set by expedition.lua.)
+Y.ARMS = 120000
 function Y.needs(st)
   local s, seen = st.ship, st.stock_seen or {}
-  if not (s and s.route and s.all and s.load_t) or at(s) ~= home() or s.to and s.to ~= home() or game.tick - s.load_t > Y.YIELD then return false end
+  if not (s and s.route and s.all and s.load_t) or at(s) ~= home() or s.to and s.to ~= home() then return false end
+  local age = game.tick - s.load_t
+  if s.polar and Y.OUT and age <= Y.ARMS and holds(s, "firearm-magazine") < Y.OUT + 150 then return true end
+  if age > Y.YIELD then return false end
   for n, q in pairs(s.all) do local d = q - holds(s, n); if d > 0 and (seen[n] or 0) >= min(d, 10) then return true end end
   return false
 end
@@ -357,8 +363,14 @@ function Y.tick(st, X)
         end
       end
       -- With its rounds aboard it takes on what the base takes, whatever else it still waits for.
-      if r_have >= Polar.floor() and m_have >= Polar.least[Ship.AMMO] and st.cfg.aquilo_whole ~= false and st.cfg.aquilo_early ~= false
-        and (st.stock_seen and st.stock_seen["processing-unit"] or 0) >= Y.SPARE and y.p.hub.get_inventory(HUB).count_empty_stacks() > Y.FREE then
+      -- (With twice the chips it need not wait for the rounds, only keep their places free. They took from 2,522,000 to 2,781,000 ticks, with a thousand chips and eighteen hundred structures idle all that time. After the
+      -- discovery forty-five loads went into the silos by hand, 3,300 ticks each, and a finished rocket stood empty for more than half of the time in both of them.)
+      local chips = st.stock_seen and st.stock_seen["processing-unit"] or 0
+      local function stacks(n, q) return math.ceil(q / prototypes.item[n].stack_size) end
+      local rounds = r_have >= Polar.floor() and m_have >= Polar.least[Ship.AMMO]
+      local kept = rounds and 0 or stacks("rocket", r_need) + stacks(Ship.AMMO, m_need) + 6   -- (and explosives and plates for them)
+      if (rounds or open == 0 and chips >= 2 * Y.SPARE) and st.cfg.aquilo_whole ~= false and st.cfg.aquilo_early ~= false
+        and chips >= Y.SPARE and y.p.hub.get_inventory(HUB).count_empty_stacks() > Y.FREE + kept then
         for n, q in pairs(Y.KIT) do local d = q - holds(y, n); if d > 0 and not K.locked(n) then list[n], ground[n] = max(list[n] or 0, q), max(ground[n] or 0, d) end end
         if not y.kit_t then y.kit_t = game.tick; E.log{event = "polar_yard", step = "loads ahead"} end
       end
