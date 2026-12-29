@@ -2057,7 +2057,8 @@ function X.hop_to(st)
   end
   if not owner or not target then return end
   local a, b = st.trips[owner], st.trips[target]
-  if b.world == "aquilo" or a.revisit or not E.force().technologies[TECH[b.world]].researched or dim(b.world) and not s.big then return end
+  -- (Not from Gleba: its packs rot, and he is wanted at home for the nest. The ship was 150,000 ticks about the kit for Fulgora, and 2,543 packs lay there at 44 percent, not one of them at home at 2,075,000 ticks.)
+  if a.world == "gleba" or b.world == "aquilo" or a.revisit or not E.force().technologies[TECH[b.world]].researched or dim(b.world) and not s.big then return end
   local silo = a.col.silo
   if not (silo and silo.valid) or next(Handoff.ride_gap(a.col, C.PLANET[a.world])) and (s.hop or 0) ~= target then return end
   return owner, target
