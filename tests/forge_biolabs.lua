@@ -282,7 +282,7 @@ do   -- the row is known and does not work yet: bioflux before packs, and by the
 end
 left["capture-robot-rocket"], left.bioflux, left.lab, left["refined-concrete"], left["uranium-235"], left["uranium-fuel-cell"] = 12, 0, 6, 200, 18, 100
 assert(plan() == "fetch eggs" and st.capture.eggs == 60)
-left["uranium-fuel-cell"] = 50; assert(plan() == "reserve nuclear fuel"); left["uranium-235"] = 23; assert(plan() == "fetch eggs", "the ore for fifty more is as good")
+left["uranium-fuel-cell"] = 50; assert(plan() ~= "reserve nuclear fuel", "the ships that burn it are far away"); tech["rocket-turret"] = {researched = true}; assert(plan() == "reserve nuclear fuel"); left["uranium-235"] = 23; assert(plan() == "fetch eggs", "the ore for fifty more is as good")
 left["uranium-fuel-cell"], left["uranium-235"] = 100, 18; plan()
 left["biter-egg"] = 60
 assert(plan() == "make biolab" and needs[#needs][1][1] == "biolab" and needs[#needs][1][2] == 6 and not st.capture.eggs)

@@ -1485,7 +1485,8 @@ local function study(st)
   -- (And from the day robots fill requester chests, what makes them carry three things and not two, half as fast again: those came at 1.76 and 1.83 million ticks, behind two planets nobody could fly to for two and
   -- four hundred thousand more, and from 1.2 million on not one robot was free.)
   if st.hand and st.cfg.robots_first ~= false and f.technologies["logistic-system"] and f.technologies["logistic-system"].researched then
-    for _, n in ipairs{"worker-robots-storage-2", "worker-robots-speed-3", "worker-robots-speed-4"} do if open(n, true) and take(n, -1) then return end end
+    -- (and uranium with them: every biolab takes three pieces of 235, four come in a hundred thousand ticks, and the first ten labs waited for those)
+    for _, n in ipairs{"worker-robots-storage-2", "worker-robots-speed-3", "worker-robots-speed-4", "uranium-mining", "uranium-processing"} do if open(n, true) and take(n, -1) then return end end
   end
   if last and st.cfg.robots_last ~= false then for _, n in ipairs{"worker-robots-storage-3", "worker-robots-speed-5"} do if open(n, true) and take(n, -1) then return end end end
   for i, n in ipairs(goals) do
