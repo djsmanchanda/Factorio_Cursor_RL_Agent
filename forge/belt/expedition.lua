@@ -1626,6 +1626,7 @@ function step.land(st, t)
   E.log{event = "trip", world = t.world, step = "lands", at = c and {floor(c.position.x), floor(c.position.y)}}
 end
 X.UNLOAD = 7200
+X.HOLD = 60000   -- how long the ship waits over a planet with the next kit aboard for whom it came to fetch
 -- The freighter unloads as long as the pad asks for something it has, then goes home.
 function step.settle(st, t)
   local col = t.col
@@ -2040,6 +2041,55 @@ local function return_load(st, t, pack, n)
   if export and science and X.rots(st, t) then return n + holds(st, pack), export end
   return not export and science and n + holds(st, pack) or 0, export
 end
+-- From planet to planet. (He flew home from each of the inner planets, and only then began to carry the next kit to the silo by hand, a rocket in 5,700 ticks: 143,000 and 121,000 ticks for two of them, and all that
+-- time before, his stay of 125,000 to 160,000, a finished rocket stood at home with nobody to load it.) While he is at work on one planet robots load the kit for the next, together with what the first still lacks;
+-- the ship picks him up with that aboard and goes on from there.
+-- Returns where he is and where he goes next, as indices of trips. Not before the rocket that lifts him is paid for: that comes with a flight of its own.
+function X.hop_to(st)
+  local s, h = st.ship, st.hand
+  if st.cfg.hop == false or not (h and h.away and s and s.hauler and s.step == "ready") or s.polar or s.no_hop then return end
+  local owner, target
+  for i, t in ipairs(st.trips) do
+    if t.step == "run" and t.col then if t.col.hand and not t.col.hand.away then owner = i end
+    elseif t.step == "find" then target = target or i
+    elseif t.step ~= "dead" then return end
+  end
+  if not owner or not target then return end
+  local a, b = st.trips[owner], st.trips[target]
+  if b.world == "aquilo" or a.revisit or not E.force().technologies[TECH[b.world]].researched or dim(b.world) and (not s.big or s.growing) then return end
+  local silo = a.col.silo
+  if not (silo and silo.valid) or next(Handoff.ride_gap(a.col, C.PLANET[a.world])) and (s.hop or 0) ~= target then return end
+  return owner, target
+end
+function X.hop_load(st, a, b)
+  b.col = b.col or C.new(st, b.world)
+  if not b.col then b.step = "dead"; return end
+  local own, n = {}, 0
+  for i, q in pairs(a.col.want or {}) do own[i] = q; n = n + ceil(q / prototypes.item[i].stack_size) end
+  local kit, part, _, core, extra = Manifest.kit(C, b.col, max(30, cap(st) - n))
+  b.kit, b.part, b.core, b.extra, b.whole = kit, part, core, extra, part == #b.col.queue or nil
+  local load, first = {}, {}
+  for i, q in pairs(kit) do load[i] = q + (own[i] or 0) end
+  for i, q in pairs(own) do load[i] = load[i] or q end
+  for i, q in pairs(core) do first[i] = q + (own[i] or 0) end
+  E.log{event = "trip", world = b.world, step = "kit", hop = a.world, pieces = {part, #b.col.queue}, kit = kit}
+  return load, {}, first, nil
+end
+-- He is aboard: what a flight home would have ended ends here.
+function X.hop_off(st, a)
+  local s = st.ship
+  local b = st.trips[s.hop]
+  for i, t in ipairs(st.trips) do if t == a then s.last = i end end
+  for n, q in pairs(b.kit) do b.kit[n] = min(q, holds(st, n)); if b.kit[n] <= 0 then b.kit[n] = nil end end
+  st.transfer, s.pick, s.aboard, s.route, s.there, s.home_t, s.load, s.hop = nil, nil, nil, nil, nil, nil, nil, nil
+  b.step = "fly"
+  E.log{event = "trip", world = b.world, step = "hops", from = a.world}
+  orders(st, s, {}, a.world)
+  fly(st, b.world)
+end
+local function depart(st, t)
+  if st.ship.hop and st.ship.aboard then X.hop_off(st, t) else fly(st, storage.world or "nauvis") end
+end
 local function line(st)
   local s = st.ship
   local at = where(st)
@@ -2064,9 +2114,14 @@ local function line(st)
         local pack = final and q.world ~= "aquilo" and q.step == "run" and q.col and C.PLANET[q.world].PACK
         if pack and not s.pick and not (X.starved(st, pack) and (q.col.stock_seen[pack] or 0) >= SMALL) then return false end
         return q.step == "run" and game.tick >= (q.retry or 0) and (not Liner.serves(st, q) or X.rots(st, q)) and worth(st, q) end
-      for i, q in ipairs(st.trips) do if i ~= s.last and due(q) then s.route = i end end
-      priority_route(st, due)
-      if not s.route and st.trips[s.last or 0] and due(st.trips[s.last]) then s.route = s.last end
+      local hop, goal = X.hop_to(st)
+      s.hop = goal
+      if hop then s.route = hop
+      else
+        for i, q in ipairs(st.trips) do if i ~= s.last and due(q) then s.route = i end end
+        priority_route(st, due)
+        if not s.route and st.trips[s.last or 0] and due(st.trips[s.last]) then s.route = s.last end
+      end
       if not s.route then
         -- nothing to fly for: what it lacks itself the game asks for by itself
         if s.hauler and st.liner then
@@ -2080,7 +2135,10 @@ local function line(st)
       end
       if s.hauler then hub(st).request_missing_construction_materials = false end
       t = st.trips[s.route]
-      if st.transfer and st.transfer.early and s.pick == s.route then
+      if hop then
+        s.load, s.soon, s.first, s.rush = X.hop_load(st, t, st.trips[goal])
+        if not s.load then s.route, s.hop, s.load = nil, nil, {}; return end
+      elseif st.transfer and st.transfer.early and s.pick == s.route then
         -- The colony already has a second rocket. Fetch the passenger
         -- without waiting for the stockpile or for a load of science.
         s.load, s.soon, s.first, s.rush = {}, {}, {}, true
@@ -2213,6 +2271,8 @@ local function line(st)
       silo_busy = need_silo
     end
     if ride then done = false end
+    -- (what the next base cannot begin without is worth waiting for: nobody brings it after him for sixty thousand ticks)
+    if s.hop and not most and waited < 90000 then done = false end
     local late = done or not ride and not silo_busy and waited > (not s.rush and 150000 or most and 36000 or 72000)
     if missing or not s.crammed and not (late and fit) and (broken or not full or not fit) then
       if s.asked then
@@ -2331,7 +2391,7 @@ local function line(st)
       -- The passenger is aboard. A small first shipment can reach the labs
       -- before the next freight round, even as the colony builds its next rocket.
       -- (Aquilo's packs always: a flight that fetched only the engineer left eighteen hundred there, and the labs stood without for a hundred and seventy thousand ticks)
-      if (not t.first or pack == COLD and avail >= 200) and not flee and fit and spare_rocket and avail >= SMALL
+      if not s.hop and (not t.first or pack == COLD and avail >= 200) and not flee and fit and spare_rocket and avail >= SMALL
         and hub(st).get_inventory(HUB).count_empty_stacks() >= 5 then
         local base = holds(st, pack)
         s.post_lift = {t = game.tick, base = base, seen = base, seen_t = game.tick, goal = pack == COLD and base + avail or nil}
@@ -2398,7 +2458,7 @@ local function line(st)
           return
         end
         E.log{event = "trip", world = t.world, step = "resupply pickup", parts = t.col.silo.rocket_parts}
-      elseif not s.pick and not flee and stay < 18000 and t.col.hand and not t.col.hand.away and col_ready(t)
+      elseif not s.pick and not s.hop and not X.hop_to(st) and not flee and stay < 18000 and t.col.hand and not t.col.hand.away and col_ready(t)
         and (settling or #(t.col.queue or {}) <= 1) and not next(Handoff.ride_gap(t.col, C.PLANET[t.world])) then
         -- Final supply visit just finished installing/funding the silo while the next planet is already discovered: hold briefly for pickup instead of a full empty round trip.
         local next_ready = false
@@ -2407,10 +2467,13 @@ local function line(st)
         end
         if next_ready then return end
       end
+      -- (with his next kit aboard it waits for him, as long as its magazines last)
+      if s.hop and not s.aboard and not flee and stay < X.HOLD then return end
+      if s.hop and not s.aboard then s.hops = (s.hops or 0) + 1; s.no_hop = s.hops >= 2 or nil; s.hop = nil end
       E.log{event = "ship", step = "brings", from = t.world, pack = pack, n = got}
       s.there = nil
       orders(st, s, {}, at)
-      fly(st, storage.world or "nauvis")
+      depart(st, t)
     end
   end
 end
@@ -2476,6 +2539,8 @@ local function transfer(st)
   if st.cfg.handoff ~= false then ready, c.handoff = Handoff.ready(c, C.PLANET[q.world], game.tick) end
   if not ready and not (c.idle and q.first and c.silo and c.silo.valid) then return false end
   if c.repaired and not ready then return false end
+  -- (the ship comes with the next kit, or not at all: called now it would fly out empty)
+  if X.hop_to(st) and not (s.hop and (s.to == q.world or where(st) == q.world)) then return false end
   if at_home(st) and not s.to and (s.route ~= owner or ready) then s.route = nil end
   s.pick = owner
   -- This includes the scheduled liner's orders, even if it got here first.

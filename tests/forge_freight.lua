@@ -47,6 +47,40 @@ local st = {queue={}, active={}, units={}, stock_seen={}, pairs={}, cfg={scratch
   silo={valid=true, position={x=300,y=0}, rocket_silo_status=7}, ship={hauler=true, p={valid=true, hub=hub}}}
 local t = {kit_t=0, step="kit", world="vulcanus", whole=true, kit={[pad]=1,[barrel]=2,[concrete]=80}, core={[pad]=1,[barrel]=2,[concrete]=80}}
 local case = arg[1]
+if case == "hop" then
+  local eng, known = package.loaded.engine, {}
+  eng.force = function() return {technologies = setmetatable({}, {__index = function(_, n) return {researched = known[n] or false} end})} end
+  local gap = {["processing-unit"] = 20}
+  package.loaded.handoff.ride_gap = function() return gap end
+  local a = {world = "vulcanus", step = "run", col = {hand = {}, silo = {valid = true}, want = {[gear] = 5}}}
+  local b = {world = "gleba", step = "find"}
+  st.trips, st.hand, st.ship.step = {a, b, {world = "fulgora", step = "find"}}, {away = true}, "ready"
+  C.PLANET.vulcanus = C.PLANET.vulcanus or {}
+  known["planet-discovery-gleba"] = true
+  assert(not X.hop_to(st), "the rocket that lifts him comes first")
+  gap = {}
+  local i, k = X.hop_to(st); assert(i == 1 and k == 2)
+  st.hand.away = nil; assert(not X.hop_to(st), "he is at home"); st.hand.away = true
+  known["planet-discovery-gleba"] = nil; assert(not X.hop_to(st), "nobody has found it yet"); known["planet-discovery-gleba"] = true
+  st.ship.polar = true; assert(not X.hop_to(st)); st.ship.polar = nil
+  -- what he goes on with: the next kit and what the first planet still lacks, in one load
+  local want = M.kit
+  M.kit = function() return {[pad] = 1, [concrete] = 80, [gear] = 10}, 3, nil, {[pad] = 1, [gear] = 10}, {} end
+  b.col = {queue = {1, 2, 3}}
+  local load, _, first = X.hop_load(st, a, b); M.kit = want
+  assert(load[pad] == 1 and load[concrete] == 80 and load[gear] == 15 and first[gear] == 15 and not first[concrete] and b.whole and b.kit[gear] == 10)
+  -- aboard: on to the next planet with what has come, and no pick-up is open any more
+  aboard[concrete], aboard[gear] = 30, 10
+  hub.valid = true
+  hub.get_requester_point = function() return {sections = {}, add_section = function() return {index = 1, clear_slot = function() end, set_slot = function() end} end} end
+  st.ship.p.space_location = {name = "vulcanus"}
+  st.silo.surface = {find_logistic_network_by_position = function() end}
+  st.ship.hop, st.ship.aboard, st.ship.pick, st.ship.route, st.transfer = 2, true, 1, 1, {step = "fetch"}
+  X.hop_off(st, a)
+  assert(b.step == "fly" and st.ship.to == "gleba" and st.ship.p.schedule.records[1].station == "gleba" and b.kit[concrete] == 30 and b.kit[gear] == 10)
+  assert(not st.transfer and not st.ship.pick and not st.ship.hop and not st.ship.aboard and not st.ship.route and st.ship.last == 1 and logs.hops.from == "vulcanus")
+  print("freight: ok"); return
+end
 if case == "assembly" then
   -- A long belt before the yard pushed all four assembly jobs past stack 30.
   local col = {cfg={}, world=t.world, active={}, queue={}, units={}, stock_seen={}, crafts=true}
