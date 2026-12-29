@@ -663,6 +663,22 @@ local function chips_brisk(st)
   E.modules(st, "brisk", a.work, "speed-module-2", nil, function() return 2 end)
   E.log{event = "grow", area = a.key, step = "better half for speed", units = #a.work}
 end
+-- The circuits of the block for rockets and the cable for them, better machines for both at once. (Side by side each waits for the other and neither ever passes for busy: four fifths of the time at work, copper
+-- furnaces full behind them, and the chip machines without circuits for half of it. One row at a time, a step every two minutes, they had plain machines a million ticks after they were built.)
+local function twins(st, power_up)
+  local a, b = st.areas["k-circuit/electronic-circuit"], st.areas["k-circuit/copper-cable"]
+  if st.twins_up or st.cfg.twins == false or not a or not b or #a.work == 0 or #b.work == 0 or K.locked("automation-3") or not settled(st) or min(a.busy, b.busy) < 0.6 then return end
+  st.twins_up = true
+  local n, count = #st.units, 0
+  for _, o in ipairs{b, a} do
+    count = count + #o.work
+    if o.step < 2 then o.step = 2; swap(st, "up-assemblers", o.work, BETTER) end
+    o.busy = 0.5 * o.busy
+  end
+  E.lead(st, n)
+  E.log{event = "grow", area = a.key, step = "assemblers", part = "with its cable", units = count}
+  power_up(st)
+end
 -- Up to two beacons beside every silo, two of the better modules in each: a rocket takes 5,700 ticks in one of them and three thousand with these. (Fifty-seven rockets for the landing on Aquilo took 157,000
 -- ticks from three silos, beside 1,300 structures and 1,600 cans of fuel. A fourth one takes two hundred chips, and those lay in the chests of the other three.)
 -- A beacon reaches three tiles past its own edge, a silo is nine wide: their middles are six to eight apart.
@@ -920,6 +936,7 @@ local function pace(st, open_line, power_up)
   silo_yield(st)
   silo_beacons(st)
   chips_brisk(st)
+  twins(st, power_up)
   rockets_first(st)
   if arms(st, open_line, power_up) then return end
   -- (No row is raised while a kit for one of the inner planets goes up: gears, red circuits and arms are the same ones. The rows can wait for a hundred thousand ticks, the planets cannot.)

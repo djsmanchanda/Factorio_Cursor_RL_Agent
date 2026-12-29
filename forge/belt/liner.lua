@@ -229,11 +229,23 @@ local function next_stop(st, o, view, X)
     end
   end
   o.urged = nil
+  -- (Not to a planet whose packs lie at home by the hundred, as long as others rot elsewhere: it fetched fifteen hundred from Vulcanus, ninety thousand ticks there and back, with a thousand of them on the pad, and
+  -- the study of Aquilo stood for want of Gleba's. A colony that lacks more than parts of its rocket has its turn all the same.)
+  local rot
+  for i, t in ipairs(st.trips) do if open(i) and X.rots and X.rots(st, t) and science(st, view, t, X) >= FEW then rot = i end end
+  local pad = st.pad and st.pad.valid and st.pad.get_inventory(defines.inventory.cargo_landing_pad_main)
+  local function idle(t)
+    local P = C.PLANET[t.world]
+    if not (rot and pad and t.world ~= "gleba") or pad.get_item_count(P.PACK) < 500 or X.short and X.short(st, P.PACK) then return false end
+    local parts = P.stock and P.stock(t.col) or P.STOCK or {}
+    for n in pairs(t.col.want or {}) do if not parts[n] and not n:find("%-module") then return false end end
+    return armory_pick(st, view, t, X) == nil
+  end
   for k = 1, #st.trips do
     local i = ((o.last or 0) + k - 1) % #st.trips + 1
-    if open(i) and due(st, view, st.trips[i], X) then return i end
+    if open(i) and due(st, view, st.trips[i], X) and not idle(st.trips[i]) then return i end
   end
-  return 0
+  return rot or 0
 end
 
 local function schedule(o, t, X)
