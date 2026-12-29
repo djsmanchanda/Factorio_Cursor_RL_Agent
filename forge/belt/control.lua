@@ -1499,6 +1499,15 @@ local function study(st)
   -- (In the first of those ticks: the ship, its kit and the one for the Edge all wait for robots.)
   -- (And from the day robots fill requester chests, what makes them carry three things and not two, half as fast again: those came at 1.76 and 1.83 million ticks, behind two planets nobody could fly to for two and
   -- four hundred thousand more, and from 1.2 million on not one robot was free.)
+  -- (The next inner planet, from the day the kit for the one before it goes up. Behind five studies of guns and explosives it was found at 1,892,000 ticks: the engineer had stood on Gleba with all his work done and
+  -- a rocket ready since 1,701,000.)
+  local before = st.hand and st.trips or {}
+  for i, t in ipairs(before) do
+    if t.step == "find" then
+      if t.world ~= "aquilo" and i > 1 and before[i - 1].step ~= "find" then local n = "planet-discovery-" .. t.world; if open(n, true) and take(n, -1) then return end end
+      break
+    end
+  end
   if st.hand and st.cfg.robots_first ~= false and f.technologies["logistic-system"] and f.technologies["logistic-system"].researched then
     -- (and uranium with them: every biolab takes three pieces of 235, four come in a hundred thousand ticks, and the first ten labs waited for those)
     for _, n in ipairs{"worker-robots-storage-2", "worker-robots-speed-3", "worker-robots-speed-4", "uranium-mining", "uranium-processing"} do if open(n, true) and take(n, -1) then return end end
