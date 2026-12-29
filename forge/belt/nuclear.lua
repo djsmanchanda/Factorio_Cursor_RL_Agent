@@ -290,7 +290,9 @@ function N.tick(st)
     local delivered = st.cells[1].m.e
     local made = delivered and delivered.valid and delivered.products_finished or 0
     -- (every ten of them take a piece of uranium that a third of a biolab is made of)
-    local need = math.max(0, (st.cfg.biolabs and K.locked("rocket-turret") and 20 or 100) - (st.stock_seen[CELL] or 0))
+    local keep = st.cfg.biolabs and K.locked("rocket-turret") and 20 or 100
+    if st.bio_short then keep = st.cfg.biolabs and K.locked("rocket-turret") and 12 or 40 end   -- (`B.short`: the labs' share of the uranium first)
+    local need = math.max(0, keep - (st.stock_seen[CELL] or 0))
     N.order(st.cells, {[CELL] = 10 * made + need})
   end
 end

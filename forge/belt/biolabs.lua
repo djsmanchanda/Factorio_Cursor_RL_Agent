@@ -25,6 +25,14 @@ local function known(name)
   return t and t.researched
 end
 
+-- Labs are still to be built and known how: uranium-235 is theirs first, three pieces each. (The machine for fuel cells took every piece as it came, up to a hundred cells once rocket turrets were known, and eleven
+-- trips for eggs in two hundred thousand ticks made two labs.) Two reactors burn a cell in six thousand ticks: twelve last them 72,000.
+function B.short(st)
+  local b, r = st.biolabs, st.bio_row
+  if not (st.cfg.biolabs and b and r and b.captured and known(LAB)) then return false end
+  for _, q in ipairs(r.labs) do if not q.done then return true end end
+  return false
+end
 -- The ordinary cheapest-tech fallback can otherwise pay for captivity before
 -- the experiment has an import. Optional research uses the director's extra
 -- slot, so a newly available goal can interrupt it without losing progress.
@@ -462,8 +470,8 @@ local function progress(st, b, needs, left, pressed)
   if not known(LAB) then return "research biolab" end
   -- (home keeps fifty cells and no more: the ore for the others counts, one piece of uranium-235 for ten. Waited for as cells they never came, with ninety-two pieces lying there)
   -- (Twenty are enough until rocket turrets are known: the ships that burn them are half a million ticks away. Four and then six pieces of 235 lay idle for 100,000 ticks beside eggs, rockets and fifty cells.)
-  if b.cells + 10 * max(0, b.uranium - 3 * min(rest, 5)) < (known("rocket-turret") and 60 or 20) then return "reserve nuclear fuel" end
-  -- (Sixty and not a hundred for the ships: sixty-eight lay there from 2,580,000 ticks on and the tenth lab was never built.)
+  if b.cells + 10 * max(0, b.uranium - 3 * min(rest, 5)) < (known("rocket-turret") and 40 or 12) then return "reserve nuclear fuel" end
+  -- (Forty and not a hundred for the ships: sixty-eight lay there from 2,580,000 ticks on and the tenth lab was never built.)
   local n = min(rest, floor(b.rockets / 2), floor(b.uranium / 3), floor(count("refined-concrete") / 25), count("lab"), 10)
   b.ready = n
   if n == 0 then
@@ -499,6 +507,6 @@ function B.plan(st, needs, left, pressed)
   local b = st.biolabs or {}
   st.biolabs, b.goal, b.tap, b.asks = b, nil, nil, {}
   b.step = progress(st, b, needs, left, pressed)
-  st.bio_saves = B.saves(st) or nil
+  st.bio_saves, st.bio_short = B.saves(st) or nil, B.short(st) or nil
 end
 return B
