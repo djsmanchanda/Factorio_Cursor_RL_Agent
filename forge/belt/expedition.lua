@@ -1256,7 +1256,8 @@ function step.find(st, t)
   -- Select the core from the same units that actually fit this hold.
   local kit, part, _, core, extra = Manifest.kit(C, t.col, cap(st))
   t.kit, t.part, t.core, t.extra = kit, part, core, extra
-  if s.polar then X.ahead(st, t) end
+  -- (Of the cells for its reactor the last twenty are for later: with fifty-eight of sixty aboard he stood at home from 3,042,000 to 3,084,000 ticks.)
+  if s.polar then t.extra = t.extra or {}; t.extra["uranium-fuel-cell"] = max(t.extra["uranium-fuel-cell"] or 0, 20); X.ahead(st, t) end
   -- spare parts for the freighter come on top
   local all, way = {}, on_way(st)
   for n, q in pairs(t.kit) do local d = q - cargo(st, n, Polar.stores[n]) - (way[n] or 0); if d > 0 then all[n] = d end end
