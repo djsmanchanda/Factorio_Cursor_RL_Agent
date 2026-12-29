@@ -153,17 +153,9 @@ local function haul(job)
   end
   return job.haul
 end
--- Does the engineer have in the bag all that is missing of something? (He came from the nest with ten eggs, four hundred and fifty tiles off, when the order for the biolab was given; it was taken back before he was
--- there, twelve times in a row, and he fetched ten more each time.)
+-- A biolab waits this long for its eggs and its uranium. (The engineer came from the nest with ten eggs, four hundred and fifty tiles off, when the order was given; it was taken back before he was there, twelve times
+-- in a row. For everything that lies in his bag it is no rule: in the first million ticks that is half of all there is, and the mall stood waiting for what he had no mind to bring.)
 M.BEAR = 30000
-function M.carried(st, missing)
-  local h = st.hand
-  local c = h and not h.away and h.c
-  local bag = c and c.valid and c.get_main_inventory and c.get_main_inventory()
-  if not bag then return false end
-  for n, q in pairs(missing) do if q > 0 and bag.get_item_count(n) >= q then return true end end
-  return false
-end
 function M.refresh(st)
   local tick = game.tick
   st.pending, st.wip, st.rate = {}, {}, {}
@@ -199,7 +191,7 @@ function M.refresh(st)
           c.job = nil
           st.made[job.item] = (st.made[job.item] or 0) + job.n * job.y
           if c.next then start(c, c.next); c.next = nil end
-        elseif tick - job.t > max(patience, 1.5 * haul(job)) and tick - job.born < M.BEAR and (job.item == "biolab" or M.carried(st, remaining(c))) then   -- (it is on its way, or it is uranium, of which a piece comes now and then)
+        elseif job.item == "biolab" and tick - job.born < M.BEAR then
         elseif tick - job.t > max(patience, 1.5 * haul(job)) then
           st.stuck[job.item] = (st.stuck[job.item] or 0) + 1
           -- (What it holds stays in it, and it is asked again first: that is how forty-five red circuits come together for a roboport when they come one by one. Handed to another machine after every failure, as

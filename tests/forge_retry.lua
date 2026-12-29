@@ -1,4 +1,4 @@
--- Path: tests/forge_retry.lua | Purpose: An order goes back to the mall machine that is set to it, and waits for what the engineer carries (mrp.lua).
+-- Path: tests/forge_retry.lua | Purpose: An order goes back to the mall machine that is set to it (mrp.lua).
 package.path = "./?.lua;" .. package.path
 script, defines = {}, {inventory = {chest = 1, crafter_input = 2}, entity_status = {item_ingredient_shortage = 9}}
 storage = {F = {}}
@@ -13,11 +13,3 @@ local function order() a.job, b.job = nil, nil; M.plan(st, {{{"biolab", 1}}}, {l
 local first = order()
 assert(order() == first, "the one that is set to it already: it keeps what has come so far")
 print("ok")
--- An order whose missing part is in the engineer's bag is not taken back.
-do
-  local bag = {["biter-egg"] = 10}
-  local s = {hand = {c = {valid = true, get_main_inventory = function() return {get_item_count = function(n) return bag[n] or 0 end} end}}}
-  assert(M.carried(s, {["biter-egg"] = 10, ["uranium-235"] = 1})); assert(not M.carried(s, {["biter-egg"] = 11})); assert(not M.carried(s, {}))
-  s.hand.away = true; assert(not M.carried(s, {["biter-egg"] = 10}), "he is on another planet"); assert(not M.carried({}, {["biter-egg"] = 1}))
-end
-print("bag ok")

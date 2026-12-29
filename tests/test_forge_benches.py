@@ -11,4 +11,4 @@ def test_workshop_pieces():
 
 
 def test_an_order_goes_back_to_its_machine():
-    assert "bag ok" in run_lua("forge_retry.lua")
+    assert "ok" in run_lua("forge_retry.lua")
