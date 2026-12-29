@@ -50,4 +50,15 @@ for rot = 0, 3 do
   for _, l in ipairs{spin, fuel} do for _, e in ipairs(l) do assert(near(e, 0.4), e.n .. " without a wire") end end
   for i = 2, #wires do local ok = false; for j = 1, #wires do if j ~= i then ok = ok or ((wires[i].x - wires[j].x) ^ 2 + (wires[i].y - wires[j].y) ^ 2) ^ 0.5 <= 18 end end; assert(ok) end
 end
+-- When it is due: with cells there and all but one of the inner planets settled, whatever comes after.
+do
+  game, package.loaded.tech.locked = {tick = 1600000}, function() return false end
+  local v, g, f = {world = "vulcanus", step = "run", col = {landed = 1}}, {world = "gleba", step = "find"}, {world = "fulgora", step = "find"}
+  local st = {cfg = {}, cells = {}, crew_up = true, stock_seen = {["uranium-fuel-cell"] = 20}, trips = {v, g, f, {world = "aquilo", step = "find"}}}
+  assert(not N.due(st), "two planets still to come")
+  g.step, g.col = "run", {landed = 1}; assert(N.due(st))
+  st.stock_seen["uranium-fuel-cell"] = 19; assert(not N.due(st)); st.stock_seen["uranium-fuel-cell"] = 20
+  st.pile = {}; assert(not N.due(st)); st.pile = nil
+  st.trips = nil; assert(not N.due(st))
+end
 print("pile: ok")

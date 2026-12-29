@@ -1510,7 +1510,7 @@ local function study(st)
   end
   if st.hand and st.cfg.robots_first ~= false and f.technologies["logistic-system"] and f.technologies["logistic-system"].researched then
     -- (and uranium with them: every biolab takes three pieces of 235, four come in a hundred thousand ticks, and the first ten labs waited for those)
-    for _, n in ipairs{"worker-robots-storage-2", "worker-robots-speed-3", "worker-robots-speed-4", "uranium-mining", "uranium-processing"} do if open(n, true) and take(n, -1) then return end end
+    for _, n in ipairs{"worker-robots-storage-2", "worker-robots-speed-3", "worker-robots-speed-4", "uranium-mining", "uranium-processing", "nuclear-power"} do if open(n, true) and take(n, -1) then return end end
   end
   if settled and pays(f.technologies["research-speed-6"]) then for _, n in ipairs{"research-speed-5", "research-speed-6"} do if open(n, true) and take(n, -1) then return end end end
   if last and st.cfg.robots_last ~= false then for _, n in ipairs{"worker-robots-storage-3", "worker-robots-speed-5"} do if open(n, true) and take(n, -1) then return end end end
@@ -1783,7 +1783,8 @@ local function expand(st)
   open_campus(st)
 end
 local function TILES(u) return u.bom["space-platform-foundation"] or u.bom["space-platform-starter-pack"] end
-local STEADY = {biolab = true, ["bio-beacon"] = true, ["bio-mods"] = true, cargo = true, robots = true, hangar = true, solar = true, steam = true, port = true, retire = true, ["steam-mine"] = true}
+-- (Uranium is what ends a shortage of power: its mine stood four sixths finished from 1.30 to 1.95 million ticks, held back for want of two megawatts, and with it the reactors and the biolabs' uranium-235.)
+local STEADY = {["uranium-mine"] = true, ["uranium-processing"] = true, ["uranium-acid"] = true, ["nuclear-cells"] = true, pile = true, biolab = true, ["bio-beacon"] = true, ["bio-mods"] = true, cargo = true, robots = true, hangar = true, solar = true, steam = true, port = true, retire = true, ["steam-mine"] = true}
 -- Move pieces to the front of the queue together with everything they wait for: poles they hang from and roboports that reach them.
 function promote(st, ids)
   local take = {}

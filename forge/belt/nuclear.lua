@@ -129,6 +129,7 @@ function N.draw(st, acid)
   st.journal, st.tag = saved, tag
   if not site then return nil, not plan and "no route" or not tap and "no acid tap" or "no workshop" end
   local kit, machines = N.workshop(site, {CELL})
+  local n0 = #st.units
   local function emit(kind, list, opts)
     for _, e in ipairs(list) do if e.n == REQ or e.n == BOX then E.cover(st, e.x, e.y, 23) end end
     E.emit(st, kind, list, opts)
@@ -141,6 +142,7 @@ function N.draw(st, acid)
   emit("uranium-belt", plan.line, {nowire = true})
   emit("uranium-processing", plan.lab)
   emit("nuclear-cells", kit)
+  E.lead(st, n0)
   return machines
 end
 -- Every inner planet has had its engineer: no kit waits for red circuits any more.
@@ -239,10 +241,16 @@ function N.power(st)
   for _, e in ipairs(p.t) do if e.e and e.e.valid then turn = turn + 1 end end
   return min(hot == 2 and 160 or 40, 5.82 * turn)
 end
+-- (With one inner planet still to come: steam is at its end from 1.3 million ticks on, and all that is drawn after that waits for power.)
+local function near(st)
+  local n, all = 0, 0
+  for _, t in ipairs(st.trips or {}) do if t.world ~= "aquilo" and t.step ~= "dead" then all = all + 1; if t.col and t.col.landed then n = n + 1 end end end
+  return all > 0 and n >= math.max(1, all - 1)
+end
 -- (Before the block of the second bus, not after its last piece: that one took from 1.94 to 2.38 million ticks, half of it held back for want of power, with forty cells in the chests all the while. Steam gave its
 -- 188 megawatts from 1.8 million on and no more, and at night the machines ran at four fifths.)
 function N.due(st)
-  if st.pile or st.cfg.home_pile == false or game.tick < (st.next_pile or 0) or not st.cells or not st.crew_up or not settled(st) then return false end
+  if st.pile or st.cfg.home_pile == false or game.tick < (st.next_pile or 0) or not st.cells or not st.crew_up or not near(st) then return false end
   return not (K.locked("nuclear-reactor") or K.locked("steam-turbine") or K.locked("heat-exchanger")) and (st.stock_seen[CELL] or 0) >= 20
 end
 local function pile(st)
