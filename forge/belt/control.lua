@@ -1355,6 +1355,10 @@ local function study(st)
     -- immediately preempts a lower-priority filler tech (research-speed-2, productivity-module, toolbelt) while saving its progress.
     st.study_i = 0
   end
+  -- Railguns before fusion, whenever the labs have the packs for them: two thousand units each, and only the first makes anything. (Changed about eleven times between the two, both ended at 4.0 to 4.1 million ticks.
+  -- Everything else for the last journey lay there, and the ship made 440 shells in a hundred thousand ticks from then on: 210,000 for nine hundred.)
+  local gun = cur_res and cur_res.name == "fusion-reactor" and f.technologies["railgun"]
+  if gun and not gun.researched and (st.stalled["railgun"] or 0) <= game.tick and mod300 then st.study_i = 0 end
   if cur_res and (not (st.study_i == #goals or st.study_i == 0) or not mod300) then return end
   local stats = f.get_item_production_statistics(storage.world or "nauvis")
   -- made at least once since the start: a full belt stops its machines, so what flows this minute says nothing
