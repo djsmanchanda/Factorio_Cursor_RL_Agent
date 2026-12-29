@@ -712,7 +712,8 @@ local function grow(st)
   local sunny = s.big and not s.sunny and X.bright(st)
   if s.big and not sunny then return end
   local first
-  for _, t in ipairs(st.trips) do first = first or t.first or t.col and t.col.silo and t.col.silo.valid; if t.step ~= "run" and t.step ~= "find" and t.step ~= "dead" then return end end
+  -- (From the first landing on. It waited for the silo out there, and took 193,000 ticks for 99 pieces: the kit for Gleba was aboard, and he rode up the moment the last of them stood.)
+  for _, t in ipairs(st.trips) do first = first or t.first or t.col and (t.col.landed or t.col.silo and t.col.silo.valid); if t.step ~= "run" and t.step ~= "find" and t.step ~= "dead" then return end end
   if not first and not (st.trips[1] and st.trips[1].step == "find" and dim(st.trips[1].world)) then return end
   s.big, s.growing, s.sunny = true, game.tick, sunny or nil
   local small = {}
@@ -2056,7 +2057,7 @@ function X.hop_to(st)
   end
   if not owner or not target then return end
   local a, b = st.trips[owner], st.trips[target]
-  if b.world == "aquilo" or a.revisit or not E.force().technologies[TECH[b.world]].researched or dim(b.world) and (not s.big or s.growing) then return end
+  if b.world == "aquilo" or a.revisit or not E.force().technologies[TECH[b.world]].researched or dim(b.world) and not s.big then return end
   local silo = a.col.silo
   if not (silo and silo.valid) or next(Handoff.ride_gap(a.col, C.PLANET[a.world])) and (s.hop or 0) ~= target then return end
   return owner, target
@@ -2240,6 +2241,8 @@ local function line(st)
     -- (a wreck stays where it is until it is whole again, but a few panels are not worth more than ten minutes)
     local waited = game.tick - s.load_t
     local broken = s.fix and not s.growing and waited < 36000 and (S.tend(s.p, s.ents) > 0 or next(S.missing(s.p)))
+    -- (with his next kit aboard it does not come home again before a dimmer planet: what it grows by goes along, and it builds that on the way)
+    if s.hop and s.growing and waited < 90000 and next(S.missing(s.p)) then broken = true end
     -- (a full hold has no room for more magazines)
     local crowded = h_ent.get_inventory(HUB).count_empty_stacks() == 0
     local aloft = s.shot and game.tick - s.shot < 2400   -- a rocket is still on its way up
