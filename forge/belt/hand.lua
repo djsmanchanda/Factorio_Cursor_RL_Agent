@@ -1490,6 +1490,8 @@ local function decide(st, h, hx, hy)
     if p.idle and p.has then idle = idle + 1; p.hung = p.hung or now else p.hung = nil end
   end end
   for _, p in pairs(st.pairs) do if p.lacks and p.has then offer(p.at.x, p.at.y, p.idle and 80 + 40 * idle + min(2000, (now - p.hung) / 4) or 40, "mall") end end
+  -- (Eggs for a biolab before anything else: they came past the mall in the bag, on the way to a pole three hundred tiles further on, and nobody else has any.)
+  if not st.outpost and count(h, "biter-egg") > 0 then for _, p in pairs(st.pairs) do if p.lacks and p.lacks["biter-egg"] then offer(p.at.x, p.at.y, 15000, "eggs") end end end
   -- (with a tenth of what one of its parts lacks, or all of it, in the pockets)
   if not st.outpost then for _, p in pairs(st.pairs) do local j = p.lacks and silo_job(p); if j then for n in pairs(j.i) do
     local d = p.lacks[n]

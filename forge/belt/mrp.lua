@@ -153,6 +153,17 @@ local function haul(job)
   end
   return job.haul
 end
+-- Does the engineer have in the bag all that is missing of something? (He came from the nest with ten eggs, four hundred and fifty tiles off, when the order for the biolab was given; it was taken back before he was
+-- there, twelve times in a row, and he fetched ten more each time.)
+M.BEAR = 30000
+function M.carried(st, missing)
+  local h = st.hand
+  local c = h and not h.away and h.c
+  local bag = c and c.valid and c.get_main_inventory and c.get_main_inventory()
+  if not bag then return false end
+  for n, q in pairs(missing) do if q > 0 and bag.get_item_count(n) >= q then return true end end
+  return false
+end
 function M.refresh(st)
   local tick = game.tick
   st.pending, st.wip, st.rate = {}, {}, {}
@@ -188,6 +199,7 @@ function M.refresh(st)
           c.job = nil
           st.made[job.item] = (st.made[job.item] or 0) + job.n * job.y
           if c.next then start(c, c.next); c.next = nil end
+        elseif tick - job.t > max(patience, 1.5 * haul(job)) and tick - job.born < M.BEAR and M.carried(st, remaining(c)) then   -- (it is on its way)
         elseif tick - job.t > max(patience, 1.5 * haul(job)) then
           st.stuck[job.item] = (st.stuck[job.item] or 0) + 1
           c.shun = c.shun or {}; c.shun[job.item] = tick

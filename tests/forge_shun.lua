@@ -18,3 +18,11 @@ other.shun = {biolab = game.tick}; order()                          -- (both did
 other.shun, game.tick = nil, game.tick + M.SHUN + 1; first.shun = {biolab = 100000}; other.recipe = nil
 assert(order() == first, "and after a while it may try again")
 print("ok")
+-- An order whose missing part is in the engineer's bag is not taken back.
+do
+  local bag = {["biter-egg"] = 10}
+  local s = {hand = {c = {valid = true, get_main_inventory = function() return {get_item_count = function(n) return bag[n] or 0 end} end}}}
+  assert(M.carried(s, {["biter-egg"] = 10, ["uranium-235"] = 1})); assert(not M.carried(s, {["biter-egg"] = 11})); assert(not M.carried(s, {}))
+  s.hand.away = true; assert(not M.carried(s, {["biter-egg"] = 10}), "he is on another planet"); assert(not M.carried({}, {["biter-egg"] = 1}))
+end
+print("bag ok")
