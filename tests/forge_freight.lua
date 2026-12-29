@@ -75,6 +75,9 @@ if case == "hop" then
   local ask = C.passing({world = "vulcanus"}, {{concrete, 50}, {gear, 9}, {"pipe", 3}}, st)
   assert(#ask == 2 and ask[1][1] == gear and ask[1][2] == 5 and ask[2][1] == "pipe" and ask[2][2] == 3)
   assert(#C.passing({world = "gleba"}, {{concrete, 50}}, st) == 1, "elsewhere everything as before")
+  -- a third of what a rocket takes is enough to begin with
+  local function r(share) return X.ready_first({[concrete] = 100, [gear] = 10}, function() return 0 end, function(n) return n == concrete and 40 or 10 end, function() return 1000 end, share) end
+  assert(r()[gear] and not r()[concrete] and not r(0.3), "with a share both are ready, and nothing is put in front")
   -- aboard: on to the next planet with what has come, and no pick-up is open any more
   aboard[concrete], aboard[gear] = 30, 10
   hub.valid = true

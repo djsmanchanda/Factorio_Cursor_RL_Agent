@@ -908,12 +908,14 @@ end
 -- Of what is asked of home, the kinds that lie there for a whole rocket (or for all that is missing): those go first. nil when that is all or none of them.
 -- (A finished rocket stood for fifty thousand ticks with ninety electric engines in it and waited for ten more, beside two thousand slabs of concrete and a thousand plates of steel that were
 -- on the same list. What is short is asked for as soon as the rest is up: a list nothing comes of is written anew.)
-function X.ready_first(list, held, stock, per_rocket)
+-- (`share`: how much of that is enough. For the kit of the next planet a third: 1,100 plates of steel, 51 poles, ten roboports and twenty robots never lay there all at once, as the mall takes of them all the time. In
+-- 150,000 ticks not one came up, and he stood on Gleba without them for a hundred thousand.)
+function X.ready_first(list, held, stock, per_rocket, share)
   local ready, some, short = {}, false, false
   for n, q in pairs(list) do
     local miss = q - held(n)
     if miss <= 0 then ready[n] = true
-    elseif stock(n) >= min(miss, per_rocket(n)) then ready[n], some = true, true
+    elseif stock(n) >= max(1, ceil((share or 1) * min(miss, per_rocket(n)))) then ready[n], some = true, true
     else short = true end
   end
   return some and short and ready or nil
@@ -940,7 +942,7 @@ local function rows(sec, list, from, least, ahead, st)
     local ready = X.ready_first(list, function(n) return holds(st, n) end, free_of, function(n)
       -- (explosives are never there by the five hundred: a hundred of them fly with whatever else is on the list)
       return n == "explosives" and 100 or max(1, floor(LIFT / prototypes.item[n].weight))
-    end)
+    end, st.ship and st.ship.hop and 0.3 or nil)
     if ready then local some = {}; for _, n in ipairs(names) do if ready[n] then some[#some + 1] = n end end; names = some end
   end
   for _, n in ipairs(names) do

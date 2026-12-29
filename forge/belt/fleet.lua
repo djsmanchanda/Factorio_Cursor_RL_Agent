@@ -335,7 +335,12 @@ function M.robots(st, net, promote)
     -- own hands, behind the kit. Not one was free until 1,515,000 then, and the kit for Gleba took 150,000 ticks to load.)
     if not f.unit then f.unit = hangar(st); if f.unit then promote(st, {f.unit.id}) end end
     f.want[crew] = f.want[crew] + k
-    if f.unit then E.log{event = "robots", name = "carriers", want = f.want[crew], hangar = true}; return end
+    -- (and on the books of the mall, or nobody makes them: fifty-four flew until 1,470,000 ticks)
+    if f.unit then
+      promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[crew] = k}}).id})
+      E.log{event = "robots", name = "carriers", want = f.want[crew], hangar = true}
+      return
+    end
     promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[crew] = k}, loads = {{n = crew, q = k, x = p.x, y = p.y}}}).id})
     E.log{event = "robots", name = "carriers", want = f.want[crew], waiting = waiting}
     return
