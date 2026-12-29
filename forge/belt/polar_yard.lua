@@ -345,11 +345,15 @@ function Y.tick(st, X)
         list.rocket = Polar.stores.rocket
         ground.rocket = r_need
       end
+      -- (And what home has finished, as long as launches cost nothing: 1,309 magazines and 900 rockets lay there from 2,700,000 to 2,870,000 ticks. The ship hung over them four rockets and eight hundred magazines short,
+      -- waited for iron to make its own, and was not ready when the planet was found.)
+      local lies, rich = st.stock_seen or {}, Y.rich(st)
+      if rich and r_need > 0 and (lies.rocket or 0) >= min(r_need, 25) then list.rocket = Polar.stores.rocket; ground.rocket = r_need end
       if m_need > 0 then
         -- Local magazine maker caps at Ship.KEEP (1000); request finished magazines for the remainder.
         -- (with chips to spare they come up finished from the first on: the one machine aboard has its rockets to make)
         -- (but only while that machine has something to make them of: 2,500 magazines went up first, a hundred to a rocket, and Aquilo was found with 319 rockets aboard and a thousand explosives idle at home)
-        local fed = r_need == 0 or st.cfg.polar_brew == false or holds(y, "explosives") >= 100 and holds(y, "iron-plate") >= 100
+        local fed = r_need == 0 or st.cfg.polar_brew == false or holds(y, "explosives") >= 100 and holds(y, "iron-plate") >= 100 or rich and (lies[Ship.AMMO] or 0) >= min(m_need, 100)
         if not fed then
           if holds(y, "iron-plate") < 600 then list["iron-plate"] = 1000 end
         elseif m_have < Ship.KEEP - 50 and (st.stock_seen and st.stock_seen["processing-unit"] or 0) < Y.SPARE then

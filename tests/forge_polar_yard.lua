@@ -115,6 +115,17 @@ do
   st.polar_yard.ord_t = 0; polar_inv.count_empty_stacks = function() return 50 end; Y.tick(st, X); assert(not ordered.concrete, "sixteen hundred rockets and twenty-five hundred magazines need the room")
   st.stock_seen["processing-unit"], st.polar_yard.ord_t, polar_inv.count_empty_stacks = nil, 0, free
 end
+-- What lies finished at home is taken while launches cost nothing, even if the machine aboard has nothing to work with.
+do
+  local had = {rocket = polar_inv.items.rocket, plates = polar_inv.items["iron-plate"], e = polar_inv.items.explosives}
+  polar_inv.items.rocket, polar_inv.items["iron-plate"], polar_inv.items.explosives = 1496, 0, 287
+  st.polar_yard.ord_t = 0; Y.tick(st, X); assert(not ordered["firearm-magazine"] and not ordered.rocket, "chips are short: it makes its own")
+  local seen = st.stock_seen
+  st.stock_seen = {["processing-unit"] = 1500, ["low-density-structure"] = 2900, ["rocket-fuel"] = 2800, rocket = 900, ["firearm-magazine"] = 1309}
+  st.polar_yard.ord_t = 0; Y.tick(st, X); assert(ordered["firearm-magazine"] and ordered.rocket)
+  st.stock_seen, st.polar_yard.ord_t = seen, 0
+  polar_inv.items.rocket, polar_inv.items["iron-plate"], polar_inv.items.explosives = had.rocket, had.plates, had.e
+end
 -- When Hauler is actively loading at Nauvis, PolarYard yields and clears its orbital requests.
 st.ship.slots = 2
 Y.tick(st, X)
