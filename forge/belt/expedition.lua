@@ -2540,7 +2540,8 @@ local function transfer(st)
   if not owner or not h.away then return false end
   local q = st.trips[owner]
   local c = q.col
-  local early_home = target and target.world == "aquilo" and q.first and st.cfg.handoff ~= false
+  local early_home = target and target.world == "aquilo" and (q.first or q.world ~= "gleba") and st.cfg.handoff ~= false
+    -- (nor is he kept until somebody has fetched the first packs: with Fulgora last that took from 1,937,000 to 2,273,000 ticks, and the nest for the biolabs waited for him)
     -- (the fiber is Gleba's: with Fulgora last he stood there from 1,950,000 ticks until Aquilo was found, 1,400,000 later. Nobody caught a nest, and not one biolab was built)
     and (q.world ~= "gleba" or not Exports.on(st.cfg) or (c.fiber and (c.fiber.done or c.fiber.blocked or (c.role and c.role.fiber and c.role.fiber.valid))))
   if not rescue and not c.repaired and not early_home and not (target and E.force().technologies[TECH[target.world]].researched) then return false end
