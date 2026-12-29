@@ -321,6 +321,8 @@ function M.burst(st)
   local more = st.third and st.block_t and (st.burst_n or 1) < 3 and game.tick - (st.burst_t or st.block_t) > 36000 and #(st.silos or {}) >= 2 + (st.burst_n or 1)
   if st.third and not more or st.cfg.third_silo == false or not (st.crew_up and st.silo and st.silo.valid and st.twin and st.twin.e and st.twin.e.valid and inner(st)) then return end
   local seen = st.stock_seen
+  -- (Not while a landing kit goes up: a silo takes a thousand slabs of concrete, and two of them took all there was from the kit for Aquilo at 2,890,000 ticks.)
+  for _, t in ipairs(st.trips or {}) do if t.step == "kit" then return end end
   -- (the chest for steel holds a thousand: twelve hundred were never there, and fifty-seven rockets for the landing on Aquilo went up from three silos)
   if (seen["electric-engine-unit"] or 0) < 300 or (seen["processing-unit"] or 0) < (more and 400 or 800) or (seen["steel-plate"] or 0) < ((seen["processing-unit"] or 0) >= 1000 and 500 or more and 900 or 1200) then return end
   -- (With a thousand chips five hundred plates are enough to begin with: from 2,460,000 to 2,940,000 ticks steel stood between 570 and 950, chips and structures lay there by the thousand, and two silos sent up all that
