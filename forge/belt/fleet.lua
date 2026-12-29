@@ -299,7 +299,7 @@ function M.robots(st, net, promote)
     for _, l in ipairs{st.queue, st.active} do for _, id in ipairs(l) do local u = st.units[id]; if u.kind == "robots" then for n in pairs(u.extra or {}) do open[n] = true end end end end
     for _, n in ipairs{"construction-robot", "logistic-robot"} do
       local lack = f.want[n] - have[n]
-      if lack >= 3 and not open[n] and not K.locked(n) then
+      if lack >= 3 and not open[n] and not K.locked(n) and not (n == "logistic-robot" and f.unit) then
         local p, q = st.ports[1], min(lack, 30)
         promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[n] = q}, loads = {{n = n, q = q, x = p.x, y = p.y}}}).id})
         E.log{event = "robots", name = "back", what = n, want = f.want[n], q = q}
@@ -331,7 +331,11 @@ function M.robots(st, net, promote)
     and 2 * net.available_construction_robots >= net.all_construction_robots
     and (st.stock_seen["electric-engine-unit"] or 0) >= 80 and (st.stock_seen.battery or 0) >= 150 and (st.stock_seen["advanced-circuit"] or 0) >= 100 then
     local p, k = st.ports[1], min(50, carriers - f.want[crew])
+    -- (By the inserter of the hangar, as while he is away. A hundred were ordered at 1,084,000 ticks with frames, engines and circuits in the chests, and fifty flew when he left at 1,250,000: they came in by his
+    -- own hands, behind the kit. Not one was free until 1,515,000 then, and the kit for Gleba took 150,000 ticks to load.)
+    if not f.unit then f.unit = hangar(st); if f.unit then promote(st, {f.unit.id}) end end
     f.want[crew] = f.want[crew] + k
+    if f.unit then E.log{event = "robots", name = "carriers", want = f.want[crew], hangar = true}; return end
     promote(st, {E.add(st, {kind = "robots", ents = {}, extra = {[crew] = k}, loads = {{n = crew, q = k, x = p.x, y = p.y}}}).id})
     E.log{event = "robots", name = "carriers", want = f.want[crew], waiting = waiting}
     return
