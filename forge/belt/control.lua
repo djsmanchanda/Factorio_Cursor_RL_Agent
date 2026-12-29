@@ -1393,9 +1393,23 @@ local function study(st)
     end
     return st._goal_road
   end
+  -- What pays back before the end though it takes packs that are spared. (Yellow ones were laid by from 2.3 million ticks on, 2,274 of them when Aquilo was found, and never used up, while the labs learnt about lamps,
+  -- land mines and night vision between two loads from Gleba.) Labs a fifth faster for 500 units, from the day every inner planet has its engineer. A tenth more of every chip, the scarcest part of every rocket: once
+  -- the biolabs work, which need two fifths of the packs, and never more of Fulgora's than lie ready beyond the thousand and a half for Aquilo.
+  local settled = st.hand and st.trips and G.settled(st)
+  local function pays(t)
+    if st.cfg.pays == false or not settled then return false end
+    if t.name == "research-speed-6" then return true end
+    if t.name ~= "processing-unit-productivity" or not st.bio_on or (t.level or 1) > (last and 2 or 1) then return false end
+    local static, lie = "electromagnetic-science-pack", 0
+    if st.pad and st.pad.valid then lie = st.pad.get_item_count(static) end
+    for _, q in ipairs(st.trips) do if q.world == "fulgora" and q.col then lie = lie + (q.col.stock_seen and q.col.stock_seen[static] or 0) end end
+    return lie >= (last and 500 or 1500)
+  end
   local function spared(t)
     if st.biolabs and st.biolabs.goal == t.name then return false end
     if held(t) then return true end
+    if pays(t) then return false end
     if unfinished_goal and st.hand then
       local uses_outer = false
       for _, g in pairs(t.research_unit_ingredients or {}) do if X.OUTER[g.name] then uses_outer = true; break end end
@@ -1489,6 +1503,7 @@ local function study(st)
     -- (and uranium with them: every biolab takes three pieces of 235, four come in a hundred thousand ticks, and the first ten labs waited for those)
     for _, n in ipairs{"worker-robots-storage-2", "worker-robots-speed-3", "worker-robots-speed-4", "uranium-mining", "uranium-processing"} do if open(n, true) and take(n, -1) then return end end
   end
+  if settled and pays(f.technologies["research-speed-6"]) then for _, n in ipairs{"research-speed-5", "research-speed-6"} do if open(n, true) and take(n, -1) then return end end end
   if last and st.cfg.robots_last ~= false then for _, n in ipairs{"worker-robots-storage-3", "worker-robots-speed-5"} do if open(n, true) and take(n, -1) then return end end end
   for i, n in ipairs(goals) do
     -- (what waits for its packs is asked again as soon as they are there)
@@ -1507,6 +1522,7 @@ local function study(st)
     if optional then
       for _, n in ipairs(K.road({}, {optional})) do if open(n, true) and take(n, 0) then return end end
     end
+    if settled and f.technologies["processing-unit-productivity"] and pays(f.technologies["processing-unit-productivity"]) and open("processing-unit-productivity", true) and take("processing-unit-productivity", 0) then return end
     for _, n in ipairs(st.cfg.extras) do if open(n, true) and take(n, 0) then return end end
     -- nothing better to do: a start on what later goals need, given up as soon as something of the above can go on
     for i = 2, #goals - 1 do for _, n in ipairs(K.road({}, {goals[i]})) do if open(n, true) and take(n, 0) then return end end end
