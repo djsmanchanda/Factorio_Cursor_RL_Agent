@@ -225,20 +225,8 @@ local function build(st)
   E.emit(st, "pile", fuel, {nowire = true})
   for _, e in ipairs(fuel) do if e.n == REQ or e.n == BOX then E.cover(st, e.x, e.y, 23) end end
   -- (before what waits for power: it is what that waits for)
-  -- (`first`, with all they hang from: poles on the way to a roboport are built for nobody else. Without it the plant stood after 200,000 ticks and its chests for fuel outside the network of the robots.)
-  local new, first = {}, {}
-  local function need(id)
-    local u = st.units[id]
-    if u.done or new[id] then return end
-    new[id], u.first = true, true
-    for dep in pairs(u.deps or {}) do need(dep) end
-    local post = u.frame and st.posts and st.posts[u.frame]
-    if post and not post.active and post.unit then need(post.unit) end
-  end
-  for i = n0 + 1, #st.units do need(i) end
-  for _, id in ipairs(st.queue) do if new[id] then first[#first + 1] = id end end
-  for _, id in ipairs(st.queue) do if not new[id] then first[#first + 1] = id end end
-  st.queue, st._qord = first, (st._qord or 0) + 1
+  -- (Without the poles and roboports they hang from the plant stood after 200,000 ticks and its chests for fuel outside the network of the robots.)
+  E.lead(st, n0)
   return {r = reactors, t = spin}
 end
 -- What it gives now, in megawatts: hot reactors, as far as there are turbines.

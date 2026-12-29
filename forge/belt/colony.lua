@@ -362,6 +362,11 @@ local function requests(col, have)
     for i = #ask, 1, -1 do if ask[i][1]:find("%-module") then all[ask[i][1]] = nil; table.remove(ask, i) end end
   end
   local _, first = lacks(C.bill(col, #col.queue), stay)
+  -- (nor the better ones for speed before the beacons of the biolabs at home have theirs)
+  if storage.F and storage.F.bio_saves then
+    for i = #ask, 1, -1 do if ask[i][1] == "speed-module-2" then table.remove(ask, i) end end
+    all["speed-module-2"], first["speed-module-2"] = nil, nil
+  end
   col.want, col.first = all, first
   -- (the ship for the Edge hangs overhead with what it needs for a journey nobody brings it anything on: the pad took all forty-two of its fuel cells, and it never left)
   if col.guest then

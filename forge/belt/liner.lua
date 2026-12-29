@@ -141,7 +141,8 @@ local function science(st, view, t, X)
     if q.col then room = room - X.holds(view, C.PLANET[q.world].PACK) end
   end
   room = min(room, PACKS - X.holds(view, pack))
-  if (view.ship.multi or st.cfg and st.cfg.export_kit) and st.pad and st.pad.valid then
+  -- (What lies at home when it leaves is eaten by the time it is back. Two of five flights to Gleba came home empty: the other ship had just brought a thousand.)
+  if (view.ship.multi or st.cfg and st.cfg.export_kit) and st.pad and st.pad.valid and not (t.world == "gleba" and st.bio_on and X.rots and X.rots(st, t)) then
     local pad = st.pad.get_inventory(defines.inventory.cargo_landing_pad_main)
     room = min(room, (X.hoard and X.hoard(st, pack) and 2 or 1) * PACKS - pad.get_item_count(pack) - X.holds(view, pack))
   end

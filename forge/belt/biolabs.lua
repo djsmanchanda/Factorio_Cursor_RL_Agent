@@ -155,9 +155,10 @@ function B.layout(F, drawn, cells, n, from, deep)
       local p = labs[j].p
       labs[#labs + 1] = {p = p, i = labs[j].i, second = true, F:ent(LAB, p - 2, 14 + y, 0, 5, 5), F:ent("fast-inserter", j % 2 == 0 and p + 1 or p - 1, 13 + y, 0)}
     end
-    for k = 1, wide, 2 do
+    -- (In every gap: the ones between, powered by the pole of the arms that take out what has spoiled, were left bare.)
+    for k = 0, wide do
       local a = labs[1].p + 3 - 8 * k
-      gaps[#gaps + 1] = {after = k, second = true, F:ent(BEACON, a, 14 + y, nil, 3, 3), r < rows and F:ent("medium-electric-pole", a + 1, 18 + y) or nil}
+      gaps[#gaps + 1] = {after = k, second = true, F:ent(BEACON, a, 14 + y, nil, 3, 3), k % 2 == 1 and r < rows and F:ent("medium-electric-pole", a + 1, 18 + y) or nil}
     end
   end
   for r = 1, rows do for k = 0, wide, 2 do
@@ -245,13 +246,30 @@ end
 B.standing = standing
 
 -- Two fills beside each other: four productivity modules in a lab, two speed modules in a beacon.
+-- (The beacons first, before everything else at home, and the labs only then. Nine beacons stood empty for four hundred thousand ticks behind ninety-five and a hundred and eleven of the same modules that went to
+-- Fulgora, while the labs had theirs, which slow them down: ten labs did the work of three, twelve units in a thousand ticks, and three thousand for the discovery of Aquilo took them 280,000.)
+local function fed(q)
+  local m = live(q[1].e) and q[1].e.get_module_inventory and q[1].e.get_module_inventory()
+  return m and E.fitted(m, SPEED) >= 2 or false
+end
 local function equip(st)
-  local r = st.bio_row
-  for _, u in ipairs{{LAB, PROD, r.labs}, {BEACON, SPEED, r.gaps}} do if E.force().recipes[u[2]].enabled then
-    for _, q in ipairs(u[3]) do
-      if q.done and live(q[1].e) and not q.mods then q.mods = true; E.modules(st, "bio-mods", {{n = u[1], x = q[1].x, y = q[1].y, e = q[1].e}}, u[2]) end
+  local r, n0, all = st.bio_row, st.units and #st.units or 0, true
+  for _, q in ipairs(r.gaps) do all = all and fed(q) end
+  r.fed = r.fed or all
+  local function fill(name, item, list)
+    if not E.force().recipes[item].enabled then return end
+    for _, q in ipairs(list) do
+      if q.done and live(q[1].e) and not q.mods then q.mods = true; E.modules(st, "bio-mods", {{n = name, x = q[1].x, y = q[1].y, e = q[1].e}}, item) end
     end
-  end end
+  end
+  fill(BEACON, SPEED, r.gaps)
+  if r.fed then fill(LAB, PROD, r.labs) end
+  E.lead(st, n0)
+end
+-- Its beacons are not full yet: no ship takes these modules away (requests, colony.lua).
+function B.saves(st)
+  local b, r = st.biolabs, st.bio_row
+  return b and b.captured and r and not r.fed and known("effect-transmission") and E.force().recipes[SPEED].enabled or false
 end
 -- Every technology still ahead takes agricultural packs. The one arm that puts those on the belt for the ordinary labs stops, and the robots bring them
 -- from the landing pad to the biolabs instead. The ordinary labs stand without one pack and so spend none of the others; they go on handing them down
@@ -322,19 +340,20 @@ end
 
 local function build(st, b, count)
   local r = st.bio_row
+  local n0 = st.units and #st.units or 0
+  E.MW[LAB], E.MW[BEACON] = 1.8, 0.48
   for i, q in ipairs(r.labs) do
     if not q.done and q.asked and live(q[1].e) and live(q[2].e) then q.done = true end
     if not q.asked and count(LAB) > (b.asked or 0) then
       q.asked = true; b.asked = (b.asked or 0) + 1
-      E.MW[LAB], E.MW[BEACON] = 1.8, 0.48
       E.emit(st, LAB, {q[1], q[2]}, {nowire = true})
       E.log{event = "biolabs", step = "lab", n = i}
     end
   end
   b.asked = 0
   for _, q in ipairs(r.labs) do if q.asked and not q.done then b.asked = b.asked + 1 end end
-  -- (beacons and chests follow the first lab that stands)
-  if r.labs[1].done and known("effect-transmission") then for _, g in ipairs(r.gaps) do
+  -- (beacons, chests and what takes out the rot stand before the first lab does: from the day the nest is ours nothing about them is left to find out)
+  if b.captured and known("effect-transmission") then for _, g in ipairs(r.gaps) do
     if not g.asked then
       g.asked = true
       if g.box then E.cover(st, g.box.x, g.box.y, 23) end
@@ -344,7 +363,7 @@ local function build(st, b, count)
       E.emit(st, "bio-beacon", {g[1]}, {nowire = true})
     end
     if not g.done and live(g[1].e) then g.done = true end
-    if not g.asks and (not g.box or live(g.box.e)) then
+    if not g.asks and r.labs[1].done and (not g.box or live(g.box.e)) then
       g.asks = true
       if g.box then
         local ask = {}; for _, n in ipairs(OWN) do ask[n] = 12 end
@@ -353,13 +372,13 @@ local function build(st, b, count)
       end
     end
   end end
-  -- (the arms that take out what has spoiled, once the lab beside them stands)
-  if r.labs[1].done then for _, d in ipairs(r.drains or {}) do if not d.asked then
+  if b.captured then for _, d in ipairs(r.drains or {}) do if not d.asked then
     d.asked = true
     local list = {}; for i, e in ipairs(d) do list[i] = e end
     E.cover(st, d[1].x, d[1].y, 23)
     E.emit(st, "bio-drain", list, {nowire = true})
   end end end
+  E.lead(st, n0)
   equip(st)
 end
 
@@ -377,6 +396,15 @@ local function progress(st, b, needs, left, pressed)
   b.made = asked + max(0, count(LAB) - (b.asked or 0)) + (st.wip[LAB] or 0)
   local N = st.bio_row and #st.bio_row.labs or target(st)
   if st.bio_row then build(st, b, count); steer(st, b) end
+  local function order(name, amount)
+    if (st.wip[name] or 0) == 0 and E.force().recipes[name].enabled then b.asks[#b.asks + 1] = {name, amount} end
+  end
+  -- (the modules are made while the beacons go up)
+  if B.saves(st) then
+    local open = 0
+    for _, g in ipairs(st.bio_row.gaps) do if not g.mods then open = open + 2 end end
+    if count(SPEED) < open then order(SPEED, open - count(SPEED)) end
+  end
   local rest = max(0, N - b.made)
   if rest == 0 then
     b.want = 0; close(st)
@@ -405,9 +433,6 @@ local function progress(st, b, needs, left, pressed)
     b.goal = "captivity"
     if st.hand and not st.hand.away then Capture.start(st) end                 -- (looks for a nest meanwhile)
     return "research captivity"
-  end
-  local function order(name, amount)
-    if (st.wip[name] or 0) == 0 and E.force().recipes[name].enabled then b.asks[#b.asks + 1] = {name, amount} end
   end
   if not b.captured then
     Capture.start(st)
@@ -473,5 +498,6 @@ function B.plan(st, needs, left, pressed)
   local b = st.biolabs or {}
   st.biolabs, b.goal, b.tap, b.asks = b, nil, nil, {}
   b.step = progress(st, b, needs, left, pressed)
+  st.bio_saves = B.saves(st) or nil
 end
 return B

@@ -1751,7 +1751,7 @@ local function expand(st)
   open_campus(st)
 end
 local function TILES(u) return u.bom["space-platform-foundation"] or u.bom["space-platform-starter-pack"] end
-local STEADY = {biolab = true, cargo = true, robots = true, hangar = true, solar = true, steam = true, port = true, retire = true, ["steam-mine"] = true}
+local STEADY = {biolab = true, ["bio-beacon"] = true, ["bio-mods"] = true, cargo = true, robots = true, hangar = true, solar = true, steam = true, port = true, retire = true, ["steam-mine"] = true}
 -- Move pieces to the front of the queue together with everything they wait for: poles they hang from and roboports that reach them.
 function promote(st, ids)
   local take = {}

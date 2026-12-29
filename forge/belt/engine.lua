@@ -532,6 +532,23 @@ function E.upgrade(st, kind, list, to, tag)
   flush()
 end
 -- control.lua keeps a short list of the queue until this is called, or a piece is finished or added. Whoever changes the order says so.
+-- What was planned from unit `n0` on goes to the head of the queue, with all it hangs from: poles on the way to a roboport are built for nobody else.
+function E.lead(st, n0)
+  local new, first = {}, {}
+  local function need(id)
+    local u = st.units[id]
+    if u.done or new[id] then return end
+    new[id], u.first = true, true
+    for dep in pairs(u.deps or {}) do need(dep) end
+    local post = u.frame and st.posts and st.posts[u.frame]
+    if post and not post.active and post.unit then need(post.unit) end
+  end
+  for i = n0 + 1, #st.units do need(i) end
+  if not next(new) then return end
+  for _, id in ipairs(st.queue) do if new[id] then first[#first + 1] = id end end
+  for _, id in ipairs(st.queue) do if not new[id] then first[#first + 1] = id end end
+  st.queue, st._qord = first, (st._qord or 0) + 1
+end
 function E.reorder(st) st._qord = (st._qord or 0) + 1 end
 -- (`upto(e)`: only so many slots of it)
 -- How many of this module a machine has, better ones of the same kind included: those never go out for lesser ones.

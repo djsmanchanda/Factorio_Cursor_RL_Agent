@@ -42,7 +42,7 @@ for _, deep in ipairs{false, true, 3} do for rotation = 0, 3 do for _, mirror in
   local labs, gaps, drains = B.layout(F, cells, cells, 6, nil, deep)
   local rows = deep == true and 2 or deep or 1
   local n1 = math.min(6, math.floor((cells - 1) / 2))
-  assert(#labs == n1 * rows and #gaps == n1 + 1 + (rows - 1) * math.ceil(n1 / 2))
+  assert(#labs == n1 * rows and #gaps == n1 + 1 + (rows - 1) * (n1 + 1))
   local fresh = {}
   for _, q in ipairs(labs) do for _, e in ipairs(q) do add(e); fresh[#fresh + 1] = e end end
   for _, q in ipairs(gaps) do for _, e in ipairs(q) do add(e); fresh[#fresh + 1] = e end end
@@ -69,7 +69,7 @@ for _, deep in ipairs{false, true, 3} do for rotation = 0, 3 do for _, mirror in
     assert(clean[q[1]], "a lab that keeps what has spoiled")
     local n = 0
     for _, g in ipairs(gaps) do local b = g[1]; if math.max(math.abs(b.x - q[1].x), math.abs(b.y - q[1].y)) < 1.5 + 3 + 2.5 then n = n + 1 end end
-    assert(n >= (q.second and 1 or 2), "beacons on a lab: " .. n)
+    assert(n >= (q.second and 2 or rows > 1 and 4 or 2), "beacons on a lab: " .. n)
   end
   -- power: each new consumer touches the supply square of a pole that hangs on the row
   for _, e in ipairs(fresh) do
@@ -218,7 +218,7 @@ local point = {}
 local st = {cfg = {biolabs = true, biolabs_early = true, biolabs_count = 6, industrial_exports = true}, outer_in = {}, wip = {}, made = {}, ship = {}, t0 = 0, hand = {c = {valid = true}}, trips = {},
   pad = {valid = true, get_inventory = function() return {get_item_count = function() return 0 end} end, get_requester_point = function() return {sections = {{set_slot = function(i, v) assert(i == 7); point.min = v.min end}}} end},
   D2 = {pad = {F = frame(nil, 0, 0, 0), third = {}}}}
-st.export_pad = st.pad
+st.export_pad, st.units, st.queue = st.pad, {}, {}
 local F = frame(nil, 0, 0, 0)
 st.designs = {{labs = {{F = F, cells = 13, drawn = 13, row = {joint = {A = true, B = true, C = true, D = true}}}}}}
 local function plan() needs = {}; B.plan(st, needs, left, false); B.gear(st, needs, left); return st.biolabs.step end
@@ -288,18 +288,30 @@ left["biter-egg"] = 60
 assert(plan() == "make biolab" and needs[#needs][1][1] == "biolab" and needs[#needs][1][2] == 6 and not st.capture.eggs)
 left["biter-egg"], left.biolab, left["capture-robot-rocket"], left["uranium-235"], left.lab = 0, 6, 0, 0, 0
 plan()
-assert(#emitted == 6)
+local function kinds() local n = {}; for _, q in ipairs(emitted) do n[q[1]] = (n[q[1]] or 0) + 1 end return n end
+local k = kinds()
+assert(k.biolab == 6 and k["bio-beacon"] == 7 and k["bio-feed"] == 3 and k["bio-drain"] == 4)
+for i, q in ipairs(emitted) do assert(q[1] ~= "biolab" or i > 14, "beacons, chests and drains do not wait for the first lab") end
 left.biolab = 0
 for _, q in ipairs(st.bio_row.labs) do
   local inv = {get_item_count = function() return 4 end}
   q[1].e = {valid = true, status = 2, get_module_inventory = function() return inv end}; q[2].e = {valid = true}
 end
+plan()
 recipes["productivity-module-2"], recipes["speed-module-2"] = {enabled = true}, {enabled = true}
 plan()
-assert(#emitted == 20 and #modules == 6 and filter == AG and not st.bio_on, "no switch before the chests stand")
-for _, g in ipairs(st.bio_row.gaps) do assert(#emitted[7][2] >= 1); g[1].e = {valid = true}; if g.box then g.box.e = {valid = true, get_requester_point = function() return point end} end end
+assert(#modules == 0 and filter == AG and not st.bio_on, "no switch before the chests stand")
+assert(st.bio_saves and needs[1][1][1] == "speed-module-2" and needs[1][1][2] == 14, "modules for the beacons are made meanwhile, and no ship takes them")
+local filled = 0
+for _, g in ipairs(st.bio_row.gaps) do
+  g[1].e = {valid = true, get_module_inventory = function() return {get_item_count = function(n) return n == "speed-module-2" and filled or 0 end} end}
+  if g.box then g.box.e = {valid = true, get_requester_point = function() return point end} end
+end
 plan(); plan()
-assert(#modules == 13 and st.bio_on and filter == nil and point.trash_not_requested and st.bio_row.gaps[2].box.e.asked[AG] == 12)
+assert(#modules == 7 and modules[1][1] == "beacon" and st.bio_saves, "the beacons first: modules for yield alone slow a lab down")
+filled = 2; plan(); plan()
+assert(#modules == 13 and modules[13][1] == "biolab" and not st.bio_saves)
+assert(st.bio_on and filter == nil and point.trash_not_requested and st.bio_row.gaps[2].box.e.asked[AG] == 12)
 assert(plan() == "working" and st.biolabs.worked)
 st.blackout = true
 plan(); game.tick = game.tick + 3601; plan()
