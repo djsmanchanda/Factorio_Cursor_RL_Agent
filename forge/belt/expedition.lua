@@ -2417,7 +2417,8 @@ local function line(st)
       end
     end
     local open = false
-    for n in pairs(s.load or {}) do if holds(st, n) > 0 and (t.col.want or {})[n] then open = true end end
+    local kept = s.hop and st.trips[s.hop].kit or {}   -- (what stays aboard for the next planet is not waited for)
+    for n in pairs(s.load or {}) do if holds(st, n) > (kept[n] or 0) and (t.col.want or {})[n] then open = true end end
     local got = holds(st, pack)
     local stay = game.tick - s.there
     -- Packs that are on their way into the rocket are waited for, and so is the rocket they need. (Ten robots carry a thousand in twenty thousand ticks: twice the ship left

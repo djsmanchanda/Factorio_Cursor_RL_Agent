@@ -316,6 +316,18 @@ function C.fitting(ask, inside, next_)
 end
 -- What the landing pad asks of the ships overhead: whatever is still missing, and what the colony keeps in stock. The silo alone takes ten rockets of
 -- concrete: `col.first` is what is missing without it, and is loaded before anything else.
+function C.passing(col, ask, st)
+  local s = st and st.ship
+  local t = s and s.hop and st.trips and st.trips[s.hop]
+  local p = s and s.p
+  if not (t and t.kit and p and p.valid and p.hub and p.space_location and p.space_location.name == col.world) then return ask end
+  local hold, some = p.hub.get_inventory(defines.inventory.hub_main), {}
+  for _, q in ipairs(ask) do
+    local spare = t.kit[q[1]] and hold.get_item_count(q[1]) - t.kit[q[1]] or q[2]
+    if spare > 0 then some[#some + 1] = {q[1], min(q[2], spare)} end
+  end
+  return some
+end
 local function requests(col, have)
   if not (col.pad and col.pad.valid) then return end
   local P = C.PLANET[col.world]
@@ -357,6 +369,9 @@ local function requests(col, have)
     for _, q in ipairs(ask) do if (P.STOCK or {})[q[1]] then some[#some + 1] = q end end
     ask = some
   end
+  -- (A ship that only passes with the kit for the next planet: what belongs to that stays aboard. The pad on Vulcanus took ten roboports, 51 poles, twenty robots and 1,140 plates of steel out of the one for Gleba, and
+  -- he stood idle there for eighty thousand ticks, until another flight had brought the same again.)
+  ask = C.passing(col, ask, storage and storage.F)
   local soon_ = {}
   for i = 1, min(6, #col.queue) do for n, q in pairs(col.units[col.queue[i]].bom or {}) do soon_[n] = (soon_[n] or 0) + q end end
   ask = C.fitting(ask, inside, soon_)

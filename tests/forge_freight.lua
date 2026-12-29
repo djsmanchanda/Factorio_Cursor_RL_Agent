@@ -69,6 +69,12 @@ if case == "hop" then
   b.col = {queue = {1, 2, 3}}
   local load, _, first = X.hop_load(st, a, b); M.kit = want
   assert(load[pad] == 1 and load[concrete] == 80 and load[gear] == 15 and first[gear] == 15 and not first[concrete] and b.whole and b.kit[gear] == 10)
+  -- over the first planet its pad takes what is over, and nothing of the next kit
+  aboard[concrete], aboard[gear], aboard.pipe = 80, 15, 4
+  st.ship.hop, st.ship.p.space_location = 2, {name = "vulcanus"}
+  local ask = C.passing({world = "vulcanus"}, {{concrete, 50}, {gear, 9}, {"pipe", 3}}, st)
+  assert(#ask == 2 and ask[1][1] == gear and ask[1][2] == 5 and ask[2][1] == "pipe" and ask[2][2] == 3)
+  assert(#C.passing({world = "gleba"}, {{concrete, 50}}, st) == 1, "elsewhere everything as before")
   -- aboard: on to the next planet with what has come, and no pick-up is open any more
   aboard[concrete], aboard[gear] = 30, 10
   hub.valid = true
