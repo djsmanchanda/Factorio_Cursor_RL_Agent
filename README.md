@@ -17,3 +17,9 @@ The belt factory visited Vulcanus, Fulgora, Gleba and Aquilo in that order with 
 - The independent [belt verification pilot](verification/belt/README.md) retains its geometry modules under `planners/`.
 
 The previous deterministic, RL and Laya systems are [archived together](old-workflows/README.md). That guide explains how to recover their original file layout for existing forks.
+
+## License and contributor credit
+
+**All rights reserved.** [Request written permission](https://github.com/djsmanchanda/Factorio_Cursor_RL_Agent/issues/new) before copying, adapting, redistributing or recreating Forge using material covered by the [license](LICENSE).
+
+For approved reuse, list **[Divjot Singh Manchanda (@djsmanchanda)](https://github.com/djsmanchanda)** as a Forge contributor and link back to this repository. Credit alone does not grant permission.

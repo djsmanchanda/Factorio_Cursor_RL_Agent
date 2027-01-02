@@ -599,3 +599,6 @@ The first shipment after boarding now accepts the existing small-load threshold 
 
 ## 2027-01-02 16:52 IST — Tick-zero Edge record
 Documented the rich-4 victory at tick 4,428,900 in the README. The frozen belt mod matched all 57 files in the published build. The victory preceded ticket cancellation. Documentation only, no runtime action.
+
+## 2027-01-02 16:56 IST — Permission and contributor credit
+Added written permission and contributor credit requirements to LICENSE and the README. Verified the public profile and issue tracker. Documentation only, no runtime action.

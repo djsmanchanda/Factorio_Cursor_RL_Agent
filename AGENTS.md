@@ -79,7 +79,7 @@ Set `target.providerInstanceId` and `target.model` explicitly on every `delegate
 - While iterating, run the matching `tests/test_forge_*.py` with `scripts/project_pytest.sh -m fast` in linked checkouts; run `forge/check_plan.py` after any change to the drawing code. Run the fast gate (`-m fast`) once per verified change. Keep the test exit status when showing a log tail.
 - For long waits, use completion notifications or scheduled wakes, not shell sleep loops or self-matching `pgrep -f`.
 - Comment intent, not every line. Start human-authored files with a `Path: … | Purpose: …` comment.
-- Archive, don't delete: this repository is open source. Move superseded code to an old-workflow folder with a README.
+- Archive, don't delete. Move superseded code to an old-workflow folder with a README.
 - Preserve unrecognized worktree changes; assume they belong to the user or another agent.
 
 ## Changes, status, and git
