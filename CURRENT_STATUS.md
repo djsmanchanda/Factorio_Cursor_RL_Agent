@@ -596,3 +596,6 @@ The home mall now forecasts spent Polar magazines in flight. The regression fail
 ## 2026-12-28 06:33 IST — Forge first shipment after passenger pickup
 In rec28-unload-r4 the engineer reached home 59,760 ticks earlier than in rec28-kit-r4. The hauler left empty with 197 packs observed just before departure. First electromagnetic science reached home 176,400 ticks later than the control and 132,000 later than Wave 1.
 The first shipment after boarding now accepts the existing small-load threshold of 50. The regression failed first, then 16 focused and 206 fast tests passed. Measure delivery and subsequent landings in a new game.
+
+## 2027-01-02 16:52 IST — Tick-zero Edge record
+Documented the rich-4 victory at tick 4,428,900 in the README. The frozen belt mod matched all 57 files in the published build. The victory preceded ticket cancellation. Documentation only, no runtime action.
